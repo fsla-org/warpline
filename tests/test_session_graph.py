@@ -1,5 +1,5 @@
-"""A SESSION IN THE GRAPH (`warpline_session`, bazel/private/session.bzl): the action's directory holds each variant's run and
-run manifest, the variant set naming each variant's record, and the set the recorder merged."""
+"""AN OVERLAP IN THE GRAPH (`warpline_overlap`, bazel/private/session.bzl): the action's directory holds the variant set naming
+each session's record, every session's conditions, and the set the recorder merged."""
 import json
 import sys
 import unittest
@@ -8,13 +8,14 @@ from pathlib import Path
 DIR = Path(sys.argv.pop(1))
 
 
-class SessionGraph(unittest.TestCase):
-    def test_the_session_directory_holds_each_variants_run_and_the_merged_set(self):
-        for name in ("plain", "coarse"):
-            self.assertTrue((DIR / name / "run.manifest.json").is_file(), name)
+class OverlapGraph(unittest.TestCase):
+    def test_the_overlap_directory_holds_the_set_of_its_sessions_and_the_merged_set(self):
         made = json.loads((DIR / "set.manifest.json").read_text())
         self.assertEqual([v["name"] for v in made["variants"]], ["plain", "coarse"])
-        self.assertEqual(made["variants"][1]["stamps"], ["coarse/records/coarse.record.json"])
+        self.assertEqual([v["plain"] for v in made["variants"]], [True, False])
+        self.assertTrue(made["variants"][1]["stamps"][0].endswith("coarse.dir/records/coarse.record.json"))
+        held = json.loads((DIR / "sessions.json").read_text())
+        self.assertEqual([s["name"] for s in held["sessions"]], ["plain", "coarse"])
         self.assertTrue((DIR / "set.txt").is_file())
 
 

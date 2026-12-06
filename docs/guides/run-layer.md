@@ -131,32 +131,38 @@ the plain kernel's, from a run without `--profile`, and the breakdown from the p
 ## A session
 
     warpline session SPEC -o DIR
+    warpline overlap SESSION... -o DIR
 
-One piece of work (a kernel's launch, or a window's work) seen whole: its VARIANTS, the user's promise that they are one kernel,
-run one after another into one directory and merged into one view. The spec (`warpline-session/1`, `warpline/session.py`) names
-the kernel (as `--place` takes it) and each variant: its `name`, its `command` (the user's, running the build it is of: the plain
-build, a build with coarse stamps, a build with one phase's detail stamps; the spec's `reps`, handed to each as
-`WARPLINE_REPS`, is how many times it runs its call back to back), its instruments (`stamps`, `profile` with the specs
-`run --profile` takes) and, with `profile`, the kernel's `regions` and the binary's `lines`. Exactly one variant is `plain`.
+A SESSION is ONE build of a kernel run under ONE setting of the instruments -- plain or stamped, profiled or not -- its call `reps`
+times back to back, everything its instruments yield collected with the CONDITIONS it ran under. The spec (`warpline-session/2`,
+`warpline/session.py`) names the kernel (as `--place` takes it), the session's `name`, its `command` (the user's, running the
+build; told its repetitions by `WARPLINE_REPS`), its instruments (`stamps`, `profile` with the specs `run --profile` takes),
+`plain` where it is the build the others promise to be, with `profile` the kernel's `regions` and the binary's `lines`, and
+`conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
 
-    {"format": "warpline-session/1", "kernel": "void k<1>(Args)", "reps": 30,
-     "variants": [{"name": "plain", "plain": true, "command": ["./task", "plain"],
-                   "profile": ["SourceCounters,PmSampling"], "regions": "k.regions.json", "lines": "k.lines", "launch": 0},
-                  {"name": "coarse", "command": ["./task", "coarse"], "stamps": true, "profile": ["PmSampling"]}]}
+    {"format": "warpline-session/2", "kernel": "void k<1>(Args)", "name": "plain_counters", "plain": true, "reps": 30,
+     "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "regions": "k.regions.json", "lines": "k.lines",
+     "launch": 0, "conditions": {"cache": "the profiler's own"}}
 
-Each variant is one run (the runner above) into `DIR/<name>/`, its task running its call `reps` times back to back, with its run
-manifest (of the launch `launch` names, where the profile holds several); a profile that collected a sampling section
-(`PmSampling`) also exports each launch's raw page there (`raw.<I>.csv`: the time-sampled series), and a stamped task writes a
-record a rep. Then the session writes the recorder's variant set (`DIR/set.manifest.json`: each variant's records and raw pages)
-and the recorder reads it ([the variant set](../specs/record/sampling.md)): each variant's launch against the plain one's (the
-promise), the stamped variants that keep it merged where their records merge, and the segment overlay: every kept variant's
-samples folded over its own segments, beside every record's phases (`set.txt`, `set.json`). A variant whose command fails fails
-the session, and nothing is merged.
+The session is one run (the runner above) into `DIR`, with its run manifest (of the launch `launch` names, where the profile holds
+several); a profile that collected a sampling section (`PmSampling`) also exports each launch's raw page there (`raw.<I>.csv`),
+and a stamped task writes a record a rep. `DIR/session.json` (`warpline-session-dir/1`) is the session's record of itself: its
+kernel, name, reps, instruments, conditions, and its records and raw pages by their paths. A failed run fails the session.
 
-In the build graph a session is one action (`warpline_session`, `bazel/private/session.bzl`): the variants as JSON, their commands'
-`$(execpath ...)` expanded against `data`, the pinned profiler (`ncu`, its directory the `CUDA_HOME`) for a profiled variant; its
-output is the session's directory. Where it runs is the caller's, by Bazel's `exec_compatible_with` and `exec_properties`: the rule
-names no platform. `//:session_example` is one on the runner's stub task, checked by `//:test_session_graph`.
+An OVERLAP composes sessions of one kernel into one view: the recorder's variant set built from them (`DIR/set.manifest.json`, a
+variant a session; exactly one plain) and read by the recorder ([the variant set](../specs/record/sampling.md)): each session's
+launch against the plain one's (the promise), the stamped sessions that keep it merged where their records merge, and the segment
+overlay -- every kept session's samples folded over its own segments, beside every record's phases (`set.txt`, `set.json`) -- with
+every session's conditions beside it (`DIR/sessions.json`). Sessions of more than one kernel are refused. A session outside the
+profiler (stamps alone) keeps no promise the recorder can check: it is shown beside the overlay, the timeline of a real run.
+
+In the build graph a session is a device action of its own (`warpline_session`, `bazel/private/session.bzl`): fsla-devtools'
+instrument over the build's TIMING ENTRY, its reps run by fsla-devtools' harness (`fsla_devtools.timing.reps`: set up, warmed,
+each rep's reset, prepare and, with `flush`, an L2 flush, the reps inside the profiler's region, the entry's collect), so an
+inspected rep is run as a timed rep is. It is routed by its own needs (`gpu_counters` only where it profiles, the clock lock where
+it states `clock_mhz`; `affinity` the key that keeps an overlap's sessions on one box), cached on its own inputs, and its kept
+directory (`<name>.dir`) is the session's. An overlap is a CPU action (`warpline_overlap`) over the sessions' directories.
+`//:overlap_example` is one over two sessions on the runner's stub task, checked by `//:test_session_graph`.
 
 ## The breakdown: the profiler's samples in the kernel's regions
 

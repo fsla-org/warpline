@@ -1,27 +1,31 @@
-"""THE SESSION, `warpline session SPEC -o DIR`: one piece of work's VARIANTS run one after another in one place and merged into one
-view (docs/guides/run-layer.md#a-session). The variants are the user's promise that they are one kernel: the plain build, its
-stamped builds (coarse marks, a detail stamp for one phase), each run plain, stamped, profiled or stamped and profiled. Each
-variant is one run (`run.run`, the instruments the modules give), its run manifest written beside it; then the set the recorder
-merges (`SESSION_MERGE`: the promise checked, the stamped variants merged, the samples laid under the stamps).
+"""THE SESSION AND THE OVERLAP (docs/guides/run-layer.md#a-session). A SESSION, `warpline session SPEC -o DIR`, runs ONE build of a
+kernel under ONE setting of the instruments -- plain or stamped, profiled or not -- its call `reps` times back to back, and
+collects all its instruments yield: its records (one a rep), its sampled pages (one a launch), its run manifest, and the
+CONDITIONS it ran under (`session.json`). An OVERLAP, `warpline overlap DIR... -o OUT`, composes sessions of one kernel into one
+view: the recorder's variant set built from them and merged (`SESSION_MERGE`: the promise between the builds checked, the
+stamped sessions merged, the samples laid under the stamps), with every session's conditions beside it.
 
-THE SPEC, `warpline-session/1`:
+THE SPEC, `warpline-session/2`:
 
-    {"format": "warpline-session/1", "kernel": "<the kernel's name, as --place takes it>",
-     "variants": [{"name": "plain", "plain": true, "command": ["./task", "plain"],
-                   "profile": ["PmSampling,PmSampling_WarpStates"]},
-                  {"name": "coarse", "command": ["./task", "coarse"], "stamps": true}]}
+    {"format": "warpline-session/2", "kernel": "<the kernel's name, as --place takes it>", "name": "plain_counters",
+     "plain": true, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "regions": "r.json", "lines": "l.txt",
+     "launch": 0, "reps": 30, "conditions": {"flush": "l2", "warmup": 3}}
 
-The spec's `reps` (default 1) is how many times each variant's task runs its call back to back in the profiler's region,
-handed to it as `WARPLINE_REPS`: a stamped task writes a record a repetition, a profiled one leaves a sampled page a launch,
-and the recorder overlays every repetition of every variant (`SESSION_MERGE`). A variant: its `name` (a directory name),
-`command` (run in the directory the session was started in), at least one instrument
-(`stamps`, `profile`: the specs `run --profile` takes), optionally `regions` and `lines` (given together, with `profile`: the
-profile's samples grouped into the kernel's regions in its run manifest) and `launch` (the launch of the kernel its run manifest
-is of). Exactly one variant is `plain`. Paths are the caller's, relative to where the session was started.
+`name` (a directory name: the session in an overlap), `command` (run in the directory the session was started in, told its
+repetitions by `WARPLINE_REPS`), at least one instrument (`stamps`, `profile`: the specs `run --profile` takes), optionally
+`plain` (the build the others promise to be: exactly one session of an overlap), `regions` and `lines` (given together, with
+`profile`: the profile's samples grouped into the kernel's regions in its run manifest), `launch` (the launch of the kernel its
+run manifest is of), `reps` (default 1) and `conditions` (what the caller ran the reps under: a flush, a clock, a warm-up;
+recorded, never interpreted).
 
-THE DIRECTORY `DIR`: a variant's run in `DIR/<name>/` (its records, the profiler's pages, `run.manifest.json`), the set's manifest
-`DIR/set.manifest.json` (the recorder's variant set: each variant's one record and its raw sampled pages), and what the merge
-writes. A failed variant fails the session: nothing is merged from a session whose work did not all run.
+THE SESSION'S DIRECTORY `DIR`: the run (its records, the profiler's pages, `run.manifest.json`) and `session.json`
+(`warpline-session-dir/1`: the kernel, the name, `plain`, the reps, the instruments, the conditions, and the records and sampled
+pages by their paths in `DIR`). A failed run fails the session.
+
+THE OVERLAP'S DIRECTORY `OUT`: `set.manifest.json` (the recorder's variant set, a variant a session, its paths relative to
+`OUT`), `sessions.json` (every session's name, instruments and conditions) and what the merge writes. Sessions of different
+kernels are refused; sessions whose conditions differ are kept side by side, the merge laying samples under phases only where the
+promise holds.
 """
 from __future__ import annotations
 
@@ -33,18 +37,28 @@ from pathlib import Path
 
 from . import run as run_mod
 
-FORMAT = "warpline-session/1"
-#: where the session writes the variant set's manifest in its directory
+FORMAT = "warpline-session/2"
+#: a session's own record of itself in its directory
+DIR_FORMAT = "warpline-session-dir/1"
+SESSION_FILE = "session.json"
+#: where the overlap writes the variant set's manifest and the sessions' conditions
 SET_MANIFEST = "set.manifest.json"
+SESSIONS_FILE = "sessions.json"
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
+_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "regions", "lines", "launch", "reps", "conditions"}
+
+#: the variable a kernel's task reads its repetitions from: it runs its call that many times back to back in the profiler's
+#: region, and a stamped task writes a record a repetition
+REPS = "WARPLINE_REPS"
 
 
 class SessionError(ValueError):
-    """A session that cannot be read, run or collected, in words."""
+    """A session or an overlap that cannot be read, run or collected, in words."""
 
 
 @dataclass(frozen=True)
-class Variant:
+class Spec:
+    kernel: str
     name: str
     command: tuple[str, ...]
     plain: bool = False
@@ -53,18 +67,8 @@ class Variant:
     regions: str | None = None
     lines: str | None = None
     launch: int | None = None
-
-
-#: the variable a kernel's task reads its repetitions from: it runs its call that many times back to back in the profiler's
-#: region, and a stamped task writes a record a repetition
-REPS = "WARPLINE_REPS"
-
-
-@dataclass(frozen=True)
-class Spec:
-    kernel: str
-    variants: tuple[Variant, ...] = field(default_factory=tuple)
     reps: int = 1
+    conditions: dict = field(default_factory=dict)
 
 
 def read_spec(text: str) -> Spec:
@@ -75,87 +79,105 @@ def read_spec(text: str) -> Spec:
         raise SessionError(f"the spec is not JSON ({e})") from e
     if not isinstance(doc, dict) or doc.get("format") != FORMAT:
         raise SessionError(f"the spec's format is {FORMAT!r}")
-    kernel, given = doc.get("kernel"), doc.get("variants")
+    unknown = set(doc) - _FIELDS
+    if unknown:
+        raise SessionError(f"the spec has unknown fields {sorted(unknown)}")
+    kernel, name = doc.get("kernel"), doc.get("name")
     if not isinstance(kernel, str) or not kernel:
         raise SessionError("the spec names its kernel (`kernel`, as `run --place` takes it)")
-    if not isinstance(given, list) or not given:
-        raise SessionError("the spec lists its variants (`variants`)")
+    if not isinstance(name, str) or not _NAME.match(name):
+        raise SessionError(f"the session's name is a directory name (letters, digits, `_.-`), not {name!r}")
+    command = doc.get("command")
+    if not isinstance(command, list) or not command or not all(isinstance(c, str) for c in command):
+        raise SessionError("its command is a list of strings")
+    profile = doc.get("profile") or []
+    if not isinstance(profile, list) or not all(isinstance(p, str) for p in profile):
+        raise SessionError("its profile is a list of specs (as `run --profile` takes them)")
+    stamps = bool(doc.get("stamps", False))
+    if not stamps and not profile:
+        raise SessionError("a session takes an instrument (`stamps`, `profile`)")
+    regions, lines = doc.get("regions"), doc.get("lines")
+    if (regions is None) != (lines is None) or (regions is not None and not profile):
+        raise SessionError("`regions` and `lines` are given together, with `profile`")
+    launch = doc.get("launch")
+    if launch is not None and (not isinstance(launch, int) or launch < 0):
+        raise SessionError("`launch` is a launch's index")
     reps = doc.get("reps", 1)
     if not isinstance(reps, int) or reps < 1:
         raise SessionError(f"the spec's `reps` is a count of at least 1, not {reps!r}")
-    variants = tuple(_variant(v) for v in given)
-    names = [v.name for v in variants]
-    if len(set(names)) != len(names):
-        raise SessionError(f"two variants share a name: {sorted(n for n in set(names) if names.count(n) > 1)}")
-    if sum(v.plain for v in variants) != 1:
-        raise SessionError("exactly one variant is plain (`plain: true`): the build the others promise to be")
-    return Spec(kernel, variants, reps)
-
-
-def _variant(v) -> Variant:
-    if not isinstance(v, dict):
-        raise SessionError(f"a variant is an object, not {v!r}")
-    name = v.get("name")
-    if not isinstance(name, str) or not _NAME.match(name):
-        raise SessionError(f"a variant's name is a directory name (letters, digits, `_.-`), not {name!r}")
-    unknown = set(v) - {"name", "command", "plain", "stamps", "profile", "regions", "lines", "launch"}
-    if unknown:
-        raise SessionError(f"variant {name}: unknown fields {sorted(unknown)}")
-    command = v.get("command")
-    if not isinstance(command, list) or not command or not all(isinstance(c, str) for c in command):
-        raise SessionError(f"variant {name}: its command is a list of strings")
-    profile = v.get("profile") or []
-    if not isinstance(profile, list) or not all(isinstance(p, str) for p in profile):
-        raise SessionError(f"variant {name}: its profile is a list of specs (as `run --profile` takes them)")
-    stamps = bool(v.get("stamps", False))
-    if not stamps and not profile:
-        raise SessionError(f"variant {name}: a run takes an instrument (`stamps`, `profile`)")
-    regions, lines = v.get("regions"), v.get("lines")
-    if (regions is None) != (lines is None) or (regions is not None and not profile):
-        raise SessionError(f"variant {name}: `regions` and `lines` are given together, with `profile`")
-    launch = v.get("launch")
-    if launch is not None and (not isinstance(launch, int) or launch < 0):
-        raise SessionError(f"variant {name}: `launch` is a launch's index")
-    return Variant(name, tuple(command), bool(v.get("plain", False)), stamps, tuple(profile), regions, lines, launch)
-
-
-def set_manifest(spec: Spec, collected: dict[str, dict[str, run_mod.Collected]], out: Path) -> dict:
-    """The recorder's variant set (`warpline set`'s manifest) of the session's runs: each variant's records, one a rep where it
-    was stamped, and its raw sampled pages, one a launch where it was sampled; paths relative to `out`. A stamped variant that
-    wrote no record is refused."""
-    variants = []
-    for v in spec.variants:
-        got = collected[v.name]
-        records = sorted(p for p in (got["--stamps"].paths if "--stamps" in got else ()))
-        if v.stamps and not records:
-            raise SessionError(f"variant {v.name}: its run wrote no record; a stamped variant writes one a rep")
-        samples = sorted((p for p in (got["--profile"].beside if "--profile" in got else ()) if Path(p).name.startswith("raw.")),
-                         key=lambda p: int(Path(p).name.split(".")[1]))
-        variants.append({"name": v.name, "plain": v.plain,
-                         "stamps": [os.path.relpath(r, out) for r in records] or None,
-                         "samples": [os.path.relpath(p, out) for p in samples]})
-    return {"kernel": spec.kernel, "variants": variants}
+    conditions = doc.get("conditions", {})
+    if not isinstance(conditions, dict):
+        raise SessionError("its `conditions` is an object (what the caller ran the reps under)")
+    return Spec(kernel, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), regions, lines, launch,
+                reps, conditions)
 
 
 def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -> tuple[Path, dict]:
-    """Every variant of `spec` run once into `out/<name>` under the instruments it asks for (`takes`, the modules' `RUN_TAKES`),
-    each one's run manifest written by `write_manifest(variant, run directory, collected)`; then the set's manifest written to
-    `out/SET_MANIFEST`. Returns the session's directory and the set's manifest."""
-    root = run_mod.directory(out)
-    collected: dict[str, dict[str, run_mod.Collected]] = {}
-    for v in spec.variants:
-        asked = [(flag, values) for flag, values in (("--stamps", [] if v.stamps else None),
-                                                     ("--profile", list(v.profile) if v.profile else None)) if values is not None]
-        missing = [flag for flag, _ in asked if flag not in takes]
-        if missing:
-            raise SessionError(f"variant {v.name}: {', '.join(missing)} needs a module this installation has not got")
-        try:
-            os.environ[REPS] = str(spec.reps)
-            where, got = run_mod.run(str(root / v.name), [(flag, takes[flag], values) for flag, values in asked], list(v.command))
-        except run_mod.RunError as e:
-            raise SessionError(f"variant {v.name}: {e}") from e
-        collected[v.name] = got
-        write_manifest(v, where, got)
-    doc = set_manifest(spec, collected, root)
-    (root / SET_MANIFEST).write_text(json.dumps(doc, indent=1) + "\n")
-    return root, doc
+    """The session's run into `out` under the instruments it asks for (`takes`, the modules' `RUN_TAKES`), its run manifest
+    written by `write_manifest(spec, run directory, collected)`, then its `session.json`. Returns the directory and that
+    record."""
+    asked = [(flag, values) for flag, values in (("--stamps", [] if spec.stamps else None),
+                                                 ("--profile", list(spec.profile) if spec.profile else None)) if values is not None]
+    missing = [flag for flag, _ in asked if flag not in takes]
+    if missing:
+        raise SessionError(f"session {spec.name}: {', '.join(missing)} needs a module this installation has not got")
+    try:
+        os.environ[REPS] = str(spec.reps)
+        where, got = run_mod.run(out, [(flag, takes[flag], values) for flag, values in asked], list(spec.command))
+    except run_mod.RunError as e:
+        raise SessionError(f"session {spec.name}: {e}") from e
+    write_manifest(spec, where, got)
+    records = sorted(p for p in (got["--stamps"].paths if "--stamps" in got else ()))
+    if spec.stamps and not records:
+        raise SessionError(f"session {spec.name}: its run wrote no record; a stamped session writes one a rep")
+    samples = sorted((p for p in (got["--profile"].beside if "--profile" in got else ()) if Path(p).name.startswith("raw.")),
+                     key=lambda p: int(Path(p).name.split(".")[1]))
+    doc = {"format": DIR_FORMAT, "kernel": spec.kernel, "name": spec.name, "plain": spec.plain, "reps": spec.reps,
+           "instruments": {"stamps": spec.stamps, "profile": list(spec.profile)}, "conditions": spec.conditions,
+           "records": [os.path.relpath(r, where) for r in records], "samples": [os.path.relpath(p, where) for p in samples]}
+    (where / SESSION_FILE).write_text(json.dumps(doc, indent=1) + "\n")
+    return where, doc
+
+
+def read_session(directory: str) -> dict:
+    """A session's record of itself (`session.json` in its directory), refused in words where it is not one."""
+    path = Path(directory) / SESSION_FILE
+    try:
+        doc = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise SessionError(f"{directory} is not a session's directory ({e})") from e
+    if not isinstance(doc, dict) or doc.get("format") != DIR_FORMAT:
+        raise SessionError(f"{path}'s format is {DIR_FORMAT!r}")
+    return doc
+
+
+def overlap(directories: list[str], out: str) -> tuple[Path, dict]:
+    """The sessions in `directories` composed into `out`: their variant set's manifest (a variant a session, its paths relative
+    to `out`) and every session's conditions. Sessions of more than one kernel are refused, as two of one name, and a set
+    without exactly one plain session. Returns the directory and the set's manifest."""
+    if not directories:
+        raise SessionError("an overlap composes at least one session's directory")
+    sessions = [(Path(d).resolve(), read_session(d)) for d in directories]
+    kernels = sorted({doc["kernel"] for _, doc in sessions})
+    if len(kernels) != 1:
+        raise SessionError(f"an overlap's sessions are of one kernel, not {kernels}")
+    names = [doc["name"] for _, doc in sessions]
+    if len(set(names)) != len(names):
+        raise SessionError(f"two sessions share a name: {sorted(n for n in set(names) if names.count(n) > 1)}")
+    if sum(bool(doc["plain"]) for _, doc in sessions) != 1:
+        raise SessionError("exactly one session is plain (`plain: true`): the build the others promise to be")
+    root = Path(out).resolve()
+    if root.exists() and (not root.is_dir() or any(root.iterdir())):
+        raise SessionError(f"{out} exists and is not an empty directory: an overlap's directory holds that overlap alone")
+    root.mkdir(parents=True, exist_ok=True)
+    variants = []
+    for where, doc in sessions:
+        variants.append({"name": doc["name"], "plain": bool(doc["plain"]),
+                         "stamps": [os.path.relpath(where / r, root) for r in doc["records"]] or None,
+                         "samples": [os.path.relpath(where / p, root) for p in doc["samples"]]})
+    made = {"kernel": kernels[0], "variants": variants}
+    (root / SET_MANIFEST).write_text(json.dumps(made, indent=1) + "\n")
+    conditions = [{"name": doc["name"], "plain": bool(doc["plain"]), "reps": doc["reps"], "instruments": doc["instruments"],
+                   "conditions": doc["conditions"], "directory": os.path.relpath(where, root)} for where, doc in sessions]
+    (root / SESSIONS_FILE).write_text(json.dumps({"kernel": kernels[0], "sessions": conditions}, indent=1) + "\n")
+    return root, made

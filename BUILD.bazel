@@ -2,7 +2,8 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_session")
+load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_overlap")
+load("//bazel/private:stub_session.bzl", "stub_session")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -399,29 +400,40 @@ py_binary(
     main = "tests/run_stub.py",
 )
 
-#: A SESSION IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped variants of one run (the
-#: stamped run above, copied by the stub task), run and merged by one action. No GPU, no profiler.
-warpline_session(
-    name = "session_example",
-    data = [
-        ":run_example.record.json",
-        ":run_stub",
-    ],
+#: AN OVERLAP IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped sessions of one run (the
+#: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`. No GPU, no
+#: profiler.
+stub_session(
+    name = "plain",
     kernel = "sample::tile_kernel<0>(Params)",
-    variants = json.encode([
-        {"name": "plain", "plain": True, "stamps": True,
-         "command": ["$(execpath :run_stub)", "task", "--record", "$(execpath :run_example.record.json)", "plain"]},
-        {"name": "coarse", "stamps": True,
-         "command": ["$(execpath :run_stub)", "task", "--record", "$(execpath :run_example.record.json)", "coarse"]},
-    ]),
+    label_name = "plain",
+    plain = True,
+    record = ":run_example.record.json",
+    stub = ":run_stub",
 )
 
-#: the session's directory holds each variant's run manifest, the variant set and the set's report
+stub_session(
+    name = "coarse",
+    kernel = "sample::tile_kernel<0>(Params)",
+    label_name = "coarse",
+    record = ":run_example.record.json",
+    stub = ":run_stub",
+)
+
+warpline_overlap(
+    name = "overlap_example",
+    sessions = [
+        ":plain",
+        ":coarse",
+    ],
+)
+
+#: the overlap's directory holds the variant set naming each session's record, every session's conditions and the set's report
 py_test(
     name = "test_session_graph",
     srcs = ["tests/test_session_graph.py"],
-    args = ["$(rootpath :session_example)"],
-    data = [":session_example"],
+    args = ["$(rootpath :overlap_example)"],
+    data = [":overlap_example"],
     main = "tests/test_session_graph.py",
 )
 
