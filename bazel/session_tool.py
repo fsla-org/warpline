@@ -1,0 +1,83 @@
+"""A SESSION'S TOOL (`warpline_session`, bazel/private/session.bzl): run by fsla-devtools' instrument in its tree, the entry's
+runfiles laid out at their runfiles paths (the tree's root their runfiles directory). It writes the session's spec
+(`warpline-session/2`) whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
+up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's region, the entry's collect), runs `warpline
+session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
+
+    session_tool.py --kernel K --name N [--plain] [--stamps] [--profile SPEC]... [--regions F --lines F] [--launch I]
+                    --reps R [--warmup W] [--flush] [--clock-mhz M] --entry DESCRIPTION [--cell NAME] --dir DIR --json OUT
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+#: warpline's package in the tree: this file's repository (`external/warpline/bazel/session_tool.py`)
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def profiler_home(tree: Path) -> str | None:
+    """The directory of the pinned Nsight Compute's `ncu` in the tree (`@nsight_compute//:ncu`, under its `target/<host>/`):
+    the `CUDA_HOME` warpline's runner finds the profiler in; None where the tree holds none."""
+    found = sorted(p.parent for p in tree.glob("external/*/target/*/ncu") if p.is_file())
+    if len(found) > 1:
+        raise SystemExit(f"session: the tree holds {len(found)} pinned profilers, not one")
+    return str(found[0].absolute()) if found else None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--kernel", required=True)
+    ap.add_argument("--name", required=True)
+    ap.add_argument("--plain", action="store_true")
+    ap.add_argument("--stamps", action="store_true")
+    ap.add_argument("--profile", action="append", default=[])
+    ap.add_argument("--regions")
+    ap.add_argument("--lines")
+    ap.add_argument("--launch", type=int)
+    ap.add_argument("--reps", type=int, required=True)
+    ap.add_argument("--warmup", type=int, default=3)
+    ap.add_argument("--flush", action="store_true")
+    ap.add_argument("--clock-mhz", type=int)
+    ap.add_argument("--entry", required=True, help="the entry's description, at its runfiles path in the tree")
+    ap.add_argument("--cell")
+    ap.add_argument("--dir", required=True, type=Path)
+    ap.add_argument("--json", required=True, type=Path)
+    a = ap.parse_args()
+    tree = Path.cwd()
+    scratch = Path(tempfile.mkdtemp(prefix="warpline-session-"))
+    collected = scratch / "collected"
+    collected.mkdir()
+    command = [sys.executable, "-m", "fsla_devtools.timing.reps", "--runfiles", str(tree), "--entry", a.entry,
+               "--reps", str(a.reps), "--warmup", str(a.warmup), "--out", str(collected.absolute())]
+    command += ["--cell", a.cell] if a.cell else []
+    command += ["--flush"] if a.flush else []
+    conditions = {"warmup": a.warmup, "cache": "l2 flushed before each rep" if a.flush else
+                  ("the profiler's own (all caches, each pass)" if a.profile else "as the previous rep left it"),
+                  "clock_mhz": a.clock_mhz}
+    spec = {"format": "warpline-session/2", "kernel": a.kernel, "name": a.name, "plain": a.plain, "stamps": a.stamps,
+            "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
+    if a.regions:
+        spec |= {"regions": a.regions, "lines": a.lines}
+    if a.launch is not None:
+        spec["launch"] = a.launch
+    spec_path = scratch / "session.spec.json"
+    spec_path.write_text(json.dumps(spec, indent=1) + "\n")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))
+    home = profiler_home(tree)
+    if home:
+        env["CUDA_HOME"] = home
+    done = subprocess.run([sys.executable, "-m", "warpline", "session", str(spec_path), "-o", str(a.dir)], env=env, check=False)
+    if done.returncode:
+        return done.returncode
+    a.json.write_text((a.dir / "session.json").read_text())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

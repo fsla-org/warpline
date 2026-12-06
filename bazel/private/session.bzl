@@ -1,53 +1,99 @@
-"""`warpline_session`: one piece of work's VARIANTS run and merged into one view, as one action (`warpline session`,
-docs/guides/run-layer.md#a-session). The variants are the caller's builds of one kernel (the plain build, its stamped builds),
-each a command over the files in `data`; the action writes the session's directory (`<name>`: each variant's run, its run
-manifest, the variant set and what the recorder merged from it). Where the action runs is the caller's, by Bazel's own
-`exec_compatible_with` and `exec_properties` (a card with the profiler's counters, for a profiled variant): this rule names no
-platform."""
+"""THE SESSION AND THE OVERLAP in the graph (docs/guides/run-layer.md#a-session).
 
-def _session_impl(ctx):
+`warpline_session`: ONE build of a kernel run under ONE setting of the instruments, its call `reps` times back to back, as a
+device action of its own -- fsla-devtools' instrument over the build's timing entry (`entry`), its reps run by fsla-devtools'
+harness (`fsla_devtools.timing.reps`: set up, warmed, each rep's reset, prepare and L2 flush where asked, the reps inside the
+profiler's region) under `warpline session`. It is routed by its own needs (`gpu_counters` only where it profiles, the clock
+lock where it states a level), cached on its own inputs, and its kept directory is the session's (`<name>.dir`: the run, its run
+manifest, `session.json` with the conditions it ran under). A workspace that calls it has fsla-devtools' environment (`venv`)
+and the pinned profiler (`ncu`, its files) where it profiles.
+
+`warpline_overlap`: sessions of one kernel composed into one view, a CPU action (`warpline overlap`): the variant set built from
+them and merged by the recorder, every session's conditions beside it.
+"""
+
+load("@fsla_devtools//bazel:defs.bzl", "instrument")
+
+#: warpline's own files a session's tool imports in the instrument's tree
+_WARPLINE_FILES = [
+    Label("//:checker"),
+    Label("//:facts"),
+    Label("//:facts_files"),
+    Label("//:recorder"),
+    Label("//:shared"),
+    Label("//:warpline/_pricing.so"),
+]
+
+def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], regions = None,
+                     lines = None, launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
+                     affinity = None, cell = None, ncu = [], data = [], **kwargs):
+    """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
+    --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
+    (a session outside the profiler; the profiler flushes its own), `regions` and `lines` (labels) the profile's samples grouped
+    into the kernel's regions. `needs`, `clock_mhz`, `timeout_s` and `affinity` route it (fsla-devtools' `device_routing`);
+    `ncu` the pinned profiler's targets, where it profiles."""
+    if not stamps and not profile:
+        fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
+    if (regions == None) != (lines == None) or (regions != None and not profile):
+        fail("%s: `regions` and `lines` are given together, with `profile`" % name)
+    if profile and not ncu:
+        fail("%s: a profiled session names the pinned profiler (`ncu`)" % name)
+    args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
+    args += ["--plain"] if plain else []
+    args += ["--stamps"] if stamps else []
+    args += ["--flush"] if flush else []
+    for spec in profile:
+        args += ["--profile", spec]
+    if regions != None:
+        args += ["--regions", "$(rootpath %s)" % regions, "--lines", "$(rootpath %s)" % lines]
+    if launch != None:
+        args += ["--launch", str(launch)]
+    if clock_mhz != None:
+        args += ["--clock-mhz", str(clock_mhz)]
+    if cell != None:
+        args += ["--cell", cell]
+    instrument(
+        name = name,
+        arguments = args,
+        affinity = affinity,
+        clock_mhz = clock_mhz,
+        data = _WARPLINE_FILES + ([regions, lines] if regions != None else []) + (ncu if profile else []) + data,
+        entry = entry,
+        keep_dir = True,
+        needs = needs,
+        timeout_s = timeout_s,
+        tool = Label("//bazel:session_tool.py"),
+        venv = venv,
+        **kwargs
+    )
+
+def _overlap_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
-    spec = ctx.actions.declare_file(ctx.label.name + ".session.json")
-    targets = ctx.attr.data
-    variants = []
-    for v in json.decode(ctx.attr.variants):
-        v = dict(v)
-        v["command"] = [ctx.expand_location(c, targets) for c in v["command"]]
-        for key in ("regions", "lines"):
-            if key in v:
-                v[key] = ctx.expand_location(v[key], targets)
-        variants.append(v)
-    ctx.actions.write(spec, json.encode({"format": "warpline-session/1", "kernel": ctx.attr.kernel, "variants": variants}))
-    env = dict(ctx.attr.env)
-    inputs = [spec] + ctx.files.data
-    if ctx.file.ncu:
-        env["CUDA_HOME"] = ctx.file.ncu.dirname
-        inputs += [ctx.file.ncu] + ctx.files.ncu_files
+    sessions = []
+    for t in ctx.attr.sessions:
+        kept = [f for f in t[DefaultInfo].files.to_list() if f.is_directory]
+        if len(kept) != 1:
+            fail("%s: %s is not a session (one kept directory, `warpline_session`)" % (ctx.label, t.label))
+        sessions.append(kept[0])
+    args = ctx.actions.args()
+    args.add("overlap")
+    args.add_all(sessions, expand_directories = False)
+    args.add("-o", out.path)
     ctx.actions.run(
         executable = ctx.attr._cli[DefaultInfo].files_to_run,
-        arguments = ["session", spec.path, "-o", out.path],
-        inputs = depset(inputs, transitive = [t[DefaultInfo].default_runfiles.files for t in targets]),
-        tools = [t[DefaultInfo].files_to_run for t in targets if t[DefaultInfo].files_to_run.executable],
+        arguments = [args],
+        inputs = sessions,
         outputs = [out],
-        env = env,
-        mnemonic = "WarplineSession",
-        progress_message = "warpline session %{label}",
+        mnemonic = "WarplineOverlap",
+        progress_message = "warpline overlap %{label}",
     )
     return [DefaultInfo(files = depset([out]))]
 
-warpline_session = rule(
-    implementation = _session_impl,
-    doc = "one piece of work's variants run and merged into one view, as one action (`warpline session`)",
+warpline_overlap = rule(
+    implementation = _overlap_impl,
+    doc = "sessions of one kernel composed into one view (`warpline overlap`), a CPU action",
     attrs = {
-        "kernel": attr.string(mandatory = True, doc = "the kernel's name, as `warpline run --place` takes it"),
-        "variants": attr.string(mandatory = True, doc = "the variants, JSON (`warpline-session/1`'s `variants`): each " +
-                                                        "command's, `regions`' and `lines`' `$(location ...)` expanded " +
-                                                        "against `data`"),
-        "data": attr.label_list(allow_files = True, doc = "everything the variants' commands run and read"),
-        "env": attr.string_dict(doc = "the commands' environment, beside the profiler's"),
-        "ncu": attr.label(allow_single_file = True, doc = "the pinned profiler (`@nsight_compute//:ncu`), for a profiled " +
-                                                          "variant: `CUDA_HOME` its directory"),
-        "ncu_files": attr.label_list(allow_files = True, doc = "the profiler's files (`@nsight_compute//:files`)"),
+        "sessions": attr.label_list(mandatory = True, doc = "the sessions (`warpline_session`): exactly one plain"),
         "_cli": attr.label(default = Label("//:cli"), executable = True, cfg = "exec"),
     },
 )

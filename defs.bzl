@@ -7,7 +7,8 @@ under `bazel/private/`; this file defines nothing.
 - a card's generated facts header for the pricing primitive (`warpline_card_header`): `bazel/private/pricing.bzl`
 - an architecture's probe program and the CUDA toolchain it is built with (`warpline_rates_probe`, `warpline_cuda_toolchain`):
   `bazel/private/probe.bzl`
-- a session of one piece of work's variants, run and merged into one view (`warpline_session`): `bazel/private/session.bzl`
+- a session (one build under one setting of the instruments, on fsla-devtools' harness: `warpline_session`) and an overlap of
+  sessions into one view (`warpline_overlap`): `bazel/private/session.bzl`
 
     load("@warpline//:defs.bzl", "warpline_check_test")
 """
@@ -22,7 +23,7 @@ load(
 )
 load("//bazel/private:floor.bzl", _warpline_floor_bound = "warpline_floor_bound")
 load("//bazel/private:pricing.bzl", _warpline_card_header = "warpline_card_header")
-load("//bazel/private:session.bzl", _warpline_session = "warpline_session")
+load("//bazel/private:session.bzl", _warpline_overlap = "warpline_overlap", _warpline_session = "warpline_session")
 load(
     "//bazel/private:probe.bzl",
     _warpline_cuda_toolchain = "warpline_cuda_toolchain",
@@ -39,3 +40,4 @@ warpline_card_header = _warpline_card_header
 warpline_cuda_toolchain = _warpline_cuda_toolchain
 warpline_rates_probe = _warpline_rates_probe
 warpline_session = _warpline_session
+warpline_overlap = _warpline_overlap

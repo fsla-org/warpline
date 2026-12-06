@@ -12,7 +12,9 @@ bazel_dep(name = "rules_cc", version = "0.2.28")
 #: example kernels (`examples/`) are compiled with and the checker's saved outputs are tested against. The extension is
 #: fsla-devtools' environment extension (public), at a commit; it is rules_cuda's redistributable form under another name,
 #: with the disassemblers and `cu++filt` the checker calls, which rules_cuda's components do not name.
-bazel_dep(name = "fsla_devtools", version = "0.1.0", dev_dependency = True)
+#: fsla-devtools is also a RUNTIME dependency (Blake, 2026-12-06): a session (`warpline_session`) is its instrument over a timing
+#: entry, the reps run by its harness; a workspace that depends on warpline resolves it, at the commit its own override pins
+bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
     commit = "257f2f2080cf6aae391bb8c1167b8f6cc37df2da",

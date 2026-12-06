@@ -369,9 +369,9 @@ def cmd_set(a) -> int:
 
 
 def merge_session(manifest: Path, out: Path) -> list[str]:
-    """A session's variant set (`warpline session`): the set's report (`set.txt`, and `set.json`: the promise, the timeline,
-    the segment overlay) and the merged record of the stamped variants that kept the promise (`merged.record.json`), written
-    into the session's directory `out`; returns the lines said."""
+    """An overlap's variant set (`warpline overlap`, a variant a session): the set's report (`set.txt`, and `set.json`: the
+    promise, the timeline, the segment overlay) and the merged record of the stamped sessions that kept the promise
+    (`merged.record.json`), written into the overlap's directory `out`; returns the lines said."""
     try:
         res = variants.run(str(manifest))
     except (variants.SetError, sampling.SamplingError, merge.MergeError) as e:
@@ -385,7 +385,7 @@ def merge_session(manifest: Path, out: Path) -> list[str]:
     return said
 
 
-#: what the recorder does with a session (`warpline session`): it merges the session's variant set
+#: what the recorder does with an overlap (`warpline overlap`): it merges the overlap's variant set
 SESSION_MERGE = {"--stamps": merge_session}
 
 

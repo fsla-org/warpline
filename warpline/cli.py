@@ -15,9 +15,11 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   instrumented (`run.py`, docs/guides/run-layer.md): its records and the profiler's exports collected into DIR, and, with `--place`,
   the run manifest written there from them (`DIR/run.manifest.json`, by `run-manifest`'s code). At least one instrument; an
   instrument whose module is absent is refused by name.
-- `warpline session SPEC -o DIR`: a SESSION of one piece of work (`session.py`, docs/guides/run-layer.md#a-session): its
-  variants, the user's promise that they are one kernel (the plain build, its stamped builds; each run stamped, profiled or both),
-  run one after another into DIR, each with its run manifest; then the set merged by the recorder (`SESSION_MERGE`).
+- `warpline session SPEC -o DIR`: a SESSION (`session.py`, docs/guides/run-layer.md#a-session): one build of a kernel run under
+  one setting of the instruments (stamped, profiled or both), its call `reps` times, into DIR with its run manifest and
+  `session.json` (the conditions it ran under, what it collected).
+- `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel: the variant set built from them (exactly one plain)
+  and merged by the recorder (`SESSION_MERGE`), every session's conditions beside it (`sessions.json`).
 - `warpline floor <work> --rates FILE|DEVICE --clock GHZ [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
   --factor F [--tolerance T] [--twin-tolerance T] [--kernel REGEX] [--figure launch/grid_ns|launch/ns|launch/cycles] [--reason TEXT]]`: a kernel's
   FLOOR (`floor.py`, docs/specs/floor/floor.md), its work (a declaration's file, or a work function `module.path:function` called with
@@ -224,22 +226,33 @@ def run_task(a) -> int:
 
 
 def run_session(a) -> int:
-    """`session`: every variant of the spec run once into `-o DIR`, each with its run manifest, and the set merged by the module
-    that merges a set (`SESSION_MERGE`, the recorder's): the promise checked, the stamped variants merged, the samples laid under
-    the stamps."""
+    """`session`: one build of the kernel run under one setting of the instruments into `-o DIR`, its call `reps` times back to
+    back: its run manifest and `session.json` (what it ran under, what it collected)."""
     try:
         spec = session_mod.read_spec(Path(a.spec).read_text())
         takes = _gathered(a.modules, "RUN_TAKES")
 
-        def write_manifest(v, where, got):
-            #: a variant's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
+        def write_manifest(s, where, got):
+            #: a session's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
             given = {takes[flag].gives: list(c.paths)[:1] if flag == "--stamps" else list(c.paths) for flag, c in got.items()}
             said = {takes[flag].gives: c.said for flag, c in got.items()}
-            made = made_run_manifest(a.modules, given, spec.kernel, said, v.launch, (v.regions, v.lines))
+            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.regions, s.lines))
             (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made))
-            print(f"{v.name}: wrote {where / RUN_MANIFEST}")
+            print(f"{s.name}: wrote {where / RUN_MANIFEST}")
 
         root, _ = session_mod.run(spec, a.out, takes, write_manifest)
+        print(f"{spec.name}: wrote {root / session_mod.SESSION_FILE}")
+    except (_Refused, *_USER_ERRORS) as e:
+        return _fail(e)
+    return 0
+
+
+def run_overlap(a) -> int:
+    """`overlap`: sessions of one kernel composed into `-o DIR` -- the variant set built from them and merged by the module that
+    merges a set (`SESSION_MERGE`, the recorder's): the promise checked, the stamped sessions merged, the samples laid under
+    the stamps -- with every session's conditions beside it."""
+    try:
+        root, _ = session_mod.overlap(a.sessions, a.out)
         merge = _gathered(a.modules, "SESSION_MERGE").get("--stamps")
         if merge is None:
             print(f"wrote {root / session_mod.SET_MANIFEST}; no merge: the recorder module merges a set")
@@ -412,11 +425,17 @@ def register(sub) -> None:
     rn.add_argument("-o", "--out", metavar="DIR", required=True, help="the run's directory: made, refused when not empty")
     rn.add_argument("command", nargs=argparse.REMAINDER, help="after `--`: the task's command and its arguments")
     rn.set_defaults(fn=run_task)
-    se = sub.add_parser("session", help="a SESSION of one piece of work: its variants (plain, stamped, profiled) run one after "
-                                        "another, each with its run manifest, and merged into one view (docs/guides/run-layer.md)")
-    se.add_argument("spec", help="the session's spec (`warpline-session/1`): the kernel and its variants")
+    se = sub.add_parser("session", help="a SESSION: one build of a kernel run under one setting of the instruments, its call "
+                                        "`reps` times, all they yield collected with the conditions it ran under "
+                                        "(docs/guides/run-layer.md#a-session)")
+    se.add_argument("spec", help="the session's spec (`warpline-session/2`): the kernel, the build's command, its instruments")
     se.add_argument("-o", "--out", metavar="DIR", required=True, help="the session's directory: made, refused when not empty")
     se.set_defaults(fn=run_session)
+    ov = sub.add_parser("overlap", help="an OVERLAP: sessions of one kernel composed into one view, the promise between "
+                                        "their builds checked, the stamped ones merged, the samples laid under the stamps")
+    ov.add_argument("sessions", nargs="+", metavar="SESSION", help="a session's directory (`warpline session -o`)")
+    ov.add_argument("-o", "--out", metavar="DIR", required=True, help="the overlap's directory: made, refused when not empty")
+    ov.set_defaults(fn=run_overlap)
     fl = sub.add_parser("floor", help="a kernel's FLOOR: its declared work over a device's measured rates, by phase, the "
                                       "stream that binds (--bound: the declarations a run manifest is judged by)")
     fl.add_argument("work", help="the kernel's work: a declaration's file (`warpline-work/1`, docs/specs/floor/floor.md), or a work "

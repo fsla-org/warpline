@@ -9,4 +9,8 @@ filegroup(
 )
 
 #: the stub, which `//toolchain:stub` holds to fsla-devtools' own
-exports_files(["bazel"])
+exports_files([
+    "bazel",
+    #: a session's tool, run by fsla-devtools' instrument in its tree (`warpline_session`)
+    "session_tool.py",
+])
