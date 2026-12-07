@@ -1,4 +1,5 @@
 load("//:defs.bzl", "warpline_check", "warpline_check_test")
+load(":directory.bzl", "units_directory")
 load("//bazel/private:cuda.bzl", "CUT_EXECROOT", "kernel_outputs")
 
 #: the hermetic check (`//toolchain:hermetic`) reads the checker's actions on the kernels
@@ -104,6 +105,36 @@ warpline_check(
     notices = [":steps.ptxas"],
     toolkit = "@cuda_tools//:toolkit",
 )
+
+#: THE SAME TWO UNITS AS A DIRECTORY (`binary_directories`): the units of a program whose build learns them when it runs (a kernel's arms
+#: compiled by dynamic actions) are a directory, a file a unit; a manifest of each file is an action declared once the directory is built,
+#: and the comparison is `units_check`'s
+units_directory(
+    name = "units",
+    srcs = [
+        ":steps.cubin",
+        ":mma.cubin",
+    ],
+)
+
+warpline_check(
+    name = "directory_check",
+    binary_directories = [":units"],
+    declarations = [
+        "steps.declarations.json",
+        "mma.declarations.json",
+    ],
+    notices = [":steps.ptxas"],
+    toolkit = "@cuda_tools//:toolkit",
+)
+
+#: the two forms' manifests, held equal (`//:directory_manifest_test`)
+[filegroup(
+    name = check + "_manifest",
+    srcs = [":" + check],
+    output_group = "manifest",
+    visibility = ["//:__pkg__"],
+) for check in ("units_check", "directory_check")]
 
 warpline_check(
     name = "mma_check",

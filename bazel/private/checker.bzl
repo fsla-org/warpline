@@ -115,7 +115,40 @@ WARPLINE_CHECK_ATTRS = {
     "_warpline_cli": attr.label(default = Label("//:checker_cli"), executable = True, cfg = "exec"),
 }
 
-def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], unit_notices = {}):
+def _manifest_each(template_ctx, *, input_directories, output_directories, tools, additional_inputs, additional_params):
+    """A MANIFEST A FILE of a directory of compiled units (`binary_directories`): each unit's own action, as a listed unit's -- the
+    program's saved messages, ledger and line marks, and its own saved messages, the file of the notices' directory whose name
+    starts with the unit's stem."""
+    saved = {f.basename.split(".", 1)[0]: f for f in input_directories["notices"].children} if "notices" in input_directories else {}
+    for unit in input_directories["units"].children:
+        stem = unit.basename.split(".", 1)[0]
+        manifest = template_ctx.declare_file(stem + ".manifest.json", directory = output_directories["manifests"])
+        run = template_ctx.args()
+        run.add("manifest")
+        run.add(unit)
+        run.add("-o", manifest)
+        run.add("--allow-empty")
+        if additional_params["arch"]:
+            run.add("--arch", additional_params["arch"])
+        if additional_params["toolkit"]:
+            run.add("--toolkit", additional_params["toolkit"])
+        own = [saved[stem]] if stem in saved else []
+        run.add_all(additional_inputs["notices"], before_each = "--notices")
+        run.add_all(own, before_each = "--notices")
+        for flag in ("ledger", "lines"):
+            if flag in additional_inputs:
+                run.add("--" + flag, additional_inputs[flag])
+        template_ctx.run(
+            executable = tools["cli"],
+            arguments = [run],
+            inputs = depset(
+                [unit] + own + [additional_inputs[flag] for flag in ("ledger", "lines") if flag in additional_inputs],
+                transitive = [additional_inputs["toolkit"], additional_inputs["notices"]],
+            ),
+            outputs = [manifest],
+        )
+
+def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}):
     """THE CHECKER AS TWO BUILD ACTIONS of the calling rule: the MANIFEST of `binary`, then its COMPARISON with the declarations
     (and the kernels' run manifests). The comparison's action fails on a refusal, printing it, so whatever depends on its output
     (the rule's own default outputs, say) is not built while one stands. The rule carries `WARPLINE_CHECK_ATTRS`.
@@ -130,6 +163,11 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
         independent of each other, and one COMPARISON of all of them judged as one (the checkers read the manifests as one). A change to
         one unit re-reads that unit's manifest alone.
       unit_notices: with `binaries`, a unit's own saved messages, `{binary File: [notice Files]}`, read in its manifest (`notices` are read by each).
+      binary_directories: beside `binaries`, DIRECTORIES of compiled units whose files the build knows only when it runs (a rule's
+        `declare_directory`, filled by per-file actions), each `struct(units = the directory, notices = the directory of the units'
+        saved messages or None)`: a MANIFEST A FILE, each its own action declared once the directory is built
+        (`ctx.actions.map_directory`), into `<name>.<directory's name>.manifests`; a unit's notices are the file of `notices`
+        whose name starts with the unit's stem (its name up to the first dot).
       declarations: the File of the declarations (JSON, docs/guides/declaring.md), for the one architecture read, or a list
         of Files read as one (`compare --declare A --declare B`): the declarations every architecture shares beside one
         architecture's own.
@@ -146,8 +184,8 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
     """
     cli = ctx.attr._warpline_cli[DefaultInfo].files_to_run
     declared = declarations if type(declarations) == "list" else [declarations]
-    if (binary == None) == (not binaries):
-        fail("warpline_check_actions %s: give exactly one of binary and binaries" % name)
+    if (binary == None) == (not (binaries or binary_directories)):
+        fail("warpline_check_actions %s: give exactly one of binary and binaries (with `binary_directories`, directories of units)" % name)
     report = ctx.actions.declare_file(name + ".check.txt")
 
     # ACTION 1, THE MANIFEST of each binary: what each rule found on each kernel of it, written whole whatever it found.
@@ -179,9 +217,27 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
         )
         manifests.append(manifest)
 
+    # A MANIFEST A FILE of each directory of units, its actions declared once the directory is built
+    for held in binary_directories:
+        made = ctx.actions.declare_directory("%s.units/%s.manifests" % (name, held.units.basename))
+        ctx.actions.map_directory(
+            input_directories = {"units": held.units} | ({"notices": held.notices} if held.notices else {}),
+            output_directories = {"manifests": made},
+            tools = {"cli": cli},
+            additional_inputs = {"toolkit": depset(toolkit), "notices": depset(notices)} | {
+                flag: file
+                for flag, file in (("ledger", ledger), ("lines", lines))
+                if file
+            },
+            additional_params = {"arch": arch or "", "toolkit": _toolkit_root(toolkit) if toolkit else ""},
+            mnemonic = "WarplineManifest",
+            implementation = _manifest_each,
+        )
+        manifests.append(made)
+
     # THE MERGE of the units' manifests, the program's one manifest (`<name>.manifest.json`): a cheap action over small files
     unit_manifests = manifests
-    if binaries:
+    if binaries or binary_directories:
         merged = ctx.actions.declare_file(name + ".manifest.json")
         join = ctx.actions.args()
         join.add("merge-manifests")
@@ -228,6 +284,7 @@ def _warpline_check_impl(ctx):
         name = ctx.label.name,
         binary = ctx.file.binary,
         binaries = ctx.files.binaries,
+        binary_directories = [struct(units = held, notices = None) for held in ctx.files.binary_directories],
         declarations = ctx.files.declarations,
         arch = ctx.attr.arch,
         toolkit = ctx.files.toolkit,
@@ -247,6 +304,7 @@ _warpline_check = rule(
     attrs = WARPLINE_CHECK_ATTRS | {
         "binary": attr.label(allow_single_file = True),
         "binaries": attr.label_list(allow_files = True),
+        "binary_directories": attr.label_list(allow_files = True),
         "declarations": attr.label_list(allow_files = [".json"], mandatory = True),
         "arch": attr.string(),
         "toolkit": attr.label(allow_files = True),
@@ -272,6 +330,9 @@ def warpline_check(name, declarations, binary = None, **kwargs):
       binaries: instead of `binary`, labels of the compiled units of one program (`binaries = [...]` in `**kwargs`): each unit's manifest is an
         action of its own (`<name>.units/<unit>.manifest.json`), merged into `<name>.manifest.json` (the output group `manifest`), and the comparison judges that, so
         a change to one unit re-reads that unit alone and the units are read in parallel.
+      binary_directories: beside or instead of `binaries`, labels whose file is a DIRECTORY of compiled units (`binary_directories = [...]`
+        in `**kwargs`), for a program whose units the build learns only when it runs: a manifest a file of the directory, each its own
+        action, declared once the directory is built, merged with the rest.
       declarations: a label of the project's declarations file (JSON, docs/guides/declaring.md), for the binary's
         build target: one target is one architecture, so a declaration carries none; or a list of labels read as one, the
         declarations every architecture shares beside one architecture's own. It may hold the checkers over the

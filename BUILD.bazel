@@ -648,6 +648,23 @@ py_test(
     main = "tests/recorder/park_host.py",
 )
 
+#: A DIRECTORY OF UNITS IS CHECKED AS THE SAME UNITS LISTED (`warpline_check`'s `binary_directories`, a manifest a file by an action declared
+#: once the directory is built): the two example checks' program manifests are the same bytes
+py_test(
+    name = "directory_manifest_test",
+    size = "small",
+    srcs = ["tests/checker/directory_manifest.py"],
+    args = [
+        "$(rootpath //examples/checker:units_check_manifest)",
+        "$(rootpath //examples/checker:directory_check_manifest)",
+    ],
+    data = [
+        "//examples/checker:directory_check_manifest",
+        "//examples/checker:units_check_manifest",
+    ],
+    main = "tests/checker/directory_manifest.py",
+)
+
 py_test(
     name = "stamp_example_test",
     size = "small",
