@@ -148,7 +148,7 @@ def _manifest_each(template_ctx, *, input_directories, output_directories, tools
             outputs = [manifest],
         )
 
-def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}, compare = True):
+def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}):
     """THE CHECKER AS TWO BUILD ACTIONS of the calling rule: the MANIFEST of `binary`, then its COMPARISON with the declarations
     (and the kernels' run manifests). The comparison's action fails on a refusal, printing it, so whatever depends on its output
     (the rule's own default outputs, say) is not built while one stands. The rule carries `WARPLINE_CHECK_ATTRS`.
@@ -178,15 +178,16 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
       notes: the File of the project's notes per rule, when they are not in the declarations.
       lines: the File of the disassembly with source-line marks.
       runs: the Files of run manifests of the binary's kernels.
-      compare: False makes the manifest alone and no comparison (`declarations` may be None): the project judges the manifest with
-        a test (`warpline_compare_test`), so a refusal is a test's failure and the binary builds whatever the checker finds.
 
     Returns:
-      struct(manifest = the manifest's File (with `binaries`, the units' merged), units = the units' manifests' Files, report = the comparison's File,
-      None with `compare = False`).
+      struct(manifest = the manifest's File (with `binaries`, the units' merged), units = the units' manifests' Files, report = the comparison's File).
+      A RULE THAT BUILDS ITS BINARY WHATEVER THE CHECKER FINDS leaves `report` out of its default outputs: the manifest is then the
+      build's and the comparison an action nothing asks for, the project judging the manifest with a test (`warpline_compare_test`
+      over the manifest and the declarations), so a refusal is a test's failure; what must not exist unchecked (a package that
+      ships) asks for `report`.
     """
     cli = ctx.attr._warpline_cli[DefaultInfo].files_to_run
-    declared = declarations if type(declarations) == "list" else [declarations] if declarations else []
+    declared = declarations if type(declarations) == "list" else [declarations]
     if (binary == None) == (not (binaries or binary_directories)):
         fail("warpline_check_actions %s: give exactly one of binary and binaries (with `binary_directories`, directories of units)" % name)
 
@@ -254,11 +255,6 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
             progress_message = "warpline merge %{label} (" + name + ")",
         )
         manifests = [merged]
-
-    # THE MANIFEST ALONE (`compare = False`): the project judges it with a test (`warpline_compare_test`), so a refusal is a
-    # test's failure and the binary builds whatever the checker finds
-    if not compare:
-        return struct(manifest = manifests[0], units = unit_manifests, report = None)
 
     # ACTION 2, THE COMPARISON: the manifest (and the kernels' run manifests) against the declarations; a refusal fails the
     # build and prints itself.
