@@ -15,10 +15,13 @@ A region is a name and the SPANS of source it holds: `FILE` (the whole file) or 
 line info names it. A name is a letter, then letters, digits, `_`, `.` or `-`; `other` is reserved. Function names are not a form:
 line info names a file and a line, no function; a function is the lines it spans.
 
-AN INSTRUCTION'S LINE is its innermost source line (`readers.source_lines`: an inlined helper's own file, not its caller's), so a
-region of a helper's file takes the helper's instructions wherever it is inlined. Each instruction is in exactly ONE region or in
-`other` (the lines no region names, and an instruction with no line of its own): a line two regions both name is refused, naming
-them, never counted twice.
+AN INSTRUCTION'S REGION is that of ITS INNERMOST LINE A REGION NAMES (`readers.inline_frames`: its source line, then each line it
+was inlined at, outward). A region of a helper's file takes the helper's instructions wherever it is inlined; a helper no region
+names -- an atom a kernel's every part calls: a wait, a copy's issue -- is counted where it was called, in the region of its
+caller's line, so a region of a function's lines holds what that function does and not only the text written in it. The listing
+that carries the callers is `nvdisasm --print-line-info-inline`'s; one without them (`--print-line-info`) places an instruction
+by its own line alone. Each instruction is in exactly ONE region or in `other` (no line of its chain is named, or it has no line
+of its own): a line two regions both name is refused, naming them, never counted twice.
 
 THE JOIN: the source page's addresses are the profiler's; an instruction's offset in its function is its address less the page's
 first (the function's first instruction), the offset the listing (`nvdisasm --print-line-info` of the binary built with
@@ -92,10 +95,12 @@ def load_regions(text: str) -> dict[str, tuple[Span, ...]]:
     return out
 
 
-def _function(listing: str, kernel: str, demangle: Callable[[list[str]], dict[str, str]]) -> tuple[str, dict[int, tuple[str, int]]]:
-    """The listing's function of the profiled kernel and its line table: the one function a listing holds, else the one whose
-    demangled name is the kernel's (`ncu.kernel_key`). Refused where the function has no line info."""
-    found = readers.source_lines(listing)
+def _function(listing: str, kernel: str, demangle: Callable[[list[str]], dict[str, str]]
+              ) -> tuple[str, dict[int, tuple[tuple[str, int], ...]]]:
+    """The listing's function of the profiled kernel and its table of inline chains (an instruction's lines, the innermost
+    first): the one function a listing holds, else the one whose demangled name is the kernel's (`ncu.kernel_key`). Refused
+    where the function has no line info."""
+    found = readers.inline_frames(listing)
     names = list(found)
     if not names:
         raise ReaderError("the listing holds no function (`nvdisasm --print-line-info` of the binary's cubin)")
@@ -129,22 +134,27 @@ def _page(texts: list[str], place: str | None) -> ncu.SourceProfile:
     return mine[0]
 
 
-def group(page: ncu.SourceProfile, table: dict[int, tuple[str, int]], regions: dict[str, tuple[Span, ...]]
+def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]], regions: dict[str, tuple[Span, ...]]
           ) -> tuple[dict, list[str]]:
-    """A source page's rows summed by region (the module's figures), and the lines said. `table` is the function's line table
-    (`readers.source_lines`); a row is placed by its offset from the page's first row."""
+    """A source page's rows summed by region (the module's figures), and the lines said. `table` is the function's inline chains
+    (`readers.inline_frames`); a row is placed by its offset from the page's first row, in the region of the innermost line of
+    its chain a region names."""
     if not page.rows:
         raise ReaderError(f"the source page of {page.kernel!r} has no instruction")
     base = page.rows[0].address
     acc = {name: {"samples": 0, "executed": 0, "wavefronts": 0, "stalls": {}} for name in (*regions, OTHER)}
     placed = unplaced = 0
     for row in page.rows:
-        where = table.get(row.address - base)
-        names = [n for n, spans in regions.items() if where and any(s.holds(*where) for s in spans)]
-        if len(names) > 1:
-            raise ReaderError(f"the instruction {row.source!r} at {where[0]}:{where[1]} is in {len(names)} regions "
-                              f"({', '.join(names)}): a line is in one region")
-        if where:
+        chain = table.get(row.address - base, ())
+        names: list[str] = []
+        for where in chain:
+            names = [n for n, spans in regions.items() if any(s.holds(*where) for s in spans)]
+            if len(names) > 1:
+                raise ReaderError(f"the instruction {row.source!r} at {where[0]}:{where[1]} is in {len(names)} regions "
+                                  f"({', '.join(names)}): a line is in one region")
+            if names:
+                break
+        if chain:
             placed += 1
         else:
             unplaced += 1
