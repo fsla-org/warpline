@@ -3,9 +3,9 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/run-layer.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/writing-a-rule.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "cf118b5e20541b7b", "target": "docs/guides/writing-a-rule.md#loop_held"}
-{"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "e82ffe62c8b88aeb", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
+{"pinned_at": "35006fa97fb9", "reviewed": true, "sha256": "33c2852acd5587fe", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
-{"pinned_at": "5bc567f944fd", "reviewed": true, "sha256": "92707ff60cac7e57", "target": "docs/specs/checker/manifest.md#as-build-actions"}
+{"pinned_at": "35006fa97fb9", "reviewed": true, "sha256": "f46e2873887b6da2", "target": "docs/specs/checker/manifest.md#as-build-actions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/model.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}

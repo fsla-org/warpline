@@ -85,7 +85,7 @@ from warpline.checker import manifest
 missing = set(manifest.rule_names()) - set(json.load(open("declarations.json")).get("notes", {}))
 ```
 
-Today the list is `accumulator_moved`, `build_info`, `clock_uniform`, `convergence_call`, `expansion_float_division`,
+Today the list is `accumulator_moved`, `build_info`, `clock_read`, `clock_uniform`, `convergence_call`, `expansion_float_division`,
 `expansion_float_reciprocal`, `expansion_float_sqrt`, `expansion_integer_division`, `expansion_slow_call`,
 `expansion_transcendental`, `expansion_wide_integer`, `function_size`, `launch_bound_discarded`, `load_behind_load`,
 `load_in_trip`, `local_memory_used`, `loop_convergence`, `loop_held`, `mma_serialized`, `profiler_verdicts`,

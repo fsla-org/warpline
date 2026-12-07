@@ -1,0 +1,7 @@
+digraph f {
+subgraph "cluster__ZN6sample4tileEv" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"_ZN6sample4tileEv"
+[label="{<entry>0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x28\]\ ;\l0010:\ \ \ CS2R.32\ R2,\ SR_CLOCKLO\ ;\l0020:\ \ \ CS2R.32\ R3,\ SR_GLOBALTIMERLO\ ;\l0030:\ \ \ IADD3\ R4,\ R4,\ R2,\ RZ\ ;\l0040:\ \ \ CS2R.32\ R5,\ SR_CLOCKLO\ ;\l|<exit0>0050:\ \ \ EXIT\ ;\l}"]
+}
+}
