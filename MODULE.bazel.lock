@@ -204,12 +204,24 @@
     "@@fsla_devtools+//bazel:extensions.bzl%environment": {
       "general": {
         "bzlTransitiveDigest": "ZYLyLlklMZG3k61qEnoW0rFVu58PHUBZMCkkWhaE9fI=",
-        "usagesDigest": "NmFEvkfU8YL6EDUzmnrgCJT8GNj14MgXO9cS6KH1Uoc=",
+        "usagesDigest": "w6cRTdvODXNW6O0qp0k84emPBxhR6jEfuxXgHzSAQDc=",
         "recordedInputs": [
           "REPO_MAPPING:,fsla_devtools fsla_devtools+",
-          "REPO_MAPPING:,python_3_14_host rules_python++python+python_3_14_host"
+          "REPO_MAPPING:,python_3_14_host rules_python++python+python_3_14_host",
+          "REPO_MAPPING:,python_3_14_x86_64-unknown-linux-gnu rules_python++python+python_3_14_x86_64-unknown-linux-gnu"
         ],
         "generatedRepoSpecs": {
+          "warpline_env": {
+            "repoRuleId": "@@fsla_devtools+//bazel/private/repo:python_env.bzl%python_repo",
+            "attributes": {
+              "lock": "@@//toolchain:requirements.lock",
+              "own_hub": false,
+              "interpreter": "@@rules_python++python+python_3_14_x86_64-unknown-linux-gnu//:python",
+              "devtools": true,
+              "packages": [],
+              "build": ""
+            }
+          },
           "nsight_compute": {
             "repoRuleId": "@@fsla_devtools+//bazel/private/repo:pinned.bzl%pinned_repo",
             "attributes": {

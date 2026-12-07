@@ -846,6 +846,18 @@ def judge_time(result: Result, ns: float, factor: float) -> tuple[bool, str]:
     return True, f"time within the bound: {where}, at most {factor:g}x"
 
 
+def judge_owed(result: Result, ns: float, factor: float, why: str) -> tuple[bool, str]:
+    """An OWED BOUND, a strict expected failure: the kernel is known to be over its bound (`why`), so a time over it passes and
+    a time within it FAILS -- the kernel has met its bound and the owed mark is removed. A time under the floor fails as
+    `judge_time`'s does."""
+    within, line = judge_time(result, ns, factor)
+    if within:
+        return False, f"OWED BOUND MET: {line}: the kernel is owed its bound no longer ({why}): remove the owed mark"
+    if ns < result.ns:
+        return False, line
+    return True, f"owed: {line}, as recorded ({why})"
+
+
 def declarations(result: Result, kernel: str, factor: float, figure: str = "launch/grid_ns", reason: str = "",
                  tolerance: float = TOLERANCE, twin: float = TWIN) -> dict:
     """The declarations the checkers read (`checkers.load`): the kernel present in the manifests judged (a bound whose pattern

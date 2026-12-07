@@ -1,5 +1,5 @@
 {"python": "3.14"}
-{"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "4048c28a5adcdd02", "target": "docs/guides/checking.md#what-a-loop-holds"}
+{"pinned_at": "50819ec2bb07", "reviewed": true, "sha256": "6025ff40ee3d50de", "target": "docs/guides/checking.md#what-a-loop-holds"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "d2cb4eba772b1515", "target": "docs/guides/declaring.md#a-site"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}

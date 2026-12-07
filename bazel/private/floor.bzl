@@ -2,9 +2,15 @@
 called with the descriptor and the cell) at a card's rates, written as the bound declarations its run manifests are judged by
 (`warpline_compare_test`, `bazel/private/checker.bzl`): the time within the project's factor of the floor, each counter the work
 expects within its band, and every stamped run within its tolerance of its plain twin. A project's gate is floor, then bound, then check, with no number copied by hand. Its default output
-is the declarations file (`<name>.json`); the output group `floor` holds the floor's text (`<name>.floor.txt`)."""
+is the declarations file (`<name>.json`); the output group `floor` holds the floor's text (`<name>.floor.txt`).
 
-load("@rules_python//python:defs.bzl", "py_binary")
+`warpline_floor_test`: a kernel's STORED TIME against its floor, a test: the newest sample of the kernel's `:time` record in the
+workspace's pinned data (`bazel/stored_time.py`, read on the workspace's environment through fsla-devtools' store reader), its
+time judged by `warpline floor --stored` within the project's factor of the floor at the clock it ran at, and not under it; an
+OWED bound (`owed`) is a strict expected failure, passing while the time is over the bound and failing once it is within."""
+
+load("@fsla_devtools//bazel:defs.bzl", "VENV_ATTR", "environment")
+load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 def _floor_bound_impl(ctx):
     bound = ctx.actions.declare_file(ctx.label.name + ".json")
@@ -99,5 +105,81 @@ def warpline_floor_bound(name, work = None, work_function = None, deps = [], **k
         work = work,
         work_function = work_function or "",
         cli = (":" + cli) if cli else Label("//:checker_cli"),
+        **kwargs
+    )
+
+def _stored_time_impl(ctx):
+    #: the records' files, listed: the reader finds the record of `record` among them by its label (fsla-devtools' store)
+    listing = ctx.actions.args()
+    listing.set_param_file_format("multiline")
+    listing.add_all(ctx.files.records)
+    listed = ctx.actions.declare_file(ctx.label.name + ".files")
+    ctx.actions.write(listed, listing)
+    out = ctx.actions.declare_file(ctx.label.name + ".json")
+    env = environment(ctx)
+    args = ctx.actions.args()
+    args.add_all(["-I", ctx.file._tool, "--record", ctx.attr.record, "--files", listed, "--out", out])
+    ctx.actions.run(
+        executable = env.tool,
+        arguments = [args],
+        inputs = [ctx.file._tool, listed, env.key] + ctx.files.records,
+        outputs = [out],
+        mnemonic = "WarplineStoredTime",
+        progress_message = "Reading %{label}'s newest stored time",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+_stored_time = rule(
+    implementation = _stored_time_impl,
+    attrs = {
+        "record": attr.string(mandatory = True, doc = "the record's label: the kernel's `:time`, `@<workspace>//<package>:time`"),
+        "records": attr.label(mandatory = True, allow_files = True, doc = "the pinned data's records' files"),
+        "venv": VENV_ATTR,
+        "_tool": attr.label(default = Label("//bazel:stored_time.py"), allow_single_file = True),
+    },
+    doc = "A kernel's time from the newest stored sample of its `:time` record (`bazel/stored_time.py`): the session's one " +
+          "member's median and the clock it ran at, `<name>.json`. A record the data does not hold is refused by name.",
+)
+
+def warpline_floor_test(name, work_function, record, records, venv, rates, factor, parameters = None, descriptor = None,
+                        deps = [], owed = None, **kwargs):
+    """A kernel's stored time against its floor: `<name>.time` reads the record's newest sample (`<name>.time.json`), and the
+    test `<name>` judges it (`warpline floor --stored`).
+
+    Args:
+      name: the test.
+      work_function: the kernel's work function, `module.path:function`, imported from `deps`.
+      record: the label of the kernel's `:time` record in the store (`@<workspace>//<package>:time`).
+      records: the pinned data's records' files (a workspace's `environment.data` repository's `:records`).
+      venv: the workspace's environment (fsla-devtools' `VENV`), which reads the store.
+      rates: the card's facts and rates (`@warpline//:warpline/facts/cards/<device>.json`).
+      factor: the project's factor over the floor (`1.15`).
+      parameters: the cell, a JSON file: the work function's second argument.
+      descriptor: the kernel's descriptor, a JSON file: its first (none: `{}`).
+      deps: the py_library targets the work function's module is in.
+      owed: why the kernel is known to be over its bound: the test then passes while it is over and fails once it is within
+        (`--owed`), so a kernel that meets its bound removes the mark.
+      **kwargs: passed to the test (`size`, `tags`).
+    """
+    _stored_time(
+        name = name + ".time",
+        record = record,
+        records = records,
+        venv = venv,
+        tags = kwargs.get("tags", []),
+    )
+    data = [":%s.time" % name, rates] + [f for f in (parameters, descriptor) if f]
+    args = ["floor", work_function, "--rates", "$(rootpath %s)" % rates, "--stored", "$(rootpath :%s.time)" % name,
+            "--factor", factor]
+    args += ["--parameters", "$(rootpath %s)" % parameters] if parameters else []
+    args += ["--descriptor", "$(rootpath %s)" % descriptor] if descriptor else []
+    args += ["--owed", "'%s'" % owed.replace("'", "")] if owed else []
+    py_test(
+        name = name,
+        srcs = [Label("//:warpline/checker/__main__.py")],
+        main = Label("//:warpline/checker/__main__.py"),
+        args = args,
+        data = data,
+        deps = [Label("//:checker")] + deps,
         **kwargs
     )

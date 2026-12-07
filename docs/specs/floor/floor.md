@@ -470,6 +470,19 @@ file, and its output group `floor` the floor's text. A project's gate is then th
 field of the run manifests be held by a bound or waived with its reason (the coverage check, [the manifest's
 checkers](../checker/manifest.md)). The bound holds the time and every counter; the project waives what it does not hold.
 
+A KERNEL'S STORED TIME is judged by `defs.bzl`'s `warpline_floor_test`, a test: `<name>.time` reads the newest sample of the
+kernel's `:time` record (`record`, `@<workspace>//<package>:time`) among the workspace's pinned data (`records`) with
+`bazel/stored_time.py`, on the workspace's environment (`venv`, fsla-devtools', whose store reader it calls), writing the session's
+one member's median GPU time and the clock it ran at; the test runs `warpline floor <work_function> --stored <name>.time.json
+--factor F`, the time within F of the floor at that clock and not under it. `owed` (the reason the kernel is known to be over its
+bound) makes it an OWED BOUND, a strict expected failure (`--owed`, `floor.judge_owed`): it passes while the time is over the
+bound and FAILS once it is within, so the kernel that meets its bound has its mark removed; a time under the floor fails either
+way. No GPU: the test reads what the store holds.
+
+    warpline_floor_test(name = "floor", work_function = "tile_work:work", deps = [":works"], record = "@my//kernels/tile:time",
+                        records = "@my_data//:records", venv = VENV, rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json",
+                        parameters = ":tile.cell.json", factor = "1.15", owed = "restored as it was, 7x its floor")
+
 `//:tile_floor_bound` and `//:tile_floor_function_bound` (the file and the function, `tests/tile_work.py`), judged by
 `//:run_manifest_floor_test` and `//:run_manifest_floor_function_test`, are that pair in this repository, over the graph's
 stamped run of `sample::tile()` and a profiled one (`tests/floor/tile.counters.csv`), at `tests/floor/tile.rates.json`.
@@ -598,8 +611,9 @@ locks); the runs, sweep, count in flight, plateau, lock, the probe's words and i
 THE RECORDING LIVES IN THE RESULTS STORE (fsla-results): `//probes/record:h100.sample` lays the 8
 locks' tables out as one SAMPLE DIRECTORY of the store step's contract (`probes/record/sample.py`: `recording.json` its output, each
 lock's `rates.json` a part, unchanged), the sample of the label `@warpline//probes/record:h100`, which fsla-devtools' store step stores
-(`python3 -m fsla_devtools.results.store_step --records <fsla-results>/records .bazel/bin/probes/record/h100.sample`: warpline has no
-environment of fsla-devtools' to run it in). A card is written from the STORED sample's `h100_*` and CITES IT
+in the graph: `bazel build //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` (`store_samples`, on warpline's own
+environment of fsla-devtools', `@warpline_env`, routed to the machine whose sandbox mounts the store). A card is written from the
+STORED sample's `h100_*` and CITES IT
 (`record_card.recording_cited`: its `about` names the label, the run and the sample's path in the store, as fsla cites a record); the 2026-12-02 recordings are
 backfilled samples of that label.
 

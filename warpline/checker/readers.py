@@ -2,6 +2,7 @@
 (`runner.py` does), so each is tested on a fixture with no toolkit installed.
 
     sass_functions(text)    `cuobjdump -sass`                 -> {function: [SassLine]}
+    sass_code(text)         `cuobjdump -sass`                 -> {function: the digest of its assembled instructions}
     cfg_functions(text)     `nvdisasm -bbcfg -poff` (dot)     -> {function: Cfg}
     res_usage(text)         `cuobjdump -res-usage`            -> {function: Usage}
     demangled(text, names)  `c++filt` output, a line a name   -> {name: demangled}
@@ -9,7 +10,7 @@
     inline_frames(text)     `nvdisasm --print-line-info-inline` -> {function: {address: ((file, line), ...)}}, innermost first
     life_ranges(text)       `nvdisasm --print-life-ranges`    -> {function: {address: Marks}}   (the registers read and written)
 
-THE LINE GRAMMAR is here once, public, for a consumer that reads a listing these readers do not (a hash of a function's body):
+THE LINE GRAMMAR is here once, public, for a consumer that reads a listing these readers do not:
 `INSTRUCTION` (`/*0a10*/ @!P0 IMAD.WIDE R4, R6, 0x4 ;`: the address, the predicate, the opcode with its modifiers, the operands),
 `ENCODING` (the line of an encoding word, `/* 0x000fe200078e0203 */`), `FUNCTION` and `ARCH` (`cuobjdump -sass`'s headers,
 `Function : NAME` and `arch = sm_90a`) and `TEXT_SECTION` (`nvdisasm`'s `.section .text.NAME`, where a function's code starts: its
@@ -19,6 +20,7 @@ that ends it.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass
 
@@ -85,6 +87,22 @@ def sass_functions(text: str) -> dict[str, list[SassLine]]:
         elif current is not None and (m := INSTRUCTION.match(line)):
             found[current].append(SassLine(int(m.group(1), 16), (m.group(2) or "").strip(), m.group(3), m.group(4)))
     return found
+
+
+def sass_code(text: str) -> dict[str, str]:
+    """Every function of a `cuobjdump -sass` listing's CODE DIGEST: SHA-256 over its assembled instructions, each instruction
+    line and each encoding line (`INSTRUCTION`, `ENCODING`) with its whitespace normalised, in the listing's order. The
+    encoding words are in it (two instructions can print alike and encode differently: a predicate, a scheduling control
+    field, a reuse flag); the headers, the line marks and the listing's column padding are not. Two builds hold the same code
+    of a function where its digests are equal, whatever its name or the path it was built at."""
+    found: dict = {}
+    current = None
+    for line in text.splitlines():
+        if m := FUNCTION.match(line):
+            current = found.setdefault(m.group(1), hashlib.sha256())
+        elif current is not None and (INSTRUCTION.match(line) or ENCODING.match(line)):
+            current.update(" ".join(line.split()).encode() + b"\n")
+    return {name: h.hexdigest() for name, h in found.items()}
 
 
 #: a dot file's text with its backslash escapes removed (`\ ` a space, `\[` a bracket, `\l` a line end kept as `\n`)

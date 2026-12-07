@@ -1,0 +1,2 @@
+# fsla-devtools' environment for warpline's own graph (MODULE.bazel's `warpline_env`): no locked package, the standard library and
+# fsla_devtools alone. It keys the environment.

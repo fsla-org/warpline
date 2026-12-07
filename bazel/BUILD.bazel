@@ -13,4 +13,6 @@ exports_files([
     "bazel",
     #: a session's tool, run by fsla-devtools' instrument in its tree (`warpline_session`)
     "session_tool.py",
+    #: a kernel's stored time, read from the store on the workspace's environment (`warpline_floor_test`)
+    "stored_time.py",
 ])

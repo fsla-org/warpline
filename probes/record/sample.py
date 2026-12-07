@@ -9,8 +9,8 @@ part each lock's table is) and the parts `<directory>/rates.json`, unchanged. Th
 measures (the probe's file, the card, the locks); its provenance names the checkout and the commit the probe ran at (the tables' own
 `source.probe`: one commit, not `-dirty`), so the store refuses nothing a timing needs. The store step stores it at its label
 (`records/<workspace>/<package>/<target>/<run>.json`, its folder `<run>/` the parts), where `record_card --from` reads it
-back (`<run>/h100_*`) and cites it. Standard library alone: warpline has no environment of fsla-devtools', so the store step
-is run on fsla-devtools' own (`python3 -m fsla_devtools.results.store_step --records <fsla-results>/records DIR`).
+back (`<run>/h100_*`) and cites it. Standard library alone; the store step is fsla-devtools' (`store_samples`,
+`//probes/record:h100.store`), run in the graph on warpline's environment of fsla-devtools'.
 """
 from __future__ import annotations
 

@@ -11,6 +11,9 @@ ledger, notes or manifest file is not usable.
   run manifest's `regions`.
 - `warpline held <binary> [--kernel REGEX] [--lines FILE]`: what each loop of each kernel holds at its top, by where it was made
   (`held.py`), as text.
+- `warpline census <manifest>... --card CARD --threads N`: a view of static manifests (`census.py`): each kernel by its function,
+  its instantiations' registers, the CTAs an SM holds by its registers on the card at N threads, the bytes spilled and the local
+  accesses in loops; exit 1 on a launch bound the assembler discarded.
 
 Optional inputs of a binary: `--notices <build log>` (the toolkit's messages, read against the notice ledger: the module's base
 ledger, with the rows of `--ledger <file>` overriding or adding; repeated for a build whose compiles each saved their own, read
@@ -29,11 +32,11 @@ import sys
 import subprocess
 from pathlib import Path
 
-from .. import checkers, command, declare
+from .. import checkers, command, declare, facts, pricing
 from .. import cli as common
 from .. import manifest as formats
 from ..run import Collected, Started, Takes
-from . import held, manifest as manifest_mod, model, ncu, notices, readers, regions, runner
+from . import census, held, manifest as manifest_mod, model, ncu, notices, readers, regions, runner
 from .rules import profile_registry, registry
 
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, notices.LedgerError, formats.ManifestError, formats.InputError,
@@ -212,6 +215,33 @@ def merge_manifests(a) -> int:
     return 0
 
 
+def _card(given: str) -> facts.Card:
+    """The card `--card` names: a card's facts file, or a shipped card by its name."""
+    path = Path(given)
+    found = facts.load(path.read_text(), given) if path.is_file() else facts.card(given)
+    if not isinstance(found, facts.Card):
+        raise facts.FactsError(f"{given}: an architecture's facts, not a card's")
+    return found
+
+
+def census_manifests(a) -> int:
+    """`census`: each static manifest's kernels by function (`census.report`); exit 1 on a discarded launch bound."""
+    try:
+        card = _card(a.card)
+        discarded = False
+        for path in a.manifest_file:
+            found = formats.loads(Path(path).read_text())
+            if found.format != formats.FORMAT:
+                raise formats.ManifestError(f"{path}: a run manifest; the census reads a static one ({formats.FORMAT!r})")
+            table, bounds = census.rows(found, card, a.threads)
+            sys.stdout.write(census.report(path, table, bounds, a.threads))
+            discarded = discarded or bool(bounds)
+    except (census.CensusError, facts.FactsError, pricing.PricingError, *_USER_ERRORS) as e:
+        print(f"warpline: {e}", file=sys.stderr)
+        return 2
+    return 1 if discarded else 0
+
+
 def held_binary(a) -> int:
     """`held`: what each loop of each kernel holds at its top (`held.report`), as text."""
     try:
@@ -297,6 +327,13 @@ def register(sub) -> None:
     mg.add_argument("manifest_file", nargs="+", help="a static manifest")
     mg.add_argument("-o", "--out", metavar="FILE", required=True, help="write the merged manifest here")
     mg.set_defaults(fn=merge_manifests)
+    cs = sub.add_parser("census", help="static manifests' kernels by function: registers, the CTAs an SM by registers on a card, "
+                                       "spills, local accesses in loops (exit 1 on a discarded launch bound)")
+    cs.add_argument("manifest_file", nargs="+", metavar="manifest", help="a static manifest (`warpline manifest`); one table each")
+    cs.add_argument("--card", required=True, help="the card whose facts place the CTAs: a card's facts file or a shipped card's "
+                                                  f"name ({', '.join(facts.cards()) or 'none'})")
+    cs.add_argument("--threads", type=int, required=True, metavar="N", help="the threads of a CTA the CTAs an SM are counted at")
+    cs.set_defaults(fn=census_manifests)
     h = sub.add_parser("held", help="what each loop of a compiled kernel holds at its top, by where it was made (live registers)")
     h.add_argument("record", help="a binary: executable, library, fatbin or cubin (or, with --fixture, the stem of saved outputs)")
     h.add_argument("--kernel", metavar="REGEX", help="only the kernels whose demangled name matches")

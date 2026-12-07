@@ -20,7 +20,7 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   `session.json` (the conditions it ran under, what it collected).
 - `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel: the variant set built from them (exactly one plain)
   and merged by the recorder (`SESSION_MERGE`), every session's conditions beside it (`sessions.json`).
-- `warpline floor <work> --rates FILE|DEVICE --clock GHZ [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
+- `warpline floor <work> --rates FILE|DEVICE --clock GHZ|--stored FILE [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
   --factor F [--tolerance T] [--twin-tolerance T] [--kernel REGEX] [--figure launch/grid_ns|launch/ns|launch/cycles] [--reason TEXT]]`: a kernel's
   FLOOR (`floor.py`, docs/specs/floor/floor.md), its work (a declaration's file, or a work function `module.path:function` called with
   the kernel's descriptor, `--descriptor FILE`, and the cell the parameters make) over a card's rates (a rates table's file, a card's facts file, or a shipped card's name:
@@ -29,7 +29,9 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   counters it expects; with `--bound`, the declarations a run's manifests are judged by (`compare`): the time against the
   floor at each run's own clock, each counter (its band at `--clock`) and every stamped run's twin, written to FILE; with
   `--time NS --factor F`, a plain run's measured time at that clock judged against the floor (`floor.judge_time`): exit 1 when it
-  is over F times the floor or under it.
+  is over F times the floor or under it; `--stored FILE` in place of `--clock` and `--time`, a kernel's stored time (its record's
+  newest sample, `bazel/stored_time.py`) judged at the clock it ran at; `--owed WHY`, the bound owed (`floor.judge_owed`, a strict
+  expected failure): exit 0 while the time is over it, exit 1 once it is within it.
 - `warpline card-header <card> [--source TEXT] [-o FILE]`: a card's GENERATED FACTS HEADER (`pricing.header`,
   docs/specs/floor/floor.md#the-pricing-primitive): its facts and rates as the pricing primitive (`include/warpline/pricing.hpp`) reads
   them, a `constexpr` value callable on the host and the device.
@@ -308,12 +310,34 @@ def _card_of(given: str) -> facts.Card | None:
     return facts.card(given)
 
 
+def _stored(a) -> dict | None:
+    """`--stored FILE`: a kernel's stored time (`bazel/stored_time.py`'s: its `ns`, the `clock_ghz` it ran at, its `run` and
+    `member`), which gives the time and the clock; `--time` beside it is refused."""
+    if not a.stored:
+        return None
+    if a.time is not None:
+        raise floor_mod.FloorError("--stored gives the time and its clock: --time beside it is refused")
+    try:
+        doc = json.loads(Path(a.stored).read_text())
+    except ValueError as e:
+        raise floor_mod.FloorError(f"{a.stored}: not JSON ({e})") from e
+    if not isinstance(doc, dict) or not all(isinstance(doc.get(k), (int, float)) for k in ("ns", "clock_ghz")):
+        raise floor_mod.FloorError(f"{a.stored}: a stored time is a JSON object with `ns` and `clock_ghz`")
+    return doc
+
+
 def write_floor(a) -> int:
-    """`floor`: the floor of the work declared at the rates, printed (or `--json`); with `--bound`, the declarations written."""
+    """`floor`: the floor of the work declared at the rates, printed (or `--json`); with `--bound`, the declarations written;
+    with a time (`--time`, or `--stored`'s, at its own clock) the time judged, an owed bound with `--owed`."""
     try:
         cell = _given(a)
+        stored = _stored(a)
+        clock = stored["clock_ghz"] if stored else a.clock
+        time = stored["ns"] if stored else a.time
+        if a.owed is not None and time is None:
+            raise floor_mod.FloorError("--owed judges a time: give --time or --stored")
         work = floor_mod.work_of(a.work, cell, _descriptor(a))
-        result = floor_mod.floor(work, facts.rates_of(a.rates), cell, a.clock, _card_of(a.rates))
+        result = floor_mod.floor(work, facts.rates_of(a.rates), cell, clock, _card_of(a.rates))
         if a.bound:
             kernel = a.kernel or work.kernel
             if not kernel:
@@ -323,17 +347,19 @@ def write_floor(a) -> int:
             decl = floor_mod.declarations(result, kernel, a.factor, a.figure, a.reason or "", a.tolerance, a.twin_tolerance)
             Path(a.bound).write_text(json.dumps(decl, indent=1) + "\n")
         verdict = None
-        if a.time is not None:
+        if time is not None:
             if a.factor is None:
                 raise floor_mod.FloorError("--time needs --factor, the project's (1.3: within 30% of the floor)")
-            verdict = floor_mod.judge_time(result, a.time, a.factor)
+            verdict = (floor_mod.judge_time(result, time, a.factor) if a.owed is None
+                       else floor_mod.judge_owed(result, time, a.factor, a.owed))
+        said = f"the stored time: {stored.get('member')}, run {stored.get('run')}\n" if stored else ""
         if a.json:
             data = floor_mod.to_data(result)
             if verdict:
-                data["time"] = {"ns": a.time, "factor": a.factor, "within": verdict[0], "said": verdict[1]}
+                data["time"] = {"ns": time, "factor": a.factor, "within": verdict[0], "said": verdict[1]}
             text = json.dumps(data, indent=1) + "\n"
         else:
-            text = floor_mod.report(result) + (verdict[1] + "\n" if verdict else "")
+            text = floor_mod.report(result) + said + (verdict[1] + "\n" if verdict else "")
         if a.out:
             Path(a.out).write_text(text)
         else:
@@ -440,9 +466,13 @@ def register(sub) -> None:
     fl.add_argument("--rates", metavar="FILE|DEVICE", required=True,
                     help="the card's rates: a rates table's file (`warpline-rates/2`, the probes'), a card's facts file "
                          f"(`warpline-facts/1` with its rates), or a shipped card's name ({', '.join(facts.cards()) or 'none'})")
-    fl.add_argument("--clock", metavar="GHZ", type=float, required=True,
+    at = fl.add_mutually_exclusive_group(required=True)
+    at.add_argument("--clock", metavar="GHZ", type=float,
                     help="the SM clock the floor is asked at, GHz (a run's own: its manifest's launch/clock_ghz; the bound "
                          "judges each run at its own, and this clock prices the counters' bands)")
+    at.add_argument("--stored", metavar="FILE",
+                    help="a kernel's STORED TIME (`bazel/stored_time.py`'s JSON: `ns`, `clock_ghz`, `run`, `member`): the "
+                         "time judged (needs --factor) at the clock it ran at, which the floor is asked at")
     fl.add_argument("--param", metavar="NAME=VALUE", action="append", help="a field of the cell (a number where it reads as one)")
     fl.add_argument("--parameters", metavar="FILE", help="the cell, a JSON object (the --param fields after it)")
     fl.add_argument("--descriptor", metavar="FILE", help="the kernel's descriptor, a JSON object: a work function's first "
@@ -454,6 +484,9 @@ def register(sub) -> None:
     fl.add_argument("--time", type=float, metavar="NS",
                     help="a MEASURED TIME, ns: a plain run's launch at the clock --clock gives, judged within --factor of the "
                          "floor and not under it (exit 1 when not)")
+    fl.add_argument("--owed", metavar="WHY",
+                    help="the time's bound is OWED, a strict expected failure: the kernel is known to be over it (WHY), so a "
+                         "time over it passes (exit 0) and a time within it fails (exit 1: remove the owed mark)")
     fl.add_argument("--tolerance", type=float, default=floor_mod.TOLERANCE,
                     help="the counters' band, a share of the floor priced at each stream's rate "
                          f"(default {floor_mod.TOLERANCE})")

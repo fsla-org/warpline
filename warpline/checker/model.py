@@ -7,13 +7,14 @@ NATURAL LOOPS (`loops.py`, from the graph's back edges and dominators), its tens
 (`async`: `HGMMA`/`IGMMA`/`QGMMA`/`BGMMA`; `sync`: `mma.sync`, `HMMA`/`IMMA`/`DMMA`) with their shape, operand bytes and
 commit (the `gsb0` flag on an async group's last step) and the waits on the async ones (`WARPGROUP.DEPBAR`),
 the regions a step's cost is read over, the `WARPGROUP.ARRIVE`s, its shared-, global- and local-memory accesses by kind
-and bytes, its barriers, fences, convergence instructions and calls, and its registers, stack and shared bytes.
+and bytes, its barriers, fences, convergence instructions and calls, its registers, stack and shared bytes, and the digest of
+its assembled instructions (`code`).
 """
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import loops as loops_mod
 from . import readers
@@ -243,6 +244,9 @@ class Kernel:
     #: a call's its target's where it calls a subroutine and none where it calls a label of the function (`build_kernel`); empty
     #: where none was given, and then an instruction's registers are its operands'. Not part of what makes two kernels equal.
     marks: Mapping[int, readers.Marks] = field(default_factory=dict, compare=False)
+    #: the digest of its assembled instructions (`readers.sass_code`: its instruction and encoding lines); None where the
+    #: kernel was not read from a listing. Not part of what makes two kernels equal.
+    code: str | None = field(default=None, compare=False)
 
     def registers_of(self, instruction: Instruction) -> tuple[frozenset[str], frozenset[str]]:
         """What an instruction reads and writes: its marks where the kernel has them (`marks`), else its operands'
@@ -619,6 +623,7 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
     registers are its operands'). A function the listing holds and the graph or the resource report lacks is an error, and so is
     one the life-range listing lacks where one is given."""
     lines, graphs, usage = readers.sass_functions(sass), readers.cfg_functions(cfg), readers.res_usage(res)
+    code = readers.sass_code(sass)
     pretty = readers.demangled(names, list(lines)) if names is not None else {}
     places = readers.source_lines(lines_text) if lines_text is not None else {}
     ranges = readers.life_ranges(life_text) if life_text is not None else None
@@ -628,6 +633,6 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
             raise ModelError(f"{name}: the listing has it, the graph or the resource report does not")
         if ranges is not None and name not in ranges:
             raise ModelError(f"{name}: the listing has it, the life-range listing does not")
-        kernels[name] = build_kernel(name, body, graphs[name], usage[name], pretty.get(name), places.get(name),
-                                     ranges[name] if ranges is not None else None)
+        kernels[name] = replace(build_kernel(name, body, graphs[name], usage[name], pretty.get(name), places.get(name),
+                                             ranges[name] if ranges is not None else None), code=code.get(name))
     return kernels

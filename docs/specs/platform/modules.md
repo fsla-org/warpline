@@ -75,7 +75,7 @@ toolchain-specific binary appears. `//:test_wheel` holds the wheel's name and ta
 `--help`:
 
 - recorder: `summary`, `diff`, `sql`, `verify` (the record's own tier-0 checks), `path`, `step`, `perfetto`, `window`, `rates`, `merge`, `set`
-- checker: `check` (a kernel against the rules and the declarations, with its run manifests), `manifest` (what the rules found and a kernel's figures; `--text` lists every field), `held` (what each loop of a kernel holds at its top, by where it was made)
+- checker: `check` (a kernel against the rules and the declarations, with its run manifests), `manifest` (what the rules found and a kernel's figures; `--text` lists every field), `held` (what each loop of a kernel holds at its top, by where it was made), `census` (static manifests' kernels by function: registers, the CTAs an SM by registers, spills)
 - common: `compare` (manifests against the declarations), `run-manifest` (a run's manifest from its records and a profiler's exports), `run` (a run of the user's task, stamped, profiled or both, collected with its run manifest), `floor` (a kernel's floor from its declared work and a card's rates, and the bound declarations)
 
 A verb is in one module or in the common part. Each module's command alone is `python -m warpline.recorder` /

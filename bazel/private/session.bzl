@@ -13,6 +13,7 @@ them and merged by the recorder, every session's conditions beside it.
 """
 
 load("@fsla_devtools//bazel:defs.bzl", "instrument")
+load(":listing.bzl", "warpline_listing")
 
 #: warpline's own files a session's tool imports in the instrument's tree
 _WARPLINE_FILES = [
@@ -24,19 +25,25 @@ _WARPLINE_FILES = [
     Label("//:warpline/_pricing.so"),
 ]
 
-def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], lines = None,
-                     sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
+def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], library = None,
+                     toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
                      affinity = None, cell = None, ncu = [], data = [], **kwargs):
     """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
     --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
-    (a session outside the profiler; the profiler flushes its own), `lines` (a label: the binary's line listing) the profile's
-    samples grouped into the kernel's regions, which are the `@region` markers of its `sources` (labels: the files the listing
-    names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route it (fsla-devtools' `device_routing`);
-    `ncu` the pinned profiler's targets, where it profiles."""
+    (a session outside the profiler; the profiler flushes its own), `library` (a label: the built library the entry runs) the
+    profile's samples grouped into the kernel's regions by the library's line listing, which the session makes
+    (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers of its `sources`
+    (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route
+    it (fsla-devtools' `device_routing`); `ncu` the pinned profiler's targets, where it profiles."""
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
-    if (lines != None and not profile) or (sources and lines == None):
-        fail("%s: `lines` groups a profile's samples into the kernel's regions: it is given with `profile`, and `sources` with it" % name)
+    if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
+        fail("%s: `library` groups a profile's samples into the kernel's regions: it is given with `profile` and `toolkit`, " % name +
+             "and `sources` with it")
+    lines = None
+    if library != None:
+        lines = ":%s.listing" % name
+        warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = kwargs.get("tags", []))
     if profile and not ncu:
         fail("%s: a profiled session names the pinned profiler (`ncu`)" % name)
     args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
