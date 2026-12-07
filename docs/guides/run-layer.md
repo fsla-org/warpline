@@ -161,7 +161,10 @@ instrument over the build's TIMING ENTRY, its reps run by fsla-devtools' harness
 each rep's reset, prepare and, with `flush`, an L2 flush, the reps inside the profiler's region, the entry's collect), so an
 inspected rep is run as a timed rep is. It is routed by its own needs (`gpu_counters` only where it profiles, the clock lock where
 it states `clock_mhz`; `affinity` the key that keeps an overlap's sessions on one box), cached on its own inputs, and its kept
-directory (`<name>.dir`) is the session's. An overlap is a CPU action (`warpline_overlap`) over the sessions' directories.
+directory (`<name>.dir`) is the session's. A profiled session given the built LIBRARY its entry runs (`library`, with the workspace's
+`toolkit`) groups its samples into the kernel's regions (the `@region` markers of its `sources`) by the library's line listing,
+which it makes itself (`<name>.listing`: `warpline_listing`, `bazel/private/listing.bzl`, below). An overlap is a CPU action
+(`warpline_overlap`) over the sessions' directories.
 `//:overlap_example` is one over two sessions on the runner's stub task, checked by `//:test_session_graph`.
 
 ## The breakdown: the profiler's samples in the kernel's regions
@@ -186,6 +189,12 @@ WHERE THE SOURCES ARE READ: the binary's line info names the files a kernel's in
 compiled them at (a sandbox's, a remote executor's). Each is read under `--source-root` (the working directory by default) at
 the longest trailing part of its path that is a file there. A file that is not there -- a toolkit's own header -- marks nothing
 and is said; no file with a marker is refused, naming the marker.
+
+THE LISTING IN THE BUILD GRAPH is `defs.bzl`'s `warpline_listing(name, library, toolkit, arch = "sm_90a")`: a build action over a
+built library, its default output `<name>.lines` (every cubin of `arch` the library embeds, extracted by `cuobjdump -xelf all` and
+listed by `nvdisasm -gi -c`, concatenated in the cubins' name order) and its output group `sass` `<name>.sass` (`cuobjdump -sass` of
+the library, a SASS diff's text), on the workspace's toolkit (`toolkit`: its files, whose `bin/` holds `cuobjdump` and
+`nvdisasm`). A workspace lists its library by it and never by a tool of its own.
 
 THE LISTING `--lines` is `nvdisasm --print-line-info` of the binary's cubin, built with `--generate-line-info` (`nvcc -lineinfo`):
 the same listing `check --lines` reads for a finding's source lines, read by the same code (`warpline/checker/readers.py`

@@ -10,7 +10,8 @@ parts are given by the module that reads each input (docs/specs/run/run-manifest
 
       {"format": "warpline-manifest/1", "notices": 6, "said": [],
        "places": [{"place": "sample::tile()", "kernel": true, "name": "_ZN6sample4tileEv",
-                   "figures": {"kernel": {...}, "loops_keyed_by": "source file and position", "loops": {...}},
+                   "figures": {"kernel": {...}, "code": 3297162815426021, "loops_keyed_by": "source file and position",
+                               "loops": {...}},
                    "rules": {"stack_memory": {"count": 128, "bound": false, "default": 0, "declarable": true,
                                               "message": "...", "fix": "...",
                                               "sites": [{"where": "0x0020", "count": 128, "what": "..."}]}}}]}
@@ -166,6 +167,8 @@ def valid(figures, where: str) -> str | None:
                     return bad
             elif not (_count(v) or (k == "at" and isinstance(v, str) and path.startswith("loops/"))):
                 return f"{where}: {path}/{k} must be a count, 0 or more"
+    if "code" in figures and not _count(figures["code"]):
+        return f"{where}: code must be a count, 0 or more"
     return walk(figures["kernel"], "kernel") or walk(figures["loops"], "loops")
 
 

@@ -89,6 +89,7 @@ from a model and the readers' output.
       kernel/instructions = 102
       kernel/registers = 40
       ...
+      code = 4316318420853139
       # held_many.cu/1 at held_many.cu:15
       loops/held_many.cu/1/copies = 1
       loops/held_many.cu/1/live = 30
@@ -104,11 +105,18 @@ The same figures are in the file, in each kernel's `figures`:
     "figures": {"kernel": {"instructions": 102, "registers": 40, "stack_bytes": 0, "shared_bytes": 0, "barriers": 0, "tensor_steps": 0,
                            "local_loads": 0, "local_stores": 0, "local_in_loops": 0,
                            "forms": {"BRA": 2, "FADD": 16, "LDG.E": 25, ...}},
+                "code": 4316318420853139,
                 "loops_keyed_by": "source file and position",
                 "loops": {"held_many.cu/1": {"at": "held_many.cu:15", "copies": 1, "live": 30, "read": 4, "instructions": 8,
                                              "class": {"tensor": 0, ..., "integer_address": 4, "other": 0},
                                              "global_loads": 1, "global_stores": 0, "shared_loads": 0, "shared_stores": 0}}}
 
+- `code`: the kernel's CODE, its assembled instructions' digest (`readers.sass_code`: SHA-256 over each instruction line and
+  each encoding line of its listing, whitespace normalised, in order; the first 13 hex digits as an integer, exact in any JSON
+  reader). The encoding words are in it -- two instructions can print alike and encode differently (a predicate, a scheduling
+  control field, a reuse flag) -- and the function's header, the line marks and the listing's column padding are not, so it
+  holds whatever the kernel's name or the path it was built at: [the same code](#the-same-code). It is a field of its own,
+  beside the totals, so a bound over `kernel/.*` never reads it; coverage asks for it as for any field.
 - `kernel/...`: the kernel's totals: `instructions`, `registers`, `stack_bytes`, `shared_bytes`, `barriers`, `tensor_steps`,
   `local_loads` and `local_stores` (its local-memory loads and stores, `LDL` and `STL`, a dead one not counted) and
   `local_in_loops` (how many of those a natural loop holds); and, where the build's notices were read (`--notices`) and the
@@ -241,6 +249,24 @@ which need an entry. An uncovered, unwaived field is refused by name:
 
 Coverage does not judge whether a covering checker is strict enough: `at_most: 999` covers. `examples/checker/manifest.declarations.json`
 is a declarations file with all of it, run by `//examples/checker:manifest_check` (and, on the shifted source, `shifted_check`).
+
+<a id="the-same-code"></a>
+
+### The same code: two builds' manifests
+
+Whether a change is a restructure and not a codegen change is a question of each kernel's ASSEMBLED CODE, never its name (a
+mangling moves with identical code; code moves under an unchanged name) nor its register count (two schedules allocate alike).
+Two builds hold the same code where their static manifests' `code` are equal; `compare`'s `hash` checker judges it. Build
+each tree (two worktrees, side by side) and write a declarations file of one hash over every kernel's code:
+
+    {"declarations": [{"kernel": ".", "check": "hash", "fields": "code", "hash": "-",
+                       "reason": "the change is a restructure: the code of every kernel is the base's"}]}
+
+`warpline compare <base's manifest> --declare same.json` refuses, printing each kernel's code and the hash of all of them; write
+that hash into the file, and `warpline compare <change's manifest> --declare same.json` passes exactly where every kernel holds
+the base's code, in the base's order (the hash is of the values, not the names: a kernel renamed with its code unchanged moves
+nothing, a kernel added, removed or recompiled otherwise does). A kernel a change is meant to move (a stamp of the source's
+content, say) is left out by the `kernel` pattern.
 
 ### As build actions
 

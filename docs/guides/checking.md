@@ -90,6 +90,26 @@ Under a small register count the values that do not fit are spilled: the stack f
 source lines made the values a loop holds; the rule [`loop_held`](writing-a-rule.md#loop_held) reports the largest count as a
 figure a project can bound. Exit 0; 2 when a tool, a text or the pattern is not usable.
 
+<a id="the-census"></a>
+
+## The census: the manifests' kernels as a table
+
+    python -m warpline census <manifest>... --card <card> --threads N
+
+A VIEW of static manifests (`census.py`): no tool runs, the figures are the build's. For each manifest, a row a kernel's FUNCTION
+(its demangled name without its return type, template arguments and parameters): how many instantiations the binary carries,
+their registers, the CTAs an SM holds of each by its registers alone at N threads a CTA on the card (`pricing.resident` on the
+card's facts: the registers of an SM over a CTA's, the SM's CTAs and threads; the driver's occupancy query is still the one
+residency authority), the bytes the assembler spilled (`kernel/spill_stores`, `kernel/spill_loads`: stored, loaded, how many
+instantiations spill, the most one stores) and the local accesses a loop holds (`kernel/local_in_loops`); then the totals.
+A kernel whose manifest has no spill bytes (the build's notices were not read for it) is refused (exit 2): a census without them
+would say a spilling kernel spills nothing. Exit 1 where a kernel's launch bound was discarded by the assembler (the rule
+`launch_bound_discarded`: compiled with no register limit at all), each named; else 0.
+
+    fsla_cu13/sass_gate.sm_90a.manifest.json: 1216 kernel(s), the CTAs an SM by registers at 256 threads
+    function                 n      regs ctas(reg) spill st spill ld #spill worst st   hot
+    fsla::decode::detail::k 96     40-96       2-6        0        0      0        0     0
+
 ## As a Bazel test
 
 `defs.bzl` exports `warpline_check_test`; `examples/checker/` is a complete target:

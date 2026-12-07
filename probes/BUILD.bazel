@@ -8,7 +8,7 @@ depends on warpline runs it on its own card (`bazel run @warpline//probes:sm90a 
 are warpline's own (its pinned toolkit, a dev dependency): a consumer never builds them. A card's recording into its facts
 file is `probes/record/` (dev only). Nothing here needs a GPU to build."""
 
-load("//:defs.bzl", "warpline_check", "warpline_rates_probe")
+load("//:defs.bzl", "warpline_check", "warpline_listing", "warpline_rates_probe")
 load("//bazel/private:cuda.bzl", "kernel_outputs")
 
 package(default_visibility = ["//visibility:public"])
@@ -56,3 +56,17 @@ filegroup(
     #: the warpgroup MMA's primitives and the two-wide reduction's are sm_90a's alone
     ("sm90a", ["common/declarations.json", "common/sm_90a.declarations.json"]),
 ]]
+
+#: A BUILT PROGRAM'S LISTINGS (`warpline_listing`): sm_90a's program's line listing (`sm90a_listing.lines`) and its SASS (the output
+#: group `sass`), on the pinned toolkit; `//:test_listing` reads them
+warpline_listing(
+    name = "sm90a_listing",
+    library = ":sm90a",
+    toolkit = "@cuda_tools//:toolkit",
+)
+
+filegroup(
+    name = "sm90a_sass",
+    srcs = [":sm90a_listing"],
+    output_group = "sass",
+)

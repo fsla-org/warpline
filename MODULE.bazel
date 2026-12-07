@@ -34,7 +34,7 @@ environment.cuda_toolkit(
 #: for the example kernels (`-ccbin`, bazel/private/cuda.bzl). The machine's compiler is never detected (.bazelrc). A workspace
 #: that depends on warpline registers its own C++ toolchain; these lines are never its.
 python = use_extension("@rules_python//python/extensions:python.bzl", "python", dev_dependency = True)
-use_repo(python, "python_3_14_host")
+use_repo(python, "python_3_14_host", "python_3_14_x86_64-unknown-linux-gnu")
 
 environment.host_toolchain(
     name = "host_toolchain",
@@ -57,6 +57,15 @@ environment.pinned(
     pin = "@fsla_devtools//pins:nsight_compute_pin.json",
 )
 
+#: FSLA-DEVTOOLS' ENVIRONMENT, from the same dev dependency: no locked package (`toolchain/requirements.lock` is empty), the standard
+#: library and fsla_devtools on rules_python's interpreter -- what the store step runs on (`//probes/record:h100.store`) and
+#: `warpline_floor_test`'s reader of the store where warpline's own graph declares one
+environment.python(
+    name = "warpline_env",
+    interpreter = "@python_3_14_x86_64-unknown-linux-gnu//:python",
+    lock = "//toolchain:requirements.lock",
+)
+
 #: THE DOC REFERENCES' TOOL, from the same dev dependency: `//docs:docrefs` pins every citation the docs make of the tree
 #: (fsla-devtools' `fsla_devtools.docrefs`, `docs/BUILD.bazel`)
 environment.docrefs(name = "docrefs")
@@ -68,4 +77,4 @@ environment.hermetic(name = "hermetic")
 #: THE RULES' CHECK'S CODE, from the same dev dependency: `//docs:rules` checks every rule and spec under `docs/` in its form
 #: (fsla-devtools' `fsla_devtools.rules`, `docs/BUILD.bazel`)
 environment.rules(name = "rules")
-use_repo(environment, "cuda_tools", "docrefs", "hermetic", "host_toolchain", "nsight_compute", "rules")
+use_repo(environment, "cuda_tools", "docrefs", "hermetic", "host_toolchain", "nsight_compute", "rules", "warpline_env")

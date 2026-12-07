@@ -761,5 +761,46 @@ class Verb(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("--time needs --factor", err)
 
+    def test_a_stored_time_is_judged_at_the_clock_it_ran_at_and_an_owed_bound_is_a_strict_expected_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            work, rates, stored = Path(d) / "w.json", Path(d) / "r.json", Path(d) / "t.json"
+            work.write_text(json.dumps(WORK))
+            rates.write_text(json.dumps(RATES))
+            base = ("floor", str(work), "--rates", str(rates), "--param", "n=1000", "--stored", str(stored), "--factor", "1.3")
+
+            def at(ns):
+                stored.write_text(json.dumps({"ns": ns, "clock_ghz": 2.0, "run": "r1", "member": "m"}))
+
+            at(9000)                                                                  # the floor at 2 GHz: 8000 ns
+            code, out, _ = self.call(*base)
+            self.assertEqual(code, 0)
+            self.assertIn("the stored time: m, run r1", out)
+            self.assertIn("time within the bound: 9000.0 ns = 1.125x the floor (8000.0 ns at 2 GHz", out)
+            code, out, _ = self.call(*base, "--owed", "the kernel is restored as it was")
+            self.assertEqual(code, 1)                                                 # met: the owed mark goes
+            self.assertIn("OWED BOUND MET", out)
+            self.assertIn("the kernel is restored as it was", out)
+            at(12000)
+            code, out, _ = self.call(*base)
+            self.assertEqual(code, 1)
+            code, out, _ = self.call(*base, "--owed", "the kernel is restored as it was")
+            self.assertEqual(code, 0)                                                 # over, as recorded
+            self.assertIn("owed: TIME OVER THE BOUND: 12000.0 ns", out)
+            at(7000)
+            code, out, _ = self.call(*base, "--owed", "the kernel is restored as it was")
+            self.assertEqual(code, 1)                                                 # under the floor is never owed
+            self.assertIn("TIME UNDER THE FLOOR", out)
+            code, _, err = self.call(*base, "--time", "9000")
+            self.assertEqual(code, 2)
+            self.assertIn("--stored gives the time and its clock", err)
+            code, _, err = self.call("floor", str(work), "--rates", str(rates), "--clock", "2.0", "--param", "n=1000",
+                                     "--owed", "why")
+            self.assertEqual(code, 2)
+            self.assertIn("--owed judges a time", err)
+            stored.write_text(json.dumps({"ns": 9000}))
+            code, _, err = self.call(*base)
+            self.assertEqual(code, 2)
+            self.assertIn("a stored time is a JSON object with `ns` and `clock_ghz`", err)
+
 if __name__ == "__main__":
     unittest.main()

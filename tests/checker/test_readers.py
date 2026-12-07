@@ -38,6 +38,22 @@ class Sass(unittest.TestCase):
         with self.assertRaises(readers.ReaderError):
             readers.sass_functions("Function : f\nFunction : f\n")
 
+    def test_the_code_digest_is_the_instructions_and_their_encoding_words(self):
+        """`sass_code`: the same instructions and encoding words, padded and headed otherwise, digest alike; a moved encoding
+        word (a scheduling field: the instruction prints the same) or a moved instruction digests otherwise."""
+        text = ("\t\t.headerflags @\"EF_CUDA_SM90\"\n\t\tFunction : f\n"
+                "        /*0000*/                   LDC R1, c[0x0][0x28] ;       /* 0x00000a00ff017b82 */\n"
+                "                                                              /* 0x000fe20000000800 */\n"
+                "        /*0010*/               @!P0 EXIT ;                      /* 0x000000000000794d */\n"
+                "                                                              /* 0x000fea0003800000 */\n")
+        code = readers.sass_code(text)
+        self.assertEqual(list(code), ["f"])
+        padded = text.replace("        /*0010*/               @!P0", "  /*0010*/ @!P0").replace("\t\t.headerflags @\"EF_CUDA_SM90\"\n", "")
+        self.assertEqual(readers.sass_code(padded.replace("Function : f", "Function : g"))["g"], code["f"])
+        self.assertNotEqual(readers.sass_code(text.replace("0x000fea0003800000", "0x000fe80003800000"))["f"], code["f"])
+        self.assertNotEqual(readers.sass_code(text.replace("@!P0 EXIT", "@P0 EXIT"))["f"], code["f"])
+        self.assertEqual(set(readers.sass_code((EXAMPLE / "kernel.sass").read_text())), {NAME})
+
 
 class Cfg(unittest.TestCase):
     def test_the_toolkits_graph(self):

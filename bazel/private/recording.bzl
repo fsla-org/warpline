@@ -36,8 +36,7 @@ _probe_recording_sample = rule(
 def probe_recording_sample(name, recording, recordings, **kwargs):
     """THE STORE FORM OF A CARD'S RECORDING (`<recording>.sample` by convention): the `recordings`' directories laid out as a
     sample directory of the results store (`probes/record/sample.py`), stored at the label of `recording`, the target that
-    holds them all (`@warpline//probes/record:h100`), by fsla-devtools' store step:
-    `python3 -m fsla_devtools.results.store_step --records <fsla-results>/records <the sample directory>`."""
+    holds them all (`@warpline//probes/record:h100`), by fsla-devtools' store step (`store_samples`, `//probes/record:h100.store`)."""
     _probe_recording_sample(name = name, recording = recording, recordings = recordings, workspace = native.module_name(), **kwargs)
 
 def _probe_recording_impl(ctx):

@@ -175,10 +175,12 @@ floor's, `floor --bound`) is judged with the project's own `"coverage": true` an
     python -m warpline set      <manifest.json> [--cost PCT] [--merge-unchecked] [-o merged.json] [--json]
                                                          variants the user promises are one kernel: the promise (each
                                                          launch against the plain one's), the merge, the segment overlay
-    python -m warpline floor    <work.json|module:function> --rates <rates.json|device> [--param NAME=VALUE]... [--json]
-                                [--bound out.json --factor F [--tolerance T]]
+    python -m warpline floor    <work.json|module:function> --rates <rates.json|device> --clock GHZ|--stored TIME.json
+                                [--param NAME=VALUE]... [--json] [--bound out.json --factor F [--tolerance T]]
+                                [--time NS --factor F] [--owed WHY]
                                                          a kernel's floor by phase, the stream that binds and the counters
-                                                         it expects; the bounds
+                                                         it expects; the bounds; a time (measured, or stored) judged,
+                                                         an owed bound passing only while the time is over it
 
 `check`, `rates`, `merge` and `set` print findings grouped by kind with a count and the worst case; `--all`
 prints every one (`--json` is unchanged). `rates` prints a line a role, not a line a lane, unless `--all`.

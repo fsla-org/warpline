@@ -3,7 +3,9 @@ table and the facts the probe measured written into the card's facts file (`reco
 device action routed by fsla-devtools' rules (a development dependency), so a workspace that depends on warpline never loads
 this package. Nothing here needs a GPU to build but a card's recording."""
 
+load("@fsla_devtools//bazel:defs.bzl", "store_samples")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@warpline_env//:flags.bzl", "VENV")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//bazel/private:recording.bzl", "probe_recording", "probe_recording_sample")
 
@@ -79,13 +81,18 @@ filegroup(
 )
 
 #: THE H100's RECORDING AS A SAMPLE OF THE RESULTS STORE, at the label `@warpline//probes/record:h100` (fsla-results' `records/warpline/probes/record/h100/<run>`):
-#: `bazel build //probes/record:h100.sample`, then fsla-devtools' store step over its directory
-#: (`python3 -m fsla_devtools.results.store_step --records <fsla-results>/records .bazel/bin/probes/record/h100.sample`), and the card is
-#: written from the stored sample's `h100_*` (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/h100/<run>/h100_*`),
-#: which cites it. Warpline has no environment of fsla-devtools' to run the store step in itself.
+#: `bazel build //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` records it and stores it (fsla-devtools' store
+#: step, `h100.store`, on the machine whose sandbox mounts the store), and the card is written from the stored sample's `h100_*`
+#: (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/h100/<run>/h100_*`), which cites it
 probe_recording_sample(
     name = "h100.sample",
     recording = "h100",
     recordings = [":h100"],
     tags = ["manual"],
+)
+
+store_samples(
+    name = "h100.store",
+    samples = [":h100.sample"],
+    venv = VENV,
 )
