@@ -212,13 +212,13 @@ class Collecting(Run):
     def test_the_samples_are_grouped_into_the_kernel_s_regions(self):
         fixtures = HERE / "checker" / "fixtures" / "regions"
         os.environ["STUB_NCU_SOURCE0"] = str(fixtures / "source.csv")
-        code, _, err = call(["run", "--profile", "SourceCounters", "--place", PLACE, "--regions", str(fixtures / "regions.json"),
-                             "--lines", str(fixtures / "kernel.lines"), "-o", str(self.out), *self.task()])
+        code, _, err = call(["run", "--profile", "SourceCounters", "--place", PLACE, "--lines", str(fixtures / "kernel.lines"),
+                             "--source-root", str(fixtures), "-o", str(self.out), *self.task()])
         self.assertEqual(code, 0, err)
         (place, *_) = manifest.loads((self.out / "run.manifest.json").read_text()).places
         self.assertEqual({k: v["samples"] for k, v in place.figures["regions"].items()},
-                         {"load": 40, "fold": 50, "store": 20, "other": 16})
-        code, _, err = call(["run", "--profile", "SourceCounters", "--regions", str(fixtures / "regions.json"),
+                         {"fold": 50, "load": 40, "store": 20, "other": 16})
+        code, _, err = call(["run", "--profile", "SourceCounters",
                              "--lines", str(fixtures / "kernel.lines"), "-o", str(self.tmp / "r2"), *self.task()])
         self.assertEqual(code, 2)
         self.assertIn("give --profile and --place", err)

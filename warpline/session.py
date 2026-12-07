@@ -8,13 +8,14 @@ stamped sessions merged, the samples laid under the stamps), with every session'
 THE SPEC, `warpline-session/2`:
 
     {"format": "warpline-session/2", "kernel": "<the kernel's name, as --place takes it>", "name": "plain_counters",
-     "plain": true, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "regions": "r.json", "lines": "l.txt",
+     "plain": true, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "l.txt", "source_root": ".",
      "launch": 0, "reps": 30, "conditions": {"flush": "l2", "warmup": 3}}
 
 `name` (a directory name: the session in an overlap), `command` (run in the directory the session was started in, told its
 repetitions by `WARPLINE_REPS`), at least one instrument (`stamps`, `profile`: the specs `run --profile` takes), optionally
-`plain` (the build the others promise to be: exactly one session of an overlap), `regions` and `lines` (given together, with
-`profile`: the profile's samples grouped into the kernel's regions in its run manifest), `launch` (the launch of the kernel its
+`plain` (the build the others promise to be: exactly one session of an overlap), `lines` (with `profile`: the binary's line
+listing, by which the profile's samples are grouped into the kernel's regions -- the `@region` markers of its sources, read
+under `source_root`, the directory the session was started in by default -- in its run manifest), `launch` (the launch of the kernel its
 run manifest is of), `reps` (default 1) and `conditions` (what the caller ran the reps under: a flush, a clock, a warm-up;
 recorded, never interpreted).
 
@@ -45,7 +46,7 @@ SESSION_FILE = "session.json"
 SET_MANIFEST = "set.manifest.json"
 SESSIONS_FILE = "sessions.json"
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "regions", "lines", "launch", "reps", "conditions"}
+_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "lines", "source_root", "launch", "reps", "conditions"}
 
 #: the variable a kernel's task reads its repetitions from: it runs its call that many times back to back in the profiler's
 #: region, and a stamped task writes a record a repetition
@@ -64,8 +65,8 @@ class Spec:
     plain: bool = False
     stamps: bool = False
     profile: tuple[str, ...] = ()
-    regions: str | None = None
     lines: str | None = None
+    source_root: str | None = None
     launch: int | None = None
     reps: int = 1
     conditions: dict = field(default_factory=dict)
@@ -96,9 +97,10 @@ def read_spec(text: str) -> Spec:
     stamps = bool(doc.get("stamps", False))
     if not stamps and not profile:
         raise SessionError("a session takes an instrument (`stamps`, `profile`)")
-    regions, lines = doc.get("regions"), doc.get("lines")
-    if (regions is None) != (lines is None) or (regions is not None and not profile):
-        raise SessionError("`regions` and `lines` are given together, with `profile`")
+    lines, source_root = doc.get("lines"), doc.get("source_root")
+    if (lines is not None and not profile) or (source_root is not None and lines is None):
+        raise SessionError("`lines` groups a profile's samples into the kernel's regions: it is given with `profile`, and "
+                           "`source_root` with it")
     launch = doc.get("launch")
     if launch is not None and (not isinstance(launch, int) or launch < 0):
         raise SessionError("`launch` is a launch's index")
@@ -108,7 +110,7 @@ def read_spec(text: str) -> Spec:
     conditions = doc.get("conditions", {})
     if not isinstance(conditions, dict):
         raise SessionError("its `conditions` is an object (what the caller ran the reps under)")
-    return Spec(kernel, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), regions, lines, launch,
+    return Spec(kernel, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), lines, source_root, launch,
                 reps, conditions)
 
 

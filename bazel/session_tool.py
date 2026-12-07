@@ -4,7 +4,7 @@ runfiles laid out at their runfiles paths (the tree's root their runfiles direct
 up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's region, the entry's collect), runs `warpline
 session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
 
-    session_tool.py --kernel K --name N [--plain] [--stamps] [--profile SPEC]... [--regions F --lines F] [--launch I]
+    session_tool.py --kernel K --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]] [--launch I]
                     --reps R [--warmup W] [--flush] [--clock-mhz M] --entry DESCRIPTION [--cell NAME] --dir DIR --json OUT
 """
 from __future__ import annotations
@@ -37,8 +37,8 @@ def main() -> int:
     ap.add_argument("--plain", action="store_true")
     ap.add_argument("--stamps", action="store_true")
     ap.add_argument("--profile", action="append", default=[])
-    ap.add_argument("--regions")
     ap.add_argument("--lines")
+    ap.add_argument("--source-root")
     ap.add_argument("--launch", type=int)
     ap.add_argument("--reps", type=int, required=True)
     ap.add_argument("--warmup", type=int, default=3)
@@ -62,8 +62,8 @@ def main() -> int:
                   "clock_mhz": a.clock_mhz}
     spec = {"format": "warpline-session/2", "kernel": a.kernel, "name": a.name, "plain": a.plain, "stamps": a.stamps,
             "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
-    if a.regions:
-        spec |= {"regions": a.regions, "lines": a.lines}
+    if a.lines:
+        spec |= {"lines": a.lines} | ({"source_root": a.source_root} if a.source_root else {})
     if a.launch is not None:
         spec["launch"] = a.launch
     spec_path = scratch / "session.spec.json"

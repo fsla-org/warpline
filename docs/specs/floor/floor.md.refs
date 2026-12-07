@@ -21,7 +21,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "8c4d428d539116cc", "target": "docs/specs/probes/clocks.md#light-load"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
-{"pinned_at": "f320c74044db", "reviewed": true, "sha256": "31f9362535e207f3", "target": "docs/specs/run/run-manifest.md#the-twin"}
+{"pinned_at": "740e6b0dbfd4", "reviewed": true, "sha256": "6d6ec58c32acef21", "target": "docs/specs/run/run-manifest.md#the-twin"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "include/warpline/compose.hpp"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "", "target": "include/warpline/pricing.hpp"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "probes"}

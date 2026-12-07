@@ -19,7 +19,7 @@ one JSON file a run of a kernel that holds them, in the same family as the stati
 from a run, whether the run was stamped, profiled or both.
 
     python -m warpline run --stamps --profile SourceCounters --place NAME -o DIR -- ./task   # a run made and written: DIR/run.manifest.json
-    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--regions FILE --lines LISTING] -o run.manifest.json
+    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]] -o run.manifest.json
     python -m warpline run-manifest ... --place NAME --text          # every field, a line each, then the lines said
     python -m warpline compare run.manifest.json --declare declarations.json
     python -m warpline check <binary> --declare declarations.json --run run.manifest.json   # the binary and its run, judged as one
@@ -37,8 +37,9 @@ other way.
   list (`warpline.checker.manifest.same_kernel`, the rule a profile is matched to a binary's kernel by); a lone profile is paired
   with the place whatever it is called, and a profile of another kernel is a place of its own, said to match no place.
 - `--launch I`: the kernel's I-th launch in the profile, 0 the first ([one launch](#one-launch)).
-- `--regions FILE`, `--lines LISTING` (the checker's, given together, with `--profile`): the regions the kernel declares and the
-  binary's line listing; the profile's samples are grouped into them (`figures/regions`, below).
+- `--lines LISTING`, `--source-root DIR` (the checker's, with `--profile`): the binary's line listing and where the sources it
+  names are read; the profile's samples are grouped into the kernel's regions, the `@region` markers of those sources
+  (`figures/regions`, below).
 
 At least one input is given. A stamped-only run gives records alone, a profiled-only run exports alone, a run with both gives
 both. `run-manifest` exits 0, and 2 when an input is not usable or not given. The command is assembled from the modules present
@@ -116,8 +117,8 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
     them with `--print-metric-instances details` ([the exports](../checker/profile.md#the-exports-ncupy)): the executed
     instructions by opcode that an instruction budget by class is judged on. A key is the profiler's text, kept whole (a
     `/` in it is part of the path's last name). One launch's, as the counters are.
-  - `regions` (the checker's, with `--regions FILE --lines LISTING`, from the profile's source page and the binary's line info): the
-    profiler's per-instruction samples summed by the region the kernel declares each instruction in, a key a region in the
+  - `regions` (the checker's, with `--lines LISTING`, from the profile's source page, the binary's line info and its sources'
+    markers): the profiler's per-instruction samples summed by the region the kernel marks each instruction in, a key a region in the
     declared order, then `other`: `samples`, `share` (of all samples), `executed`, `wavefronts` and `stalls/<reason>`
     (`regions/fold/samples`, `regions/fold/stalls/long_sb`). The breakdown of the kernel's time ([the run
     layer](../../guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)): it needs the section `SourceCounters` and a binary
