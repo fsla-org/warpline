@@ -83,6 +83,16 @@ class Grouping(unittest.TestCase):
         self.assertEqual(sum(r["samples"] for r in got.values()), 126)
         self.assertAlmostEqual(sum(r["share"] for r in got.values()), 1, places=5)
 
+    def test_a_helper_no_region_names_is_counted_where_it_was_inlined(self):
+        """The fold helper's two instructions (carry_fold.cuh:7 and 8, inlined at kernel.cu:60 and 61): with no region of the
+        helper's file they are the caller's lines', the store's -- an atom is counted in the region that called it."""
+        got = self.part(regions_text(load=["kernel.cu:40-50"], store=["kernel.cu:55-70"])).figures["regions"]
+        self.assertEqual(got["load"], EXPECTED["load"])
+        self.assertEqual(got["other"], EXPECTED["other"])
+        self.assertEqual((got["store"]["samples"], got["store"]["executed"], got["store"]["wavefronts"]),
+                         (20 + 50, 128 + 128, 64 + 128))
+        self.assertEqual(got["store"]["stalls"], {"barrier": 18, "long_sb": 2 + 5, "math": 45})
+
     def test_lone_page_is_paired_without_a_place(self):
         self.assertEqual(self.part(place=None).figures["regions"], EXPECTED)
 

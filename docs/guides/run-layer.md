@@ -180,10 +180,13 @@ function is not a form (line info has no function names): name the lines it span
 
 THE LISTING `--lines` is `nvdisasm --print-line-info` of the binary's cubin, built with `--generate-line-info` (`nvcc -lineinfo`):
 the same listing `check --lines` reads for a finding's source lines, read by the same code (`warpline/checker/readers.py`
-`source_lines`). Each instruction of the profile is joined to it by its offset in its function and takes its INNERMOST source line
-(a helper inlined into the kernel is the helper's own file and line, so a region of a helper's file takes it wherever it is
-inlined). Each instruction is in EXACTLY ONE region, or in `other` (the lines no region names, and an instruction with no line of
-its own, said): a line two regions name is refused, never counted twice. A region that holds no instruction of the profile is said.
+`inline_frames`). Each instruction of the profile is joined to it by its offset in its function and takes THE REGION OF ITS
+INNERMOST LINE A REGION NAMES: its own source line, then each line it was inlined at, outward (list the binary with
+`nvdisasm --print-line-info-inline`, which prints the callers; `--print-line-info` gives the innermost line alone). A region of a
+helper's file takes the helper wherever it is inlined; a helper no region names -- an atom every part of a kernel calls: a wait, a
+copy's issue -- is counted in the region of the line that called it, so a region of a function's lines holds what the function
+does. Each instruction is in EXACTLY ONE region, or in `other` (no line of its chain is named, or it has no line of its own,
+said): a line two regions name is refused, never counted twice. A region that holds no instruction of the profile is said.
 
 THE FIGURES, in the run manifest, `figures/regions/<region>/...` (each a field a `bound` may name; the declared order, then `other`):
 `samples` (the warp state samples at its instructions), `share` (of all the profile's samples), `executed` (warp instructions
