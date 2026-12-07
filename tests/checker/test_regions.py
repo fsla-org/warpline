@@ -1,7 +1,7 @@
-"""The profiler's samples grouped into the kernel's regions (`warpline/checker/regions.py`): the regions file, the join of a source
-page to the binary's line info, the sums, every refusal, the `regions` verb and the run manifest's `regions` part. The fixtures are a
-small kernel's source page (`source.csv`), its line listing (`kernel.lines`: `nvdisasm --print-line-info`, one function, a helper
-inlined into the kernel) and its regions (`regions.json`)."""
+"""The profiler's samples grouped into the kernel's regions (`warpline/checker/regions.py`): the `@region` markers of the sources
+the binary's line info names, the join of a source page to that line info, the sums, every refusal, the `regions` verb and the run
+manifest's `regions` part. The fixtures are a small kernel's source page (`source.csv`), its line listing (`kernel.lines`: one
+function, a helper inlined into the kernel) and its marked sources (`sample/kernel.cu`, `sample/carry_fold.cuh`)."""
 import contextlib
 import io
 import json
@@ -17,7 +17,7 @@ from warpline.checker.cli import give_regions
 FIXTURES = Path(__file__).parent / "fixtures" / "regions"
 SOURCE = str(FIXTURES / "source.csv")
 LINES = str(FIXTURES / "kernel.lines")
-REGIONS = str(FIXTURES / "regions.json")
+ROOT = str(FIXTURES)
 PLACE = "sample::tile_kernel<0>(Params)"
 #: samples: `other` is the setup, the unmarked-by-region tail; `load` the global load; `fold` the helper's two instructions, inlined
 #: at kernel.cu:60 and 61 (the helper's own file is the innermost line); `store` kernel.cu:55-70 (the store, and the barrier that
@@ -34,8 +34,17 @@ def texts():
     return [Path(SOURCE).read_text()]
 
 
-def regions_text(**regions_):
-    return json.dumps({"format": regions.REGIONS_FORMAT, "regions": regions_})
+def marked_root(directory, kernel=(), fold=()):
+    """A sources' root in `directory`: `sample/kernel.cu` with the markers `kernel` (`(line, text)`), `sample/carry_fold.cuh` with
+    `fold`."""
+    root = Path(directory)
+    (root / "sample").mkdir(parents=True, exist_ok=True)
+    for name, marks in (("kernel.cu", kernel), ("carry_fold.cuh", fold)):
+        lines = [""] * 110
+        for line, text in marks:
+            lines[line - 1] = text
+        (root / "sample" / name).write_text("\n".join(lines) + "\n")
+    return root
 
 
 def no_demangle(names):
@@ -53,40 +62,52 @@ def call(argv):
 
 
 class Form(unittest.TestCase):
-    def test_spans(self):
-        got = regions.load_regions(regions_text(a=["f.cu"], b=["g.cu:3-9", "h.cuh:4"]))
-        self.assertEqual(list(got), ["a", "b"])
-        self.assertEqual(got["b"], (regions.Span("g.cu", (3, 9)), regions.Span("h.cuh", (4, 4))))
-        self.assertTrue(regions.Span("k.cu").holds("sample/k.cu", 5))
-        self.assertFalse(regions.Span("k.cu").holds("sample/xk.cu", 5))
-        self.assertFalse(regions.Span("k.cu", (1, 4)).holds("k.cu", 5))
+    def test_a_marker_opens_a_region_to_the_next_marker_or_the_files_end(self):
+        text = "\n".join(["//: @region a", "x", "# @region b", "y", "/* @region end */", "z", "// @region a", "w"])
+        self.assertEqual(regions.marked(text), [("a", 1, 2), ("b", 3, 4), ("a", 7, 8)])
+        self.assertEqual(regions.marked("// @region whole\n" + "x\n" * 9), [("whole", 1, 10)])
+        self.assertEqual(regions.marked("x\ny\n"), [])
+
+    def test_a_marker_is_a_comment_line_that_is_nothing_else(self):
+        for line in ["// see @region load for the loads", "x = 1;  // @region a", "@region a", "// @region a b"]:
+            with self.subTest(line):
+                self.assertEqual(regions.marked(line + "\ny\n"), [])
 
     def test_refusals(self):
-        for text, said in [("nope", "not JSON"), ("{}", "warpline-regions/1"),
-                           (regions_text(), "at least one region"),
-                           (regions_text(other=["f.cu"]), "reserved"), (regions_text(**{"1x": ["f.cu"]}), "region name"),
-                           (regions_text(a=[]), "a list of spans"), (regions_text(a=["f.cu:9-3"]), "backward"),
-                           (regions_text(a=["f.cu:x"]), "is not `FILE`")]:
-            with self.subTest(text), self.assertRaisesRegex(ReaderError, said):
-                regions.load_regions(text)
+        for line, said in [("// @region other", "reserved"), ("// @region 1x", "region name")]:
+            with self.subTest(line), self.assertRaisesRegex(ReaderError, said):
+                regions.marked(line)
+
+    def test_a_listed_path_is_found_by_its_longest_trailing_part_under_the_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = marked_root(d)
+            for listed in ["/proc/self/cwd/sample/kernel.cu", "sample/kernel.cu", "/build/x/sample/kernel.cu"]:
+                self.assertEqual(regions.find_source(listed, root), root / "sample" / "kernel.cu")
+            self.assertIsNone(regions.find_source("/opt/toolkit/include/intrinsics.hpp", root))
 
 
 class Grouping(unittest.TestCase):
-    def part(self, regions_json=None, **kw):
-        return regions.regions_part(kw.get("texts", texts()), regions_json or Path(REGIONS).read_text(),
-                                    kw.get("listing", Path(LINES).read_text()), kw.get("place", PLACE), no_demangle)
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+
+    def part(self, root=None, **kw):
+        return regions.regions_part(kw.get("texts", texts()), kw.get("listing", Path(LINES).read_text()), Path(root or ROOT),
+                                    kw.get("place", PLACE), no_demangle)
 
     def test_each_instruction_is_in_one_region_or_other(self):
         got = self.part().figures["regions"]
-        self.assertEqual(list(got), ["load", "fold", "store", "other"])
+        self.assertEqual(list(got), ["fold", "load", "store", "other"])
         self.assertEqual(got, EXPECTED)
         self.assertEqual(sum(r["samples"] for r in got.values()), 126)
         self.assertAlmostEqual(sum(r["share"] for r in got.values()), 1, places=5)
 
-    def test_a_helper_no_region_names_is_counted_where_it_was_inlined(self):
-        """The fold helper's two instructions (carry_fold.cuh:7 and 8, inlined at kernel.cu:60 and 61): with no region of the
+    def test_a_helper_no_region_marks_is_counted_where_it_was_inlined(self):
+        """The fold helper's two instructions (carry_fold.cuh:7 and 8, inlined at kernel.cu:60 and 61): with no marker in the
         helper's file they are the caller's lines', the store's -- an atom is counted in the region that called it."""
-        got = self.part(regions_text(load=["kernel.cu:40-50"], store=["kernel.cu:55-70"])).figures["regions"]
+        root = marked_root(self.dir.name, kernel=[(40, "// @region load"), (51, "// @region end"), (55, "// @region store"),
+                                                  (71, "// @region end")])
+        got = self.part(root).figures["regions"]
         self.assertEqual(got["load"], EXPECTED["load"])
         self.assertEqual(got["other"], EXPECTED["other"])
         self.assertEqual((got["store"]["samples"], got["store"]["executed"], got["store"]["wavefronts"]),
@@ -96,23 +117,32 @@ class Grouping(unittest.TestCase):
     def test_lone_page_is_paired_without_a_place(self):
         self.assertEqual(self.part(place=None).figures["regions"], EXPECTED)
 
-    def test_a_region_naming_no_instruction_is_said(self):
-        part = self.part(regions_text(ghost=["nowhere.cu"], load=["kernel.cu:40-50"]))
+    def test_a_region_holding_no_instruction_is_said(self):
+        root = marked_root(self.dir.name, kernel=[(40, "// @region load"), (51, "// @region end"), (80, "// @region ghost"),
+                                                  (90, "// @region end")])
+        part = self.part(root)
         self.assertEqual(part.figures["regions"]["ghost"]["samples"], 0)
         self.assertIn("note: region ghost holds no instruction of the profile", part.said)
 
-    def test_a_line_in_two_regions_is_refused(self):
-        with self.assertRaisesRegex(ReaderError, r"in 2 regions \(a, b\)"):
-            self.part(regions_text(a=["kernel.cu:40-50"], b=["kernel.cu"]))
+    def test_sources_with_no_marker_are_refused_naming_the_marker(self):
+        with self.assertRaisesRegex(ReaderError, "no `@region NAME` marker in the kernel's sources.*2 of the 2 files"):
+            self.part(marked_root(self.dir.name))
+
+    def test_a_source_that_is_not_under_the_root_is_said_and_marks_nothing(self):
+        root = marked_root(self.dir.name, kernel=[(40, "// @region load")])
+        (root / "sample" / "carry_fold.cuh").unlink()
+        part = self.part(root)
+        self.assertIn("1 source file(s) the line info names are not under", " ".join(part.said))
+        self.assertEqual(list(part.figures["regions"]), ["load", "other"])
 
     def test_the_other_kernel_of_a_listing_is_not_read(self):
         two = Path(LINES).read_text() + Path(LINES).read_text().replace("11tile_kernelILi0E", "12other_kernelILi0E")
         names = {"_ZN6sample11tile_kernelILi0EEEv6Params": "void sample::tile_kernel<0>(Params)",
                  "_ZN6sample12other_kernelILi0EEEv6Params": "void sample::other_kernel<0>(Params)"}
-        got = regions.regions_part(texts(), Path(REGIONS).read_text(), two, PLACE, lambda ns: {n: names[n] for n in ns})
+        got = regions.regions_part(texts(), two, Path(ROOT), PLACE, lambda ns: {n: names[n] for n in ns})
         self.assertEqual(got.figures["regions"], EXPECTED)
         with self.assertRaisesRegex(ReaderError, "2 functions and 0"):
-            regions.regions_part(texts(), Path(REGIONS).read_text(), two, PLACE, lambda ns: {n: "void x()" for n in ns})
+            regions.regions_part(texts(), two, Path(ROOT), PLACE, lambda ns: {n: "void x()" for n in ns})
 
     def test_a_binary_without_line_info_is_refused_naming_it(self):
         bare = "\n".join(line for line in Path(LINES).read_text().splitlines() if "//##" not in line)
@@ -144,7 +174,7 @@ class Commands(unittest.TestCase):
         self.addCleanup(self.dir.cleanup)
 
     def test_the_verb_prints_the_regions(self):
-        code, out, err = call(["regions", "--profile", SOURCE, "--regions", REGIONS, "--lines", LINES, "--place", PLACE])
+        code, out, err = call(["regions", "--profile", SOURCE, "--lines", LINES, "--source-root", ROOT, "--place", PLACE])
         self.assertEqual((code, err), (0, ""))
         lines = out.splitlines()
         self.assertEqual(lines[0], "126 samples in 4 region(s)")
@@ -155,23 +185,23 @@ class Commands(unittest.TestCase):
     def test_the_verb_refuses_naming_the_missing_line_info(self):
         bare = Path(self.dir.name) / "bare.lines"
         bare.write_text("\n".join(ln for ln in Path(LINES).read_text().splitlines() if "//##" not in ln))
-        code, out, err = call(["regions", "--profile", SOURCE, "--regions", REGIONS, "--lines", str(bare)])
+        code, out, err = call(["regions", "--profile", SOURCE, "--lines", str(bare), "--source-root", ROOT])
         self.assertEqual(code, 2)
         self.assertIn("--generate-line-info", err)
 
     def test_the_run_manifest_holds_the_section(self):
         out = Path(self.dir.name) / "run.json"
-        code, _, err = call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--regions", REGIONS, "--lines", LINES,
+        code, _, err = call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--lines", LINES, "--source-root", ROOT,
                              "-o", str(out)])
         self.assertEqual((code, err), (0, ""))
         loaded = manifest.loads(out.read_text())
         self.assertEqual(loaded.places[0].figures["regions"], EXPECTED)
         self.assertEqual(manifest.fields(loaded.places[0])["regions/fold/stalls/math"], 45)
         again = Path(self.dir.name) / "again.json"
-        call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--regions", REGIONS, "--lines", LINES, "-o", str(again)])
+        call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--lines", LINES, "--source-root", ROOT, "-o", str(again)])
         self.assertEqual(out.read_text(), again.read_text())          # the same inputs, the same bytes
-        self.assertIn("regions/store/samples = 20", call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--regions",
-                                                          REGIONS, "--lines", LINES, "--text"])[1])
+        self.assertIn("regions/store/samples = 20", call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--lines",
+                                                          LINES, "--source-root", ROOT, "--text"])[1])
 
     def test_a_section_that_is_not_numbers_is_refused_on_reading(self):
         doc = json.loads(manifest.dumps(give_run()))
@@ -179,18 +209,9 @@ class Commands(unittest.TestCase):
         with self.assertRaisesRegex(manifest.ManifestError, "regions/fold/samples must be a number"):
             manifest.loads(json.dumps(doc))
 
-    def test_regions_and_lines_go_together_and_with_a_profile(self):
-        for argv, said in [(["--profile", SOURCE, "--regions", REGIONS], "given together"),
-                           (["--profile", SOURCE, "--lines", LINES], "given together"),
-                           ]:
-            with self.subTest(argv):
-                code, _, err = call(["run-manifest", "--place", PLACE, *argv])
-                self.assertEqual(code, 2)
-                self.assertIn(said, err)
-
 
 def give_run():
-    return manifest.run_manifest(PLACE, [give_regions([SOURCE], REGIONS, LINES, PLACE)])
+    return manifest.run_manifest(PLACE, [give_regions([SOURCE], LINES, ROOT, PLACE)])
 
 
 if __name__ == "__main__":

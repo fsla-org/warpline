@@ -5,11 +5,11 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   project's declarations (`declare.compare`): the one verdict. Several manifests are judged as one (a binary's manifest and its
   kernels' run manifests), and several declarations files are read as one (`declare.joined`: a floor's bound and the
   project's coverage and waivers).
-- `warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--regions FILE --lines LISTING] [-o FILE] [--text]`: the RUN MANIFEST
+- `warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]`: the RUN MANIFEST
   of one launch of the kernel NAME (docs/specs/run/run-manifest.md), from what the modules present give: the recorder the figures of
   the record(s), the checker the profile rules' findings, counters and instances on a profiler's exports, of the kernel's
-  I-th launch in them with `--launch`; with `--regions` and `--lines` (a regions file and the binary's line listing, given together),
-  the profile's samples grouped into the kernel's regions (`regions`, docs/guides/run-layer.md). At least one input; an input whose
+  I-th launch in them with `--launch`; with `--lines` (the binary's line listing; `--source-root` where its sources are read),
+  the profile's samples grouped into the kernel's regions, the `@region` markers of its sources (`regions`, docs/guides/run-layer.md). At least one input; an input whose
   module is absent is refused by name.
 - `warpline run [--stamps] [--profile SPEC]... [--place NAME [--launch I]] -o DIR -- <command>`: the user's command run once,
   instrumented (`run.py`, docs/guides/run-layer.md): its records and the profiler's exports collected into DIR, and, with `--place`,
@@ -35,8 +35,8 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   them, a `constexpr` value callable on the host and the device.
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
-manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--regions` to a function `(profile paths,
-regions file, listing, place[, launch]) -> manifest.RunPart`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
+manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--lines` to a function `(profile paths,
+listing, source root, place[, launch]) -> manifest.RunPart`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
 session's variant set (`(set manifest, session directory) -> lines said`); and `rule_names(ledger)`, the rule
 names a declaration may name (with the project's ledger, `--ledger`). This file imports neither module: it asks the modules the
 command was assembled from (`args.modules`).
@@ -54,7 +54,7 @@ from . import session as session_mod
 
 HEADING = "common: a run of a task, its manifest, a kernel's floor, and manifests judged against the project's declarations"
 #: the inputs of the common verbs, each read by one module: a flag of an absent module is refused by name
-NEEDS = {"--record": "recorder", "--profile": "checker", "--ledger": "checker", "--stamps": "recorder", "--regions": "checker"}
+NEEDS = {"--record": "recorder", "--profile": "checker", "--ledger": "checker", "--stamps": "recorder", "--lines": "checker"}
 #: where `run` writes the run manifest in the run's directory
 RUN_MANIFEST = "run.manifest.json"
 #: what a run manifest says of an input not given
@@ -138,9 +138,9 @@ def made_run_manifest(modules, given: dict[str, list[str]], place: str,
                       regions: tuple[str | None, str | None] = (None, None)) -> manifest_mod.Manifest:
     """The run manifest of the kernel `place` from the inputs given (`run-manifest`'s flags to their files), each read by the
     module that gives it, with the lines `said` of an input after its part (the profiler's version, from `run`); with
-    `launch`, the profile read as the kernel's `launch`-th launch in it (`SELECTED`). `regions`: the regions file and the binary's
-    line listing (`--regions`, `--lines`), given together, which group the profile's samples into the kernel's regions (the
-    module's `RUN_REGIONS`; the profile's source page is the samples)."""
+    `launch`, the profile read as the kernel's `launch`-th launch in it (`SELECTED`). `regions`: the binary's line listing and
+    where its sources are read (`--lines`, `--source-root`), which group the profile's samples into the kernel's regions, the
+    markers of those sources (the module's `RUN_REGIONS`; the profile's source page is the samples)."""
     if not any(given.values()):
         raise _Refused("a run manifest needs at least one input: --record (the stamps' record) or --profile "
                        "(a profiler's export)")
@@ -156,23 +156,20 @@ def made_run_manifest(modules, given: dict[str, list[str]], place: str,
         paths = given.get(flag) or []
         selected = {"launch": launch} if flag == SELECTED and launch is not None else {}
         parts += [gives[flag](paths, place, **selected) if paths else NOT_GIVEN[flag], *(said or {}).get(flag, ())]
-    if any(regions):
+    if regions[0]:
         parts.append(_regions_part(modules, given.get(SELECTED) or [], regions, place, launch))
     return manifest_mod.run_manifest(place, parts)
 
 
 def _regions_part(modules, profile: list[str], regions: tuple[str | None, str | None], place: str, launch: int | None):
     """The profile's samples grouped into the kernel's regions, by the module that reads the profile (`RUN_REGIONS`)."""
-    if not all(regions):
-        raise _Refused("--regions (the kernel's regions file) and --lines (the binary's line listing, `nvdisasm --print-line-info`) "
-                       "are given together")
     if not profile:
-        raise _Refused(f"--regions groups a profile's samples: give {SELECTED} (the source page)")
+        raise _Refused(f"--lines groups a profile's samples into the kernel's regions: give {SELECTED} (the source page)")
     gives = _gathered(modules, "RUN_REGIONS")
-    if "--regions" not in gives:
-        raise _needs("--regions")
+    if "--lines" not in gives:
+        raise _needs("--lines")
     selected = {"launch": launch} if launch is not None else {}
-    return gives["--regions"](profile, regions[0], regions[1], place, **selected)
+    return gives["--lines"](profile, regions[0], regions[1], place, **selected)
 
 
 def write_run_manifest(a) -> int:
@@ -180,7 +177,7 @@ def write_run_manifest(a) -> int:
     with `--text` every field as a line."""
     try:
         made = made_run_manifest(a.modules, {"--record": a.record or [], "--profile": a.profile or []}, a.place,
-                                 launch=a.launch, regions=(a.regions, a.lines))
+                                 launch=a.launch, regions=(a.lines, a.source_root))
         text = (manifest_mod.report(made) or "no kernel\n") if a.text else manifest_mod.dumps(made)
         if a.out:
             Path(a.out).write_text(text)
@@ -202,8 +199,8 @@ def run_task(a) -> int:
             raise _Refused("a run takes an instrument: --stamps (the task's records), --profile SPEC (the profiler), or both")
         if a.launch is not None and a.place is None:
             raise _Refused("--launch selects a launch of the kernel --place names: give --place")
-        if (a.regions or a.lines) and (a.place is None or a.profile is None):
-            raise _Refused("--regions and --lines group the profile's samples into the run manifest: give --profile and --place")
+        if a.lines and (a.place is None or a.profile is None):
+            raise _Refused("--lines groups the profile's samples into the run manifest's regions: give --profile and --place")
         takes = _gathered(a.modules, "RUN_TAKES")
         for flag, _ in asked:
             if flag not in takes:
@@ -218,7 +215,7 @@ def run_task(a) -> int:
             print(f"no --place: no run manifest written; it is `warpline run-manifest {inputs} --place NAME [--launch I]`")
             return 0
         path = out / RUN_MANIFEST
-        path.write_text(manifest_mod.dumps(made_run_manifest(a.modules, given, a.place, said, a.launch, (a.regions, a.lines))))
+        path.write_text(manifest_mod.dumps(made_run_manifest(a.modules, given, a.place, said, a.launch, (a.lines, a.source_root))))
         print(f"wrote {path}")
     except (_Refused, *_USER_ERRORS) as e:
         return _fail(e)
@@ -236,7 +233,7 @@ def run_session(a) -> int:
             #: a session's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
             given = {takes[flag].gives: list(c.paths)[:1] if flag == "--stamps" else list(c.paths) for flag, c in got.items()}
             said = {takes[flag].gives: c.said for flag, c in got.items()}
-            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.regions, s.lines))
+            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.lines, s.source_root))
             (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made))
             print(f"{s.name}: wrote {where / RUN_MANIFEST}")
 
@@ -395,12 +392,12 @@ def register(sub) -> None:
     rm.add_argument("--launch", metavar="I", type=int,
                     help="the kernel's I-th launch in the profile (0 the first, in the order its regions captured them): "
                          "its counters, instances and rules alone (a profile of several launches writes no counters without it)")
-    rm.add_argument("--regions", metavar="FILE",
-                    help="the kernel's regions (`warpline-regions/1`, docs/guides/run-layer.md): the profile's samples grouped into "
-                         "them, written as the run manifest's `regions` (the checker's; with --lines)")
     rm.add_argument("--lines", metavar="LISTING",
-                    help="with --regions: the binary's disassembly with source-line marks (`nvdisasm --print-line-info` of its cubin, "
-                         "built with `--generate-line-info`)")
+                    help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
+                         "its cubin, built with `--generate-line-info`): the profile's samples grouped into the kernel's regions, "
+                         "the `@region` markers of the sources it names, written as the run manifest's `regions` (the checker's)")
+    rm.add_argument("--source-root", metavar="DIR",
+                    help="with --lines: where the sources the listing names are read for their markers (default: here)")
     rm.add_argument("-o", "--out", metavar="FILE", help="write the run manifest here (default: stdout)")
     rm.add_argument("--text", action="store_true", help="print every field as `path = value` (what a bound or coverage names)")
     rm.set_defaults(fn=write_run_manifest)
@@ -416,12 +413,12 @@ def register(sub) -> None:
                     help="the kernel the run is of (its demangled name): write DIR/run.manifest.json")
     rn.add_argument("--launch", metavar="I", type=int,
                     help="with --place: the kernel's I-th launch in the profile, as `run-manifest --launch` reads it")
-    rn.add_argument("--regions", metavar="FILE",
-                    help="the kernel's regions (`warpline-regions/1`, docs/guides/run-layer.md): the profile's samples grouped into "
-                         "them, written as the run manifest's `regions` (the checker's; with --lines)")
     rn.add_argument("--lines", metavar="LISTING",
-                    help="with --regions: the binary's disassembly with source-line marks (`nvdisasm --print-line-info` of its cubin, "
-                         "built with `--generate-line-info`)")
+                    help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
+                         "its cubin, built with `--generate-line-info`): the profile's samples grouped into the kernel's regions, "
+                         "the `@region` markers of the sources it names, written as the run manifest's `regions` (the checker's)")
+    rn.add_argument("--source-root", metavar="DIR",
+                    help="with --lines: where the sources the listing names are read for their markers (default: here)")
     rn.add_argument("-o", "--out", metavar="DIR", required=True, help="the run's directory: made, refused when not empty")
     rn.add_argument("command", nargs=argparse.REMAINDER, help="after `--`: the task's command and its arguments")
     rn.set_defaults(fn=run_task)

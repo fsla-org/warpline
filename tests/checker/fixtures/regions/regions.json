@@ -1,4 +1,0 @@
-{"format": "warpline-regions/1",
- "regions": {"load": ["kernel.cu:40-50"],
-             "fold": ["carry_fold.cuh"],
-             "store": ["kernel.cu:55-70"]}}

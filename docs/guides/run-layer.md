@@ -105,8 +105,8 @@ is. warpline has no Python host piece: its Python reads records and exports.
   with fsla-devtools' shared Nsight Compute pin (`pins/nsight_compute_pin.json`, a dev dependency, fetched as `@nsight_compute`
   by its archive's digest: `ncu` at the root, `@nsight_compute//:ncu`), so a run here names one Nsight Compute version;
   `CUDA_HOME` set to the root of that repository runs it.
-- `--regions FILE` and `--lines LISTING` (the checker's, with `--profile` and `--place`, given together): the profile's samples
-  grouped into the kernel's regions and written into the run manifest as `figures/regions` ([below](#the-breakdown-the-profilers-samples-in-the-kernels-regions)).
+- `--lines LISTING`, with `--source-root DIR` (the checker's, with `--profile` and `--place`): the profile's samples
+  grouped into the kernel's regions -- the `@region` markers of its sources -- and written into the run manifest as `figures/regions` ([below](#the-breakdown-the-profilers-samples-in-the-kernels-regions)).
 - `--place NAME`: the kernel the run is of, as `run-manifest` takes it. With it the run manifest is written to
   `DIR/run.manifest.json` from the collected files by `run-manifest`'s code (the same bytes as `run-manifest` on those files,
   with the profiler's version said after the profile's lines); without it the files are collected and the `run-manifest`
@@ -141,7 +141,7 @@ build; told its repetitions by `WARPLINE_REPS`), its instruments (`stamps`, `pro
 `conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
 
     {"format": "warpline-session/2", "kernel": "void k<1>(Args)", "name": "plain_counters", "plain": true, "reps": 30,
-     "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "regions": "k.regions.json", "lines": "k.lines",
+     "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "k.lines", "source_root": ".",
      "launch": 0, "conditions": {"cache": "the profiler's own"}}
 
 The session is one run (the runner above) into `DIR`, with its run manifest (of the launch `launch` names, where the profile holds
@@ -166,17 +166,26 @@ directory (`<name>.dir`) is the session's. An overlap is a CPU action (`warpline
 
 ## The breakdown: the profiler's samples in the kernel's regions
 
-    warpline run --profile SourceCounters --place NAME --regions regions.json --lines kernel.lines -o DIR -- <command>
-    warpline regions --profile DIR/source.0.csv --regions regions.json --lines kernel.lines [--place NAME] [--launch I]
+    warpline run --profile SourceCounters --place NAME --lines kernel.lines [--source-root DIR] -o DIR -- <command>
+    warpline regions --profile DIR/source.0.csv --lines kernel.lines [--source-root DIR] [--place NAME] [--launch I]
 
-THE REGIONS are declared by the kernel's author, in a JSON file kept beside the kernel (`warpline-regions/1`): a region is a name
-and the SPANS of source it holds, a span `FILE` (the whole file) or `FILE:A-B` (its lines A to B; `FILE:A` one line). A file names
-the end of a source path (`carry_fold.cuh`, `carry/carry_fold.cuh`), as the build's line info spells it. That is the whole form:
-file and line ranges, the simplest that fits kernels written as a file a role (a header per role) or a range of lines a phase. A
-function is not a form (line info has no function names): name the lines it spans.
+THE REGIONS ARE MARKERS IN THE KERNEL'S SOURCE, and warpline finds them: there is no regions file. A comment line that is
+`@region NAME` and nothing else, in any comment style, opens the region NAME at its line:
 
-    {"format": "warpline-regions/1",
-     "regions": {"fold": ["carry_fold.cuh"], "readout": ["carry_read.cuh", "kernel.cu:120-148"], "load": ["kernel.cu:40-88"]}}
+    //: @region fold          (C++)            # @region load          (a script)            /* @region store */
+
+The region runs to the line before the file's next marker, or to the file's end; `@region end` closes one and opens none. So a
+marker at a file's top is the whole file (a header a role), a marker above a function and one above the next are that function
+(a phase a function), and markers inside a long function split it into its steps. One region is open at a time, so no two
+overlap in a file; a name marked in several places, or in several files, is one region. A name is a letter, then letters,
+digits, `_`, `.` or `-`; `other` is reserved. The names are the kernel's phases -- the same a stamped launch's phases and a floor's
+work model use, so a phase's timeline, its predicted cost and its stalls are read side by side -- never its function names, which
+the binary's line info does not carry.
+
+WHERE THE SOURCES ARE READ: the binary's line info names the files a kernel's instructions come from, by the paths its build
+compiled them at (a sandbox's, a remote executor's). Each is read under `--source-root` (the working directory by default) at
+the longest trailing part of its path that is a file there. A file that is not there -- a toolkit's own header -- marks nothing
+and is said; no file with a marker is refused, naming the marker.
 
 THE LISTING `--lines` is `nvdisasm --print-line-info` of the binary's cubin, built with `--generate-line-info` (`nvcc -lineinfo`):
 the same listing `check --lines` reads for a finding's source lines, read by the same code (`warpline/checker/readers.py`
@@ -197,7 +206,7 @@ every field.
 IT REFUSES, naming what is missing: a profile without the section `SourceCounters` (it has no source page), a binary with no line
 info (`--generate-line-info`), a listing that is not the profiled kernel's build (no instruction of the profile is at an address of
 its function), a listing of several functions where none or several are the profiled kernel, a profile of several launches
-without `--launch`, and a regions file that is not one.
+without `--launch`, sources none of which carries a marker, and a marker whose name is not one.
 
 ## Where it lives
 

@@ -50,7 +50,7 @@ class Spec(Written):
         task = [sys.executable, str(STUB), "task"]
         self.refused(spec("a", command=task), "a session takes an instrument")
         self.refused(spec("a", command=task, stamps=True, colour=1), "unknown fields ['colour']")
-        self.refused(spec("a", command=task, stamps=True, regions="r.json"), "`regions` and `lines` are given together, with `profile`")
+        self.refused(spec("a", command=task, stamps=True, lines="l.txt"), "`lines` groups a profile's samples")
         self.refused(spec("a b", command=task, stamps=True), "a directory name")
         self.refused(spec("a", command=task, stamps=True, conditions=[]), "`conditions` is an object")
         self.refused({**spec("a", command=task, stamps=True), "format": "warpline-session/1"}, "warpline-session/2")

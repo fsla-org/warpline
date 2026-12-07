@@ -24,18 +24,19 @@ _WARPLINE_FILES = [
     Label("//:warpline/_pricing.so"),
 ]
 
-def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], regions = None,
-                     lines = None, launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
+def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], lines = None,
+                     sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
                      affinity = None, cell = None, ncu = [], data = [], **kwargs):
     """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
     --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
-    (a session outside the profiler; the profiler flushes its own), `regions` and `lines` (labels) the profile's samples grouped
-    into the kernel's regions. `needs`, `clock_mhz`, `timeout_s` and `affinity` route it (fsla-devtools' `device_routing`);
+    (a session outside the profiler; the profiler flushes its own), `lines` (a label: the binary's line listing) the profile's
+    samples grouped into the kernel's regions, which are the `@region` markers of its `sources` (labels: the files the listing
+    names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route it (fsla-devtools' `device_routing`);
     `ncu` the pinned profiler's targets, where it profiles."""
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
-    if (regions == None) != (lines == None) or (regions != None and not profile):
-        fail("%s: `regions` and `lines` are given together, with `profile`" % name)
+    if (lines != None and not profile) or (sources and lines == None):
+        fail("%s: `lines` groups a profile's samples into the kernel's regions: it is given with `profile`, and `sources` with it" % name)
     if profile and not ncu:
         fail("%s: a profiled session names the pinned profiler (`ncu`)" % name)
     args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
@@ -44,8 +45,8 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
     args += ["--flush"] if flush else []
     for spec in profile:
         args += ["--profile", spec]
-    if regions != None:
-        args += ["--regions", "$(rootpath %s)" % regions, "--lines", "$(rootpath %s)" % lines]
+    if lines != None:
+        args += ["--lines", "$(rootpath %s)" % lines, "--source-root", "."]
     if launch != None:
         args += ["--launch", str(launch)]
     if clock_mhz != None:
@@ -57,7 +58,7 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
         arguments = args,
         affinity = affinity,
         clock_mhz = clock_mhz,
-        data = _WARPLINE_FILES + ([regions, lines] if regions != None else []) + (ncu if profile else []) + data,
+        data = _WARPLINE_FILES + ([lines] + sources if lines != None else []) + (ncu if profile else []) + data,
         entry = entry,
         keep_dir = True,
         needs = needs,

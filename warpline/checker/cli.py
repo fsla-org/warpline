@@ -6,8 +6,9 @@ ledger, notes or manifest file is not usable.
 - `warpline merge-manifests A B ... -o FILE`: the static manifests of a program's units, each made alone, as the one manifest of the program.
 - `warpline check <binary> --declare FILE`: the manifest judged in one command (`--manifest FILE` also writes it), with the
   kernels' run manifests (`--run FILE`, repeated) judged with it against the one declarations file.
-- `warpline regions --profile CSV --regions FILE --lines LISTING [--place NAME] [--launch I]`: a profile's per-instruction samples
-  grouped into the kernel's regions (`regions.py`), as text; the same figures are the run manifest's `regions`.
+- `warpline regions --profile CSV --lines LISTING [--source-root DIR] [--place NAME] [--launch I]`: a profile's per-instruction
+  samples grouped into the kernel's regions (`regions.py`: the `@region` markers of its sources), as text; the same figures are the
+  run manifest's `regions`.
 - `warpline held <binary> [--kernel REGEX] [--lines FILE]`: what each loop of each kernel holds at its top, by where it was made
   (`held.py`), as text.
 
@@ -96,27 +97,28 @@ def _demangle(names: list[str]) -> dict[str, str]:
     return readers.demangled(done.stdout, names)
 
 
-def give_regions(profile: list[str], regions_file: str, listing: str, place: str | None, launch: int | None = None,
+def give_regions(profile: list[str], listing: str, root: str | None, place: str | None, launch: int | None = None,
                  demangle=None) -> formats.RunPart:
-    """`run-manifest --regions`: the profile's samples grouped into the kernel's regions (`regions.regions_part`), the listing the
-    binary's line info (`--lines`); with `launch`, the exports narrowed first as `give_rules` does."""
+    """`run-manifest --lines`: the profile's samples grouped into the kernel's regions (`regions.regions_part`), the listing the
+    binary's line info and `root` where its sources are read for their markers (`--source-root`, the working directory by
+    default); with `launch`, the exports narrowed first as `give_rules` does."""
     texts = [Path(p).read_text() for p in profile]
     try:
         if launch is not None:
             texts = manifest_mod.one_launch(texts, place, launch)
-        return regions.regions_part(texts, Path(regions_file).read_text(), Path(listing).read_text(), place, demangle or _demangle)
+        return regions.regions_part(texts, Path(listing).read_text(), Path(root or "."), place, demangle or _demangle)
     except (readers.ReaderError, runner.ToolError) as e:
-        raise formats.InputError(f"--regions: {e}") from e
+        raise formats.InputError(f"--lines: {e}") from e
 
 
 #: what the checker gives a run manifest's regions (`warpline/cli.py`)
-RUN_REGIONS = {"--regions": give_regions}
+RUN_REGIONS = {"--lines": give_regions}
 
 
 def regions_binary(a) -> int:
     """`regions`: the profile's samples grouped into the kernel's regions, as text (`regions.report`)."""
     try:
-        part = give_regions(a.profile, a.regions, a.lines, a.place, a.launch)
+        part = give_regions(a.profile, a.lines, a.source_root, a.place, a.launch)
         sys.stdout.write(regions.report(part.figures["regions"]))
         for line in part.said:
             print(line)
@@ -283,10 +285,11 @@ def register(sub) -> None:
     rg.add_argument("--profile", metavar="CSV", action="append", required=True,
                     help="a Nsight Compute export of a profile with the section SourceCounters (`warpline run --profile` writes "
                          "`source.<I>.csv`; with --launch, also the details page)")
-    rg.add_argument("--regions", metavar="FILE", required=True, help="the kernel's regions (`warpline-regions/1`)")
     rg.add_argument("--lines", metavar="LISTING", required=True,
-                    help="the binary's disassembly with source-line marks (`nvdisasm --print-line-info` of a cubin built with "
-                         "`--generate-line-info`)")
+                    help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
+                         "a cubin built with `--generate-line-info`): the kernel's regions are the `@region` markers of the sources "
+                         "it names")
+    rg.add_argument("--source-root", metavar="DIR", help="where the sources the listing names are read (default: here)")
     rg.add_argument("--place", metavar="NAME", help="the kernel (its demangled name); default: the profile's lone kernel")
     rg.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the profile (needs its details page)")
     rg.set_defaults(fn=regions_binary)

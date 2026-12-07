@@ -5,15 +5,14 @@ runs nothing (`runner` makes the listing).
 THE BREAKDOWN OF A KERNEL'S TIME comes from here: the profiler's per-instruction samples, grouped. Stamps give a timeline, never the
 breakdown (docs/guides/run-layer.md).
 
-THE REGION FORM, a JSON file the kernel's author keeps beside the kernel (`--regions FILE`):
-
-    {"format": "warpline-regions/1",
-     "regions": {"fold": ["carry_fold.cuh"], "readout": ["carry_read.cuh", "kernel.cu:120-148"], "load": ["kernel.cu:40-88"]}}
-
-A region is a name and the SPANS of source it holds: `FILE` (the whole file) or `FILE:A-B` (its lines A to B, `FILE:A` one line).
-`FILE` matches a source path by its trailing path components (`carry_fold.cuh`, `carry/carry_fold.cuh`), the path as the build's
-line info names it. A name is a letter, then letters, digits, `_`, `.` or `-`; `other` is reserved. Function names are not a form:
-line info names a file and a line, no function; a function is the lines it spans.
+THE REGIONS ARE MARKERS IN THE KERNEL'S SOURCE, found here: a comment line that is `@region NAME` and nothing else (`//: @region fold`,
+`# @region load`) opens the region NAME at its line, and the region runs to the line before the file's next marker or to the
+file's end; `@region end` closes one and opens none. So a marker at a file's top is the whole file, one region is open at a time (no
+two overlap in a file), and a name marked in several places is one region of several spans. A name is a letter, then letters,
+digits, `_`, `.` or `-`; `other` is reserved. There is no regions file: the binary's line info names the files a kernel's
+instructions come from, and each is read under the sources' root (`find_source`: the longest trailing part of the listed path
+that is a file there, since a listing spells the path its build compiled at). A file that is not under the root -- a toolkit's
+own header -- marks nothing.
 
 AN INSTRUCTION'S REGION is that of ITS INNERMOST LINE A REGION NAMES (`readers.inline_frames`: its source line, then each line it
 was inlined at, outward). A region of a helper's file takes the helper's instructions wherever it is inlined; a helper no region
@@ -38,9 +37,9 @@ out). A page without the section `SourceCounters` and a binary without line info
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 from .. import manifest as formats
@@ -48,51 +47,85 @@ from . import ncu, readers
 from .manifest import same_kernel
 from .readers import ReaderError
 
-REGIONS_FORMAT = "warpline-regions/1"
 OTHER = "other"
+END = "end"
 _NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
-_SPAN = re.compile(r"^(?P<file>[^:\s]+)(?::(?P<a>\d+)(?:-(?P<b>\d+))?)?$")
+#: A MARKER: a comment line that is `@region NAME` and nothing else, in any language's line or block comment
+_MARK = re.compile(r"^\s*(?://+[:!]?|#+|/\*+|\*+|--+|;+)\s*@region\s+([^\s*]+)\s*(?:\*+/)?\s*$")
 
 
 @dataclass(frozen=True)
 class Span:
-    """A file, and the lines of it a region holds (`lines` None: the whole file)."""
+    """A file as the binary's line info names it, and the lines of it a region holds."""
     file: str
-    lines: tuple[int, int] | None = None
+    lines: tuple[int, int]
 
     def holds(self, path: str, line: int) -> bool:
-        return (path == self.file or path.endswith("/" + self.file)) and (self.lines is None or self.lines[0] <= line <= self.lines[1])
+        return path == self.file and self.lines[0] <= line <= self.lines[1]
 
     def __str__(self) -> str:
-        return self.file if self.lines is None else f"{self.file}:{self.lines[0]}-{self.lines[1]}"
+        return f"{self.file}:{self.lines[0]}-{self.lines[1]}"
 
 
-def load_regions(text: str) -> dict[str, tuple[Span, ...]]:
-    """The regions of a `warpline-regions/1` file, by name in the file's order; refused, in words, where it is not one."""
-    try:
-        doc = json.loads(text)
-    except ValueError as e:
-        raise ReaderError(f"the regions file is not JSON ({e})") from e
-    if not isinstance(doc, dict) or doc.get("format") != REGIONS_FORMAT or not isinstance(doc.get("regions"), dict) or not doc["regions"]:
-        raise ReaderError(f"the regions file is {{\"format\": \"{REGIONS_FORMAT}\", \"regions\": {{NAME: [SPAN, ...]}}}}, "
-                          f"a span `FILE` or `FILE:A-B`, with at least one region")
-    out: dict[str, tuple[Span, ...]] = {}
-    for name, spans in doc["regions"].items():
+def marked(text: str, where: str = "the source") -> list[tuple[str, int, int]]:
+    """A source file's marked regions, `(name, first line, last line)` in the file's order: a `@region NAME` marker opens a region at
+    its own line, which runs to the line before the file's next marker or to the file's end; `@region end` closes one and opens
+    none. A marker at a file's top is the whole file. A name is refused where it is not one."""
+    out: list[tuple[str, int, int]] = []
+    lines = text.splitlines()
+    opened: tuple[str, int] | None = None
+    for i, line in enumerate(lines, 1):
+        m = _MARK.match(line)
+        if not m:
+            continue
+        if opened is not None:
+            out.append((opened[0], opened[1], i - 1))
+        name = m.group(1)
+        if name == END:
+            opened = None
+            continue
         if not _NAME.match(name) or name == OTHER:
-            raise ReaderError(f"region name {name!r}: a letter, then letters, digits, _ . -; `{OTHER}` is reserved for what no region names")
-        if not isinstance(spans, list) or not spans or not all(isinstance(s, str) for s in spans):
-            raise ReaderError(f"region {name!r}: a list of spans (`FILE` or `FILE:A-B`), at least one")
-        parsed = []
-        for s in spans:
-            m = _SPAN.match(s)
-            if not m:
-                raise ReaderError(f"region {name!r}: span {s!r} is not `FILE`, `FILE:LINE` or `FILE:A-B`")
-            a, b = m["a"], m["b"] or m["a"]
-            if a is not None and int(a) > int(b):
-                raise ReaderError(f"region {name!r}: span {s!r} runs backward")
-            parsed.append(Span(m["file"], None if a is None else (int(a), int(b))))
-        out[name] = tuple(parsed)
+            raise ReaderError(f"{where}:{i}: region name {name!r}: a letter, then letters, digits, _ . -; `{OTHER}` is reserved for "
+                              f"what no region names, `{END}` closes a region")
+        opened = (name, i)
+    if opened is not None:
+        out.append((opened[0], opened[1], len(lines)))
     return out
+
+
+def find_source(listed: str, root: Path) -> Path | None:
+    """The file under `root` that the listing's path `listed` names: the longest trailing part of the path that is a file there (a
+    listing names a file by the path its build compiled it at, a sandbox's or a remote executor's; the sources are where the reader
+    keeps them)."""
+    parts = [part for part in Path(listed).parts if part not in ("/", "")]
+    for start in range(len(parts)):
+        candidate = root.joinpath(*parts[start:])
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def marked_regions(listed: list[str], root: Path) -> tuple[dict[str, tuple[Span, ...]], list[str]]:
+    """THE KERNEL'S REGIONS, FOUND: the `@region` markers of the source files the binary's line info names (`listed`, each read
+    under `root`: `find_source`), by name in the order of their files and lines, and what is said (the files that are not under
+    `root`: a toolkit's own headers are none of the reader's, and their instructions are their caller's). Refused where no file
+    carries a marker."""
+    regions: dict[str, list[Span]] = {}
+    absent = []
+    for path in sorted(set(listed)):
+        found = find_source(path, root)
+        if found is None:
+            absent.append(path)
+            continue
+        for name, a, b in marked(found.read_text(errors="replace"), str(found)):
+            regions.setdefault(name, []).append(Span(path, (a, b)))
+    if not regions:
+        raise ReaderError(f"no `@region NAME` marker in the kernel's sources under {root} ({len(set(listed)) - len(absent)} of the "
+                          f"{len(set(listed))} files its line info names are there): mark the regions in the source (a comment "
+                          f"line `@region NAME`, to the next marker or `@region {END}`)")
+    said = [f"note: regions: {len(absent)} source file(s) the line info names are not under {root} (their instructions are "
+            f"their caller's, or `{OTHER}`)"] if absent else []
+    return {name: tuple(spans) for name, spans in regions.items()}, said
 
 
 def _function(listing: str, kernel: str, demangle: Callable[[list[str]], dict[str, str]]
@@ -181,15 +214,16 @@ def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]]
     return figures, said
 
 
-def regions_part(texts: list[str], regions_text: str, listing: str, place: str | None,
+def regions_part(texts: list[str], listing: str, root: Path, place: str | None,
                  demangle: Callable[[list[str]], dict[str, str]]) -> formats.RunPart:
-    """The run manifest's `regions` part (`warpline-run-manifest/1`) from the profile's exports, the regions file's text and the
-    binary's line listing, of the kernel `place` (None: the exports' lone kernel)."""
-    regions = load_regions(regions_text)
+    """The run manifest's `regions` part (`warpline-run-manifest/1`) from the profile's exports and the binary's line listing, of
+    the kernel `place` (None: the exports' lone kernel): the regions are the markers of the sources the listing names, read under
+    `root`."""
     page = _page(texts, place)
     _, table = _function(listing, page.kernel, demangle)
+    regions, absent = marked_regions([file for chain in table.values() for file, _ in chain], root)
     figures, said = group(page, table, regions)
-    return formats.RunPart(figures={"regions": figures}, said=tuple(said))
+    return formats.RunPart(figures={"regions": figures}, said=tuple(absent + said))
 
 
 def report(figures: dict) -> str:

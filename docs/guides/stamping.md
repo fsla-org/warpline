@@ -121,7 +121,7 @@ An anchor (a window's start, a phase's start, the launch's edges) is a MARK: bot
 ## 10. With a sampling profiler
 
 THE BREAKDOWN IS THE PROFILER'S: profile the plain build with `SourceCounters` and group its samples into the kernel's regions
-(`warpline run --profile ... --regions`, [the run layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). That needs
+(`warpline run --profile ... --lines`, [the run layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). That needs
 no stamp, no edge and no join to a record. What follows is the OPTIONAL overlay of the samples under a stamped launch's timeline,
 for a timeline of the stalls.
 
