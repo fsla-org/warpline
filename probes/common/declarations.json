@@ -1,4 +1,6 @@
 {"declarations": [
+  {"kernel": "probes::", "rule": "clock_read", "allow": 4,
+   "reason": "a probe times its own span: it reads the cycle counter and the global timer at the span's two edges"},
   {"kernel": "^void probes::hbm_read<\\(int\\)2>\\(", "check": "bound", "figure": "loops/(stream\\.cuh/1|loop 1)/class/global", "exactly": 2,
    "reason": "TRIP 2: 2 loads a thread a trip, the work the rate is priced at"},
   {"kernel": "^void probes::hbm_read<\\(int\\)4>\\(", "check": "bound", "figure": "loops/(stream\\.cuh/1|loop 1)/class/global", "exactly": 4,
