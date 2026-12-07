@@ -4,7 +4,7 @@ package a workspace that depends on warpline never loads, so the dev dependency'
 package."""
 
 load("@rules_python//python:defs.bzl", "py_test")
-load("@fsla_devtools//bazel:defs.bzl", "bazel_version_test", "hermetic_test", "starlark_layout_test", "stub_test")
+load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
 load("//:defs.bzl", "warpline_cuda_toolchain")
 
 exports_files(["cuda_tools.BUILD", "nsight_compute.BUILD", "requirements.lock"])
@@ -29,24 +29,33 @@ filegroup(
     srcs = ["//:defs.bzl", "//bazel:starlark"],
 )
 
-#: THE HERMETIC CHECK (fsla-devtools' `hermetic_test`): every build and test of the graph read whole -- the commands, the
-#: libraries, the compiles of the example kernels, the floor's test kernels and the probes on the pinned toolkit and the
-#: pinned host C++ toolchain (`-ccbin`), the checker's actions -- no machine path, no machine tool but fsla-devtools'
-#: default allowlist's, the machine's C++ compiler never detected (`cc`); run on the toolchain's interpreter; and the
-#: `.bazelrc` that sends every action to the router's workers: its flags, every opt-out
-hermetic_test(
-    name = "hermetic",
-    size = "small",
-    allowlist = "hermetic.json",
-    cc = True,
-    check = "@hermetic//:check",
-    python = "@rules_python//python/bin:python",
-    sandbox = True,
+#: THE STANDARD CHECKS (fsla-devtools' `repo_checks`): the Bazel release, the front door stub (`bazel/bazel` is fsla-devtools' own
+#: file, byte for byte: the pinned commit's), the Starlark layout lint (this tree's .bzl keep the standard layout -- the public `defs.bzl`
+#: only re-exports, each rule family a file of `bazel/private/`) and
+#: THE HERMETIC CHECK: every build and test of the graph read whole -- the commands, the libraries, the compiles of the example
+#: kernels, the floor's test kernels and the probes on the pinned toolkit and the pinned host C++ toolchain (`-ccbin`), the
+#: checker's actions -- no machine path, no machine tool but fsla-devtools' default allowlist's, the machine's C++ compiler never
+#: detected (`cc`); and the `.bazelrc` that sends every action to the router's workers: its flags, every opt-out. The lint
+#: and the check run on the toolchain's interpreter, as this workspace has no environment of this module's for them; its docs'
+#: checks are `//docs`, its stray files none (a package a workspace that depends on warpline loads cannot load a tracked tree)
+repo_checks(
+    version = "//:.bazelversion",
+    skip = ["ruff", "declarations", "rules", "docrefs", "stray_files", "results"],
+    starlark = {
+        "srcs": [":starlark"],
+        "check": "@hermetic//:check",
+        "python": "@rules_python//python/bin:python",
+    },
+    hermetic = {
+        "allowlist": "hermetic.json",
+        "cc": True,
+        "check": "@hermetic//:check",
+        "python": "@rules_python//python/bin:python",
+        "sandbox": True,
+        "tree": ":starlark",
+    },
     targets = [
-        ":bazelversion",
         ":pinned_ncu",
-        ":starlark_layout",
-        ":stub",
         "//:checker_cli",
         "//:cli",
         "//:fixtures_regenerated",
@@ -93,31 +102,6 @@ hermetic_test(
         "//tests/floor:h100_test",
         "//tests/floor:record",
     ],
-    tree = ":starlark",
-)
-
-#: THE STARLARK LAYOUT LINT (fsla-devtools' `starlark_layout_test`): this tree's .bzl keep the standard layout -- the public
-#: `defs.bzl` only re-exports, each rule family a file of `bazel/private/`; run on the toolchain's interpreter, like the
-#: hermetic check
-starlark_layout_test(
-    name = "starlark_layout",
-    size = "small",
-    srcs = [":starlark"],
-    check = "@hermetic//:check",
-    python = "@rules_python//python/bin:python",
-)
-
-bazel_version_test(
-    name = "bazelversion",
-    size = "small",
-    version = "//:.bazelversion",
-)
-
-#: THE FRONT DOOR STUB (`bazel/bazel`) is fsla-devtools' own file, byte for byte: the pinned commit's
-stub_test(
-    name = "stub",
-    size = "small",
-    stub = "//bazel:bazel",
 )
 
 #: the profiler the run layer runs is the pin's release
