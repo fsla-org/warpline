@@ -124,3 +124,40 @@ class Command(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Summary(unittest.TestCase):
+    """`compare --summary`: a line a kernel, refused or not."""
+
+    def manifest(self):
+        from warpline.manifest import Finding as Site, Manifest, Place, RuleFindings
+        def found(count, default=0, bound=False):
+            sites = (Site("0x0010", count, "a site"),) if count else ()
+            return RuleFindings(count, sites, "the message", "the fix", bound=bound, default=default)
+        rules = {"stack_memory": found(128), "clock_read": found(0), "unused_variable": found(2, default=None),
+                 "function_size": found(900, bound=True)}
+        figures = {"kernel": {"registers": 40, "stack_bytes": 128}}
+        return Manifest((Place("sample::tile()", True, rules, "_ZN6sample4tileEv", figures),))
+
+    def test_each_kernel_a_line_of_its_counts_against_what_is_allowed(self):
+        d = decls(entry(allow=128), entry(rule="clock_read", allow=0, reason="no clock"))
+        bound = {"kernel": "tile", "check": "bound", "figure": "kernel/registers", "at_most": 64, "reason": "the budget"}
+        from warpline import checkers
+        (line,) = declare.summary(self.manifest(), d, checkers.load(json.dumps({"declarations": [bound]})))
+        self.assertEqual(line, "  sample::tile(): registers 40, stack 128 B; stack_memory 128 of 128; clock_read 0 of 0; "
+                               "unused_variable 2 accepted; function_size 900; kernel/registers 40 <= 64")
+
+    def test_the_command_prints_it_before_its_refusals(self):
+        from warpline import manifest as manifest_mod
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.json"
+            path.write_text(manifest_mod.dumps(self.manifest()))
+            declared = Path(tmp) / "d.json"
+            declared.write_text(json.dumps({"declarations": [entry(allow=64)]}))
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["compare", str(path), "--declare", str(declared), "--summary"])
+        self.assertEqual(code, 1)
+        text = out.getvalue()
+        self.assertIn("  sample::tile(): registers 40, stack 128 B; stack_memory 128 of 64;", text)
+        self.assertLess(text.index("summary"), text.index("128 found"))

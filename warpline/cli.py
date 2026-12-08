@@ -113,7 +113,11 @@ def judge(a, manifests: list[manifest_mod.Manifest]) -> int:
     notes = declare.load_notes(text, names)
     if getattr(a, "notes", None):
         notes.update(declare.load_notes(Path(a.notes).read_text(), names))
-    result = declare.compare(manifests, declarations, notes, checkers.load(text))
+    checks = checkers.load(text)
+    result = declare.compare(manifests, declarations, notes, checks)
+    if getattr(a, "summary", False):
+        print("summary (a kernel a line: its registers and stack, each rule's count of what is allowed, each bound):")
+        print("\n".join(declare.summary(manifests, declarations, checks)))
     for refusal in result.refusals:
         print("\n".join(refusal.lines()))
     for stale in result.stale:
@@ -558,6 +562,9 @@ def register(sub) -> None:
     cp.add_argument("--notes", metavar="FILE", help="the project's notes per rule, printed after a refusal's fix")
     cp.add_argument("--ledger", metavar="FILE", help="the project's notice ledger, for the rule names its rows count under "
                                                      "(the checker's)")
+    cp.add_argument("--summary", action="store_true",
+                    help="first print THE SUMMARY, refused or not: a line a kernel, its registers and stack bytes, each rule "
+                         "it has a finding of or a declaration names as its count of what is allowed, each bound declared on it")
     cp.set_defaults(fn=compare_manifests)
     rm = sub.add_parser("run-manifest", help="the RUN MANIFEST of one run of a kernel: the record's figures and the profile "
                                              "rules' findings, as JSON (--text: every field, a line each)")

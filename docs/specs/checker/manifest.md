@@ -38,13 +38,16 @@ as often as it likes.
         [--notices <build log>]... [--ledger <ledger.json>]
     python -m warpline manifest <binary> --text [--kernel REGEX] [--lines <listing>]    # every field, a line each, for a person
     python -m warpline compare build.manifest.json [run.manifest.json ...] --declare declarations.json [--notes notes.json]
-        [--ledger ledger.json]
+        [--ledger ledger.json] [--summary]
 
 `manifest` exits 0 (2 when a tool or a text is not usable); `compare` exits 0 when nothing is refused, 1 on a refusal, 2 when a
 file is not usable. `check <binary> --declare FILE` is the two in one command, `--manifest FILE` also writes the file, and
 `--run FILE` judges a kernel's run manifest with it ([one declarations file](../run/run-manifest.md#with-the-static-manifest-one-declarations-file)).
 `manifest` reads a saved set of tool outputs with `--fixture <stem>`, as `check` does. `manifest` and `check` are the checker's;
-`compare` is a common verb, in every command ([the two modules](../platform/modules.md)).
+`compare` is a common verb, in every command ([the two modules](../platform/modules.md)). `compare --summary` first prints THE SUMMARY,
+whatever is refused (`declare.summary`): a line a kernel, its registers and stack bytes, each rule it has a finding of or a
+declaration names at it as `<rule> <count> of <allowed>` (`accepted` where the rule's default accepts it and nothing names it; a
+bound rule with no declaration, its figure alone), then each bound declared on it as `<figure> <value> <= <bound>`.
 
 ### The file
 
@@ -280,9 +283,12 @@ fails the build and prints itself. The manifest is a side output, the output gro
     filegroup(name = "tile_manifest", srcs = [":tile_check"], output_group = "manifest")     # tile_check.manifest.json
 
 A rule of the project's own makes the same two actions with `warpline_check_actions(ctx, name, binary, declarations, arch=,
-toolkit=, notices=, ledger=, notes=, lines=, sources=, runs=)` (Files, not labels), its attributes extended by `WARPLINE_CHECK_ATTRS` (the
+toolkit=, notices=, ledger=, notes=, lines=, sources=, runs=, summary=)` (Files, not labels), its attributes extended by `WARPLINE_CHECK_ATTRS` (the
 checker's command): the rule that links a library calls it on the library, once an architecture, so the library's own build
-fails on a refusal, and returns the manifest's and the comparison's files (`struct(manifest, units, report)`) as its outputs.
+fails on a refusal, and returns the manifest's and the comparison's files (`struct(manifest, units, report, summary)`) as its outputs.
+`summary = True` adds a third action, THE SUMMARY (`<name>.summary.txt`, `compare --summary`), written and printed whether the
+comparison refused or not (Bazel shows an action's output whenever the action runs) and failing only where a file is not usable;
+`warpline_check` gives it as its output group `summary`, and `warpline_compare_test(summary = True)` opens its log with it.
 
 A program of several compilation units is checked a unit at a time: `binaries=` (a list of Files, in place of `binary`; the macro's `binaries`) makes a manifest action of each unit (`<name>.units/<unit>.manifest.json`), independent of the others, one cheap merge of them into the program's manifest (`warpline merge-manifests`, `<name>.manifest.json`) and one comparison of that, so the verdict is the whole program's and a change to one unit re-reads that unit alone, the units in parallel (`//examples/checker:units_check`); UNITS THE BUILD LEARNS ONLY WHEN IT RUNS (a kernel's arms compiled by dynamic actions, one compile a file of a generated directory) are given as directories, `binary_directories=` (each `struct(units = the directory, notices = a directory of the units' saved messages or None)`; the macro's `binary_directories`, labels of directories): a manifest a file of the directory, each its own action declared once the directory is built (`ctx.actions.map_directory`), merged with the rest, so a directory of units is checked as the same units listed (`//examples/checker:directory_check`, held to `units_check`'s manifest by `//:directory_manifest_test`); A RULE THAT BUILDS ITS BINARY WHATEVER THE CHECKER FINDS keeps the comparison's report out of its default outputs: the manifest is then the build's and the comparison an action nothing asks for, the project judging the manifest with a test (`warpline_compare_test` over the rule's manifest and the declarations), a refusal a test's failure, and only what must not exist unchecked (a package that ships) asks for the report; a unit that holds no kernel (a host half) is an empty manifest (`manifest --allow-empty`), and a program no unit of which holds one is refused by the merge.
 

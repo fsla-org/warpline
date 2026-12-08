@@ -71,9 +71,10 @@ def warpline_check_test(name, declare, binary = None, fixture = None, arch = Non
         **kwargs
     )
 
-def warpline_compare_test(name, manifests, declare, notes = None, ledger = None, **kwargs):
+def warpline_compare_test(name, manifests, declare, notes = None, ledger = None, summary = False, **kwargs):
     """Runs `warpline compare` on manifest files and fails on a refusal: a run manifest the project keeps (a file a run of
     the kernel wrote, `warpline run-manifest`), alone or with others, judged against its declarations. No GPU, no toolkit.
+    With `summary`, its log opens with the comparison's summary (`compare --summary`: a line a kernel).
 
     Args:
       name: the test's name.
@@ -97,6 +98,8 @@ def warpline_compare_test(name, manifests, declare, notes = None, ledger = None,
     for flag, label in (("--notes", notes), ("--ledger", ledger)):
         if label:
             _data_args(args, data, flag, label)
+    if summary:
+        args.append("--summary")
     py_test(
         name = name,
         srcs = [Label("//:warpline/checker/__main__.py")],
@@ -155,7 +158,7 @@ def _manifest_each(template_ctx, *, input_directories, output_directories, tools
             outputs = [manifest],
         )
 
-def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}, sources = []):
+def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}, sources = [], summary = False):
     """THE CHECKER AS TWO BUILD ACTIONS of the calling rule: the MANIFEST of `binary`, then its COMPARISON with the declarations
     (and the kernels' run manifests). The comparison's action fails on a refusal, printing it, so whatever depends on its output
     (the rule's own default outputs, say) is not built while one stands. The rule carries `WARPLINE_CHECK_ATTRS`.
@@ -187,9 +190,12 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
       sources: the Files of the sources `lines` names: their `@region` markers are the kernels' regions, which the rule
         `region_marks` judges (each manifest's action reads them under its working directory, `--source-root .`).
       runs: the Files of run manifests of the binary's kernels.
+      summary: True for a third action, THE SUMMARY (`<name>.summary.txt`): the comparison's summary and its refusals
+        (`compare --summary`), written and printed whatever it refused, failing only where a file is not usable.
 
     Returns:
-      struct(manifest = the manifest's File (with `binaries`, the units' merged), units = the units' manifests' Files, report = the comparison's File).
+      struct(manifest = the manifest's File (with `binaries`, the units' merged), units = the units' manifests' Files, report = the comparison's File,
+      summary = the summary's File, or None without `summary`).
       A RULE THAT BUILDS ITS BINARY WHATEVER THE CHECKER FINDS leaves `report` out of its default outputs: the manifest is then the
       build's and the comparison an action nothing asks for, the project judging the manifest with a test (`warpline_compare_test`
       over the manifest and the declarations), so a refusal is a test's failure; what must not exist unchecked (a package that
@@ -291,7 +297,20 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
         mnemonic = "WarplineCompare",
         progress_message = "warpline compare %{label} (" + name + ")",
     )
-    return struct(manifest = manifests[0], units = unit_manifests, report = report)
+    # ACTION 3, THE SUMMARY: the same comparison with its summary, written and printed refused or not (a file not usable fails it)
+    shown = None
+    if summary:
+        shown = ctx.actions.declare_file(name + ".summary.txt")
+        ctx.actions.run_shell(
+            tools = [cli],
+            arguments = [judge, "--summary"],
+            inputs = manifests + declared + runs + [f for f in (ledger, notes) if f],
+            outputs = [shown],
+            command = '"%s" "$@" > "%s"; status=$?; cat "%s"; [ $status -le 1 ]' % (cli.executable.path, shown.path, shown.path),
+            mnemonic = "WarplineSummary",
+            progress_message = "warpline summary %{label} (" + name + ")",
+        )
+    return struct(manifest = manifests[0], units = unit_manifests, report = report, summary = shown)
 
 def _warpline_check_impl(ctx):
     checked = warpline_check_actions(
@@ -309,10 +328,11 @@ def _warpline_check_impl(ctx):
         lines = ctx.file.lines,
         sources = ctx.files.sources,
         runs = ctx.files.runs,
+        summary = True,
     )
     return [
         DefaultInfo(files = depset([checked.report])),
-        OutputGroupInfo(manifest = depset([checked.manifest])),
+        OutputGroupInfo(manifest = depset([checked.manifest]), summary = depset([checked.summary])),
     ]
 
 _warpline_check = rule(
@@ -340,6 +360,8 @@ def warpline_check(name, declarations, binary = None, **kwargs):
 
     The manifest file (`<name>.manifest.json`, docs/specs/checker/manifest.md) is a side output, the output group `manifest`: a consumer
     reads it for the counts and sites the rules found (`filegroup(srcs = [":name"], output_group = "manifest")`).
+    The output group `summary` is THE SUMMARY (`<name>.summary.txt`, `compare --summary`): a line a kernel, its registers, stack
+    bytes and each rule's count of what is allowed, written and printed whatever the comparison refused.
 
     Args:
       name: the target's name; its default output is the comparison's text, `<name>.check.txt`.
