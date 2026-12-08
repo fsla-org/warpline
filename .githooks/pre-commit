@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# warpline's commit check, in the tree: `core.hooksPath` points a checkout here (per worktree). It runs the content
-# tripwire over the staged diff (`fsla_devtools.tripwire`, through this workspace's front door) and nothing more: agents
-# commit freely, and `bazel test --config=gate //...` is the gate, run by CI on each push to master.
+# warpline's commit check, in the tree: `core.hooksPath` points a checkout here (per worktree). It runs fsla-devtools' commit
+# hook through this workspace's front door (`fsla_devtools.commit_hook`): the content tripwire over the staged diff, then the
+# checks tagged `commit` (`bazel test //... --test_tag_filters=commit`), and refuses the commit where either fails, naming each
+# failing check and the command that reruns it; `bazel test --config=gate //...` is the gate, run by CI on each push to master.
 set -euo pipefail
 root="$(git rev-parse --show-toplevel)"
-exec "$root/bazel/bazel" --tripwire --staged
+exec "$root/bazel/bazel" --pre-commit

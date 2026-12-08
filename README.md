@@ -97,8 +97,15 @@ Facts declared once about a kernel (a barrier's arrival count, any pairing the n
 ## Tests
 
     bazel test //...                               # run before a push
+    bazel test //... --build_tests_only --test_tag_filters=commit   # what the commit hook runs
     bazel run //:launch_set -- /tmp/set_synth     # a synthetic launch: a plain and a stamped variant, three runs each
     bazel run //docs:docrefs -- accept DOC...     # DOC's citations pinned, after reading each against its target
+
+A target says what it is by its tags, set by the rule or macro that makes it (fsla-devtools' docs/guides/gate.md#the-tags, the
+one vocabulary: `lint`, `commit`, `check`, the tiers, `gpu`), and a run filters the whole graph by them; no target groups tests
+(`//docs:aggregates`). The commit hook (`.githooks/pre-commit`, fsla-devtools' `bazel/bazel --pre-commit`) runs the content
+tripwire over the staged diff and then the checks tagged `commit` -- the Bazel release, the stub, the Starlark layout, the
+rules and the aggregates -- and refuses the commit where either fails.
 
 `//docs:docrefs` (`docs/BUILD.bazel`, in `bazel test //...`) holds every citation the docs and this README make of the
 tree -- a path, a dotted name under `warpline` or `tests`, a link, a section -- pinned in the lock beside each doc (`<doc>.refs`) to
