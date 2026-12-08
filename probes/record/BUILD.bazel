@@ -48,7 +48,7 @@ py_test(
     size = "small",
     srcs = ["record_card.py", "sample.py", "test_record_card.py"],
     args = ["$(rootpath :table_test.bin)"],
-    data = [":table_test.bin"],
+    data = [":table_test.bin", "fixtures/clock_throttled.json"],
     imports = ["."],
     main = "test_record_card.py",
     deps = ["//:facts", "//:shared"],
