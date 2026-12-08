@@ -444,5 +444,50 @@ class Stored(unittest.TestCase):
         self.assertNotIn("built from", record_card.merged(tables)["about"])
 
 
+THROTTLED = json.loads((Path(__file__).parent / "fixtures" / "clock_throttled.json").read_text())
+
+
+class Saturation(unittest.TestCase):
+    """THE CLOCK RULE (docs/specs/probes/clocks.md#saturation): a taken count that SATURATES its pipe (its counter did not undercount,
+    its rate a cycle at its row's plateau) keeps the probe's clock, its disagreement with the card's logged as throttled; one that
+    does not saturate still refuses the recording. The fixtures are the H100's stored recordings' throttled points."""
+
+    def tables(self, name):
+        return [dict(t, rows=[dict(r) for r in t["rows"]]) for t in THROTTLED["samples"][name]]
+
+    def test_the_stored_throttled_points_are_taken_and_logged(self):
+        taken = {"20261202T065901Z-f81d36bf": (1800, 3, True, 1), "20261202T122350Z-0d8479b3": (1980, 4, True, 1),
+                 "20261208T030459Z-561478-37daa4c4": (1980, 2, False, 4)}
+        for name in THROTTLED["samples"]:
+            evidence = record_card.clock_evidence(self.tables(name))
+            self.assertEqual(record_card.clock_disagreements(evidence), [], name)
+            off = [e for e in evidence if e["taken"] and not e["agree"]]
+            self.assertTrue(all(e["saturated"] for e in off), name)
+            self.assertEqual([(e["locked_mhz"], e["warpgroups"], e["chain"], e["in_flight"]) for e in off],
+                             [taken[name]] if name in taken else [], name)
+            self.assertEqual(len(record_card.clock_throttled(evidence)), len(off), name)
+
+    def test_an_unsaturated_disagreement_still_refuses(self):
+        tables = self.tables("20261208T030459Z-561478-37daa4c4")
+        #: the taken 1980 MHz count made unsaturated: its rate a cycle 6% under its row's plateau, its clock as recorded
+        for t in tables:
+            for r in t["rows"]:
+                if t["locked_mhz"] == 1980 and r["warpgroups"] == 2 and r["chain"] is False:
+                    r["sweep"] = [dict(p, per_cycle=p["per_cycle"] * 0.94) if p["in_flight"] == 4 else p for p in r["sweep"]]
+        evidence = record_card.clock_evidence(tables)
+        off = record_card.clock_disagreements(evidence)
+        self.assertEqual(len(off), 1)
+        self.assertIn("at 1980 MHz, 4 in flight", off[0])
+        self.assertEqual(record_card.clock_throttled(evidence), [])
+
+    def test_an_undercounted_count_never_saturates(self):
+        tables = self.tables("20261208T030459Z-561478-37daa4c4")
+        for t in tables:
+            for r in t["rows"]:
+                if t["locked_mhz"] == 1980 and r["warpgroups"] == 2 and r["chain"] is False:
+                    r["sweep"] = [dict(p, counter_ghz=0.9) if p["in_flight"] == 4 else p for p in r["sweep"]]
+        self.assertEqual(len(record_card.clock_disagreements(record_card.clock_evidence(tables))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,829 @@
+{
+ "about": "the throttled points of the H100's stored recordings of @warpline//probes/record:h100 (each sample's every m64n64k16 bf16.f32 row whose situation holds a disagreeing count, at the 1650, 1800 and 1980 MHz locks), each count's clocks and rate a cycle as recorded, the rest of the recording left out: the clock rule's fixtures (docs/specs/probes/clocks.md#saturation)",
+ "samples": {
+  "20261202T065901Z-f81d36bf": [
+   {
+    "locked_mhz": 1650,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.12174,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.12174,
+        "clock_ghz": 1.6497,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.12174
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124921,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124921
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1800,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.121888,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.121888,
+        "clock_ghz": 1.8144,
+        "nvml_sm_ghz": 1.7251,
+        "per_cycle": 0.121888
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.74,
+        "nvml_sm_ghz": 1.7111,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.12491,
+        "clock_ghz": 1.7258,
+        "nvml_sm_ghz": 1.7178,
+        "per_cycle": 0.12491
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1980,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.121829,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.121829,
+        "clock_ghz": 1.7845,
+        "nvml_sm_ghz": 1.7842,
+        "per_cycle": 0.121829
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.8299,
+        "nvml_sm_ghz": 1.7805,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.7687,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124866,
+        "clock_ghz": 1.7948,
+        "nvml_sm_ghz": 1.7202,
+        "per_cycle": 0.124866
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "20261202T071624Z-cea7a09c": [
+   {
+    "locked_mhz": 1650,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.12298,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.12298
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124921,
+        "clock_ghz": 1.665,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124921
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1800,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124987,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124987,
+        "clock_ghz": 1.7249,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124987
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124986,
+        "clock_ghz": 1.7249,
+        "nvml_sm_ghz": 1.725,
+        "per_cycle": 0.124986
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.122853,
+        "clock_ghz": 1.7391,
+        "nvml_sm_ghz": 1.725,
+        "per_cycle": 0.122853
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124854,
+      "in_flight": 8,
+      "valid": false,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124946,
+        "clock_ghz": 1.7899,
+        "nvml_sm_ghz": 1.7772,
+        "per_cycle": 0.124946
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124986,
+        "clock_ghz": 1.7249,
+        "nvml_sm_ghz": 1.7883,
+        "per_cycle": 0.124986
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124854,
+        "clock_ghz": 1.7932,
+        "nvml_sm_ghz": 1.725,
+        "per_cycle": 0.124854
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1980,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.83,
+        "nvml_sm_ghz": 1.83,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.71,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.122976,
+        "clock_ghz": 1.8149,
+        "nvml_sm_ghz": 1.71,
+        "per_cycle": 0.122976
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124918,
+      "in_flight": 8,
+      "valid": false,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124998,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.8222,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124997,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.7245,
+        "per_cycle": 0.124997
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124918,
+        "clock_ghz": 1.7849,
+        "nvml_sm_ghz": 1.7661,
+        "per_cycle": 0.124918
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "20261202T122350Z-0d8479b3": [
+   {
+    "locked_mhz": 1650,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124957,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124951,
+        "clock_ghz": 1.6498,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124951
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124957,
+        "clock_ghz": 1.6498,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124957
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124942,
+        "clock_ghz": 1.6498,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124942
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124899,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.124899,
+        "clock_ghz": 1.6491,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124899
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1800,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124947,
+        "clock_ghz": 1.707,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124947
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.725,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124998,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.7341,
+        "per_cycle": 0.124998
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124907,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.124907,
+        "clock_ghz": 1.7988,
+        "nvml_sm_ghz": 1.7685,
+        "per_cycle": 0.124907
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1980,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124984,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124984,
+        "clock_ghz": 1.83,
+        "nvml_sm_ghz": 1.83,
+        "per_cycle": 0.124984
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124998,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.71,
+        "per_cycle": 0.124998
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124998,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.7746,
+        "per_cycle": 0.124998
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124891,
+      "in_flight": 1,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 1,
+        "rate": 0.124891,
+        "clock_ghz": 1.8296,
+        "nvml_sm_ghz": 1.7334,
+        "per_cycle": 0.124891
+       }
+      ]
+     }
+    ]
+   }
+  ],
+  "20261208T030459Z-561478-37daa4c4": [
+   {
+    "locked_mhz": 1650,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124996,
+      "in_flight": 2,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124996,
+        "clock_ghz": 1.6499,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124996
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124995,
+        "clock_ghz": 1.6499,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124995
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124994,
+        "clock_ghz": 1.6499,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124994
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124997,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124983,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124983
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124997,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124997
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124996,
+        "clock_ghz": 1.65,
+        "nvml_sm_ghz": 1.65,
+        "per_cycle": 0.124996
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1800,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124995,
+      "in_flight": 8,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124986,
+        "clock_ghz": 1.7352,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124986
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124587,
+        "clock_ghz": 1.769,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124587
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124995,
+        "clock_ghz": 1.7699,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124995
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124998,
+      "in_flight": 8,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124984,
+        "clock_ghz": 1.71,
+        "nvml_sm_ghz": 1.8,
+        "per_cycle": 0.124984
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124997,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.7126,
+        "per_cycle": 0.124997
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124998,
+        "clock_ghz": 1.755,
+        "nvml_sm_ghz": 1.7446,
+        "per_cycle": 0.124998
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "locked_mhz": 1980,
+    "rows": [
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124969,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124996,
+        "clock_ghz": 1.7249,
+        "nvml_sm_ghz": 1.83,
+        "per_cycle": 0.124996
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124969,
+        "clock_ghz": 1.7843,
+        "nvml_sm_ghz": 1.68,
+        "per_cycle": 0.124969
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124996,
+        "clock_ghz": 1.7249,
+        "nvml_sm_ghz": 1.7446,
+        "per_cycle": 0.124996
+       }
+      ]
+     },
+     {
+      "stream": "tensor",
+      "shape": "m64n64k16",
+      "dtype": "bf16.f32",
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "sms": 132,
+      "rate": 0.124997,
+      "in_flight": 4,
+      "valid": true,
+      "sweep": [
+       {
+        "in_flight": 2,
+        "rate": 0.124984,
+        "clock_ghz": 1.695,
+        "nvml_sm_ghz": 1.8139,
+        "per_cycle": 0.124984
+       },
+       {
+        "in_flight": 4,
+        "rate": 0.124997,
+        "clock_ghz": 1.725,
+        "nvml_sm_ghz": 1.7123,
+        "per_cycle": 0.124997
+       },
+       {
+        "in_flight": 8,
+        "rate": 0.124993,
+        "clock_ghz": 1.7241,
+        "nvml_sm_ghz": 1.7695,
+        "per_cycle": 0.124993
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

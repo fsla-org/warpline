@@ -147,37 +147,83 @@ def _rows(points: dict[tuple, list[dict]], first: dict[tuple, dict]) -> list[dic
 CLOCK_TOLERANCE = 0.05
 
 
+#: A SATURATED COUNT (docs/specs/probes/clocks.md#saturation): an SM's own stream's count whose rate a cycle sits within this fraction of
+#: its row's plateau, the probes' own `kPlateau` (probes/common/core.cuh)
+SATURATION = 0.01
+
+
+def _plateaus(tables: list[dict]) -> dict[tuple, float]:
+    """Each row's PLATEAU (a row and its situation): the most its counts did a cycle at any lock of the recording, of the counts
+    whose two clocks agree and whose counter did not undercount (`counter_ghz`: `settle_clock` took the card's clock); an SM's own
+    stream's alone (a device stream's rate a cycle is no clock's: its work a nanosecond moves with the clock)."""
+    out: dict[tuple, float] = {}
+    for t in tables:
+        for r in t.get("rows", []):
+            stream = "issue" if r["stream"].startswith("issue.") else r["stream"]
+            if stream not in facts.SCHEMA.streams or facts.SCHEMA.streams[stream].scope != "sm":
+                continue
+            key = (_ident(r), tuple(sorted(_where(r).items())))
+            for p in r.get("sweep", []):
+                if "per_cycle" not in p or "counter_ghz" in p:
+                    continue
+                if "nvml_sm_ghz" in p and abs(p["clock_ghz"] / p["nvml_sm_ghz"] - 1) > CLOCK_TOLERANCE:
+                    continue
+                out[key] = max(out.get(key, 0.0), p["per_cycle"])
+    return out
+
+
 def clock_evidence(tables: list[dict]) -> list[dict]:
     """THE CARD'S OWN SM CLOCK BESIDE THE PROBE'S (docs/specs/probes/clocks.md#light-load): each recording's every sweep count that
     carries both clocks (`clock_ghz`, the probe's, and `nvml_sm_ghz`, NVML's sampled while its launches ran), the row, its
     situation and lock, the two clocks, their ratio and whether they `agree` within `CLOCK_TOLERANCE`; `taken` marks the count
     a row's point reads (`_in_time`). A count the cycle counter undercounted (`counter_ghz`: the probe settled its clock to the
-    card's, `settle_clock`) agrees, the counter's own reading beside it. A recording of a probe before this reading has none."""
+    card's, `settle_clock`) agrees, the counter's own reading beside it. A recording of a probe before this reading has none.
+    SATURATED (docs/specs/probes/clocks.md#saturation): the count's counter did not undercount and its rate a cycle (`per_cycle`, at
+    the probe's clock) sits within `SATURATION` of its row's plateau (`_plateaus`): a saturated pipe of a known step is itself a
+    clock, so its disagreement with the card's is the card's reading lagging a throttle, logged, never a refusal."""
     out = []
+    plateaus = _plateaus(tables)
     for t in sorted(tables, key=lambda t: t.get("locked_mhz") or 0):
         for r in t.get("rows", []):
             counts = [p for p in r.get("sweep", []) if "clock_ghz" in p and "nvml_sm_ghz" in p]
             if not counts:
                 continue
             taken = _in_time(r) if "sweep" in r else {}
+            plateau = plateaus.get((_ident(r), tuple(sorted(_where(r).items()))), 0.0)
             for p in counts:
                 ratio = p["clock_ghz"] / p["nvml_sm_ghz"]
+                saturated = (plateau > 0 and "counter_ghz" not in p and "per_cycle" in p
+                             and abs(p["per_cycle"] / plateau - 1) <= SATURATION)
                 out.append({"locked_mhz": t.get("locked_mhz"), "stream": r["stream"],
                             **{k: r[k] for k in ("footprint", "shape", "dtype") if k in r}, **_where(r),
                             "in_flight": p.get("in_flight"), "probe_ghz": p["clock_ghz"], "nvml_ghz": p["nvml_sm_ghz"],
                             **({"counter_ghz": p["counter_ghz"]} if "counter_ghz" in p else {}),
                             "ratio": round(ratio, 4), "agree": abs(ratio - 1) <= CLOCK_TOLERANCE,
-                            "taken": p is taken or p == taken})
+                            **({"per_cycle": p["per_cycle"], "plateau": plateau} if plateau > 0 and "per_cycle" in p else {}),
+                            "saturated": saturated, "taken": p is taken or p == taken})
     return out
 
 
+def _said(e: dict) -> str:
+    where = ", ".join(f"{k} {str(e[k]).lower()}" for k in SITUATION if k in e)
+    return (f"{e['stream']} {e.get('shape', '')} {e.get('dtype', '')}{' (' + where + ')' if where else ''} at {e['locked_mhz']} MHz, "
+            f"{e.get('in_flight')} in flight: the probe read {e['probe_ghz']} GHz, the card reported {e['nvml_ghz']} GHz").replace("  ", " ")
+
+
 def clock_disagreements(evidence: list[dict]) -> list[str]:
-    """The counts a POINT IS TAKEN FROM whose probe clock disagrees with the card's own: each is a point at a clock the card
-    did not run at, so the probe's clock measurement is fixed (docs/specs/probes/clocks.md#light-load) before the points are
-    kept."""
-    return [f"{e['stream']} {e.get('shape', '')} {e.get('dtype', '')} at {e['locked_mhz']} MHz, {e.get('in_flight')} in flight: the "
-            f"probe read {e['probe_ghz']} GHz, the card reported {e['nvml_ghz']} GHz".replace("  ", " ")
-            for e in evidence if e["taken"] and not e["agree"]]
+    """The counts a POINT IS TAKEN FROM whose probe clock disagrees with the card's own and that do NOT saturate their pipe: a
+    count that does not saturate cannot give the clock, so the card's reported clock is the cross-check and the point would sit
+    at a clock the card did not run at: the probe's clock measurement is fixed (docs/specs/probes/clocks.md#light-load) before the
+    points are kept. A saturated count's disagreement is `clock_throttled`'s."""
+    return [_said(e) for e in evidence if e["taken"] and not e["agree"] and not e.get("saturated")]
+
+
+def clock_throttled(evidence: list[dict]) -> list[str]:
+    """THE THROTTLED COUNTS (docs/specs/probes/clocks.md#saturation): a point is taken from them at the probe's own clock, a
+    saturated pipe being itself a clock, and their disagreement with the card's reported clock is logged with both readings,
+    never a refusal."""
+    return [_said(e) + f": saturated, {e['per_cycle']:.6g} a cycle at the row's plateau {e['plateau']:.6g}, taken at the probe's clock"
+            for e in evidence if e["taken"] and not e["agree"] and e.get("saturated")]
 
 
 def recording_cited(recorded: list[Path]) -> str | None:
@@ -390,7 +436,11 @@ def report(recorded: list[Path]) -> int:
     for e in evidence:
         if not e["agree"]:
             print(f"  {e['locked_mhz']} MHz {e['stream']} {e.get('shape', '')} {e.get('dtype', '')} in_flight={e.get('in_flight')}: "
-                  f"probe {e['probe_ghz']} GHz, card {e['nvml_ghz']} GHz, ratio {e['ratio']}, taken={e['taken']}")
+                  f"probe {e['probe_ghz']} GHz, card {e['nvml_ghz']} GHz, ratio {e['ratio']}, taken={e['taken']}, "
+                  f"saturated={e.get('saturated')}")
+    off = clock_disagreements(evidence)
+    print(f"clock: {len(off)} taken and unsaturated (the writer refuses them), {len(clock_throttled(evidence))} taken and "
+          f"saturated (throttled: taken at the probe's clock, logged)")
     return 0
 
 
@@ -427,12 +477,16 @@ def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int
     if evidence:
         where = checkout / "probes" / "record" / "clocks" / f"{slug}.json"
         where.parent.mkdir(parents=True, exist_ok=True)
+        throttled = clock_throttled(evidence)
         where.write_text(json.dumps({"about": "the probe's clock beside the card's own reported SM clock, each sweep count of each "
-                                              "row at each lock (docs/specs/probes/clocks.md#light-load)",
-                                     "tolerance": CLOCK_TOLERANCE, "counts": evidence}, indent=1) + "\n")
+                                              "row at each lock (docs/specs/probes/clocks.md#light-load); throttled: the taken "
+                                              "counts that saturate their pipe and disagree with the card's clock, taken at the "
+                                              "probe's own (docs/specs/probes/clocks.md#saturation)",
+                                     "tolerance": CLOCK_TOLERANCE, "saturation": SATURATION, "throttled": throttled,
+                                     "counts": evidence}, indent=1) + "\n")
         light = [e for e in evidence if not e["agree"]]
         print(f"wrote {where.relative_to(checkout)}: {len(evidence)} counts, {len(light)} where the probe's clock and the "
-              f"card's disagree (none taken as a point)")
+              f"card's disagree ({len(throttled)} taken, saturated: throttled, at the probe's clock)")
     print(f"wrote the card {card.relative_to(checkout)} from {', '.join(map(str, recorded))}")
     return 0
 
