@@ -408,5 +408,7 @@
   {"kernel": "^probes::beside_loop\\(", "check": "bound", "figure": "loops/(kinds\\.cuh/1|loop 1)/instructions", "at_most": 101,
    "reason": "the trip's 96 LOP3 and at most 5 of the loop's own: the read of the flag, the count, the compares and the branch (the rate counts the 96)"},
   {"kernel": "^probes::beside_loop\\(", "check": "bound", "figure": "loops/(kinds\\.cuh/1|loop 1)/class/integer_address", "at_least": 96,
-   "reason": "the trip's 96 LOP3"}
+   "reason": "the trip's 96 LOP3"},
+  {"kernel": "^void probes::kind_loop<", "rule": "expansion_wide_integer", "allow": 1,
+   "reason": "a thread's words' place in the output, once after the loop: its index times the words a thread (a 64-bit offset where the assembler widens it), outside the trip the rate is priced at"}
 ]}
