@@ -12,6 +12,6 @@ Docs are three kinds, and a fact is stated once, by the doc that owns it:
   [the run layer](guides/run-layer.md), [checking a kernel](guides/checking.md), [writing a rule](guides/writing-a-rule.md)
   and [declaring](guides/declaring.md).
 
-The example kernel is [examples/](../examples/README.md). The edit hook shows an agent every rule and spec whose paths an
-edit touches; `python -m fsla_devtools.rules for PATH` lists them. Each repository's docs hold its current state only:
+The example kernel is [examples/](../examples/README.md). The rules hook shows an agent every rule and spec of a file a tool call references, on any
+tool call, once a file a session; `python -m fsla_devtools.rules for PATH` lists them. Each repository's docs hold its current state only:
 what was removed, and why, is in commit messages, and what is planned is outside the repository.
