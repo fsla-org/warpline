@@ -230,6 +230,42 @@ def compare(manifest, declarations: list[Declaration], notes: dict[str, str] | N
     return Comparison(refusals, figures, stale, said, tuple(checkers_mod.stale(checks, places)))
 
 
+def _allowed(declarations: list[Declaration], rule: str, place: str, default: int | None) -> int | None:
+    """What a kernel may keep of a rule, as `judge` reads it: its site declarations' allowances beside the first declaration
+    with no site that names it, else the rule's default (None: accepted, where nothing names it)."""
+    named = [d for d in declarations if d.rule == rule and d.kernel.search(place)]
+    sited = sum(d.allow for d in named if d.at is not None)
+    rest = next((d.allow for d in named if d.at is None), default if not sited else 0)
+    return None if rest is None else sited + rest
+
+
+def summary(manifest, declarations: list[Declaration], checks: checkers_mod.Checks | None = None) -> list[str]:
+    """THE SUMMARY of the manifests against the declarations, whatever is refused: a line a kernel, its registers and stack
+    bytes, each rule it has a finding of or a declaration names at it as `<rule> <count> of <allowed>` (`accepted` where the
+    rule's default accepts it and nothing names it; a bound rule with no declaration, its figure alone), then each bound
+    declared on it as `<figure> <value> <comparison> <bound>`."""
+    checks = checks or checkers_mod.Checks()
+    lines = []
+    for name, fields, places in checkers_mod.kernels(manifest):
+        parts = [f"registers {fields.get('kernel/registers', '-')}, stack {fields.get('kernel/stack_bytes', '-')} B"]
+        for place in places:
+            for rule, r in place.rules.items():
+                named = r.declarable and _declared(declarations, rule, name)
+                if not r.count and not named:
+                    continue
+                if r.bound and not named:
+                    parts.append(f"{rule} {r.count}")
+                    continue
+                allowed = _allowed(declarations, rule, name, r.default) if r.declarable else r.default
+                parts.append(f"{rule} {r.count} " + ("accepted" if allowed is None else f"of {allowed}"))
+        for b in checks.bounds:
+            if b.kernel.search(name):
+                words = {"at_most": "<=", "at_least": ">=", "exactly": "=="}[b.comparison]
+                parts += [f"{p} {v} {words} {b.value}" for p, v in fields.items() if b.figure.fullmatch(p)]
+        lines.append(f"  {name}: " + "; ".join(parts))
+    return lines
+
+
 def manifest_rules(manifest) -> list[str]:
     """The rule names the manifest(s) hold: names a declaration of them may name wherever the module that wrote them is
     absent."""
