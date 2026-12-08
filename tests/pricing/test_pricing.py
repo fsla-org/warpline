@@ -91,6 +91,8 @@ class ReadersOfRates(unittest.TestCase):
             edges = (0.0, *r.boundaries(), 4.0)
             for s in ((), *r.situations()):
                 for lo, hi in zip(edges, edges[1:]):
+                    if hi - lo < 1e-9:
+                        continue  #: two boundaries at one clock (two situations' points pair alike): no interval between them
                     probes = {pricing.rate_at(rates, r, lo + (hi - lo) * f, dict(s)) for f in (0.05, 0.5, 0.95)}
                     self.assertEqual(len(probes), 1, (r.label, s, lo, hi))
 
@@ -261,7 +263,8 @@ class Refused(unittest.TestCase):
         got = pricing.price(rates, [pricing.Usage("hbm.read", 1.0), pricing.Usage("tensor", 1.0, ("m8n8k4", "f64.f64"))],
                             132, 132, 1.5)
         self.assertEqual((got.refused, got.why), (1, pricing.NO_ROW))
-        got = pricing.price(rates, [pricing.Usage("tensor", 1.0, ("m64n8k16", "bf16.f32"), (("warpgroups", 3),))], 132, 132, 1.5)
+        #: the probes measure 1 to 4 warpgroups issuing at once: 5 is a situation no point holds
+        got = pricing.price(rates, [pricing.Usage("tensor", 1.0, ("m64n8k16", "bf16.f32"), (("warpgroups", 5),))], 132, 132, 1.5)
         self.assertEqual((got.refused, got.why), (0, pricing.NO_SITUATION))
         self.assertEqual(pricing.price(rates, [pricing.Usage("hbm.read", 1.0)], 66, 66, 1.5).why, pricing.NO_ROW)
 

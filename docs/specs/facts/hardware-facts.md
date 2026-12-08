@@ -84,14 +84,16 @@ each row a list of points ([below](#the-rates)). The H100's, at 8 clocks, 900 to
     bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*
 
-Shipped: `h100-80gb-hbm3`, its rates measured by the probes at e6b937d at 8 locked SM clocks, 900 to 1980 MHz (under load
-the card runs at most about 1.83 GHz at its 1980 lock: that point's clock), each row a list of points; its costs the 1980
-lock's recording's. Its recordings predate the situations: `--legacy` wrote it from them (`record_card.legacy`: each tensor
-row in the situation that probe ran it, 4 warpgroups of independent accumulators, and each of its `wgmma.step` costs, one
-warpgroup's chain of m64nNk16 steps, as a tensor point of 1 warpgroup, `chain` true, 4 warp instructions over the step's
-cycles). The SM's own streams (shared memory, the tensor pipe, the issue) show equal points a cycle at every
-clock; HBM rises with the SM clock to about 3.22 TB/s at 1.2 GHz and holds there, and the L2 rises with it to about
-1.6-1.8 GHz. No floor test's run is under its floor at the clock it ran at ([the floor's tests](../floor/floor.md#the-floors-tests)).
+Shipped: `h100-80gb-hbm3`, its rates measured by the probes at 48c7c5b at 8 locked SM clocks, 900 to 1980 MHz (under load
+the card runs at most about 1.83 GHz at its 1980 lock: that point's clock), each row a list of points in each of its
+situations, the measures and costs the 1980 lock's recording's; written from the stored sample
+`@warpline//probes/record:h100` 20261208T061229Z-403109-1c7d62f9, which its `about` cites. Its issue rows are the cap (FFMA and
+LOP3 interleaved, 3.81 warp instructions a cycle an SM) and each class alone, one pipe's (`issue.float` 3.95,
+`issue.integer_address` 2.06, `issue.select_compare` 2.04, `issue.shuffle`, `issue.shared_load` and `issue.shared_store` 1.03).
+Two throttled warpgroup-MMA counts at the 1800 MHz lock are taken at the probe's clock and logged
+([saturation](../probes/clocks.md#saturation)). The SM's own streams (shared memory, the tensor pipe, the issue) show equal
+points a cycle at every clock; HBM rises with the SM clock to about 3.22 TB/s at 1.2 GHz and holds there, and the L2 rises
+with it to about 1.6-1.8 GHz. No floor test's run is under its floor at the clock it ran at ([the floor's tests](../floor/floor.md#the-floors-tests)).
 
 A FACT'S ONLY MEASURED SOURCE IS WARPLINE'S OWN PROBE RUN: each architecture's descriptor (`probes/sm90a.cu`) answers every
 fact of the schema, measured by a primitive or not measurable there with why, and a fact it cannot measure yet is measured by

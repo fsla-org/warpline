@@ -7,6 +7,7 @@
 {"pinned_at": "e04110799642", "reviewed": true, "sha256": "6f0ab86f5ac7005f", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "58834a7af68d", "reviewed": true, "sha256": "b825b7e11d95f289", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
+{"pinned_at": "48c7c5bcca9c", "reviewed": true, "sha256": "389156b19fb1ae6f", "target": "docs/specs/probes/clocks.md#saturation"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common/facts.cuh"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/record"}
