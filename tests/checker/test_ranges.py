@@ -203,10 +203,21 @@ class OpcodeTable(unittest.TestCase):
     def test_the_one_table(self):
         self.assertEqual([model.instruction_class(op) for op in
                           ("HGMMA.64x16x16.F32.BF16", "QGMMA.64x8x32.F32.E4M3.E4M3", "HMMA.16816.F32.BF16", "STSM.16.M88.4",
-                           "STS.128", "UTMALDG.2D", "LDGDEPBAR", "REDUX.SUM", "UIADD3", "F2FP.BF16.F32.PACK_AB", "NANOSLEEP")],
+                           "STS.128", "UTMALDG.2D", "LDGDEPBAR", "REDUX.SUM", "UIADD3", "F2FP.BF16.F32.PACK_AB", "NANOSLEEP", "VIADD", "VIMNMX")],
                          ["tensor", "tensor", "tensor", "shared store", "shared store", "global", "control", "shuffle",
-                          "integer/address", "pack", "other"])
+                          "integer/address", "pack", "other", "integer/address", "select/compare"])
         self.assertEqual(model.Instruction(0, "", "ULDC.64", "UR4, c[0x0][0x208]", "b").klass, "integer/address")
+
+    def test_hopper_integer_add_and_min_max_by_a_fixture_line(self):
+        """`VIADD` (an integer add of a wide immediate) is the integer unit's and `VIMNMX` (integer min or max) a select's, each as the
+        toolkit's sm_90a listing prints it."""
+        for stem, opcode, klass in (("example", "VIADD", "integer/address"),
+                                    ("rules/expansion_float_division/double_division", "VIMNMX", "select/compare")):
+            sass = (FIXTURES / stem / "kernel.sass").read_text()
+            found = [readers.INSTRUCTION.match(line) for line in sass.splitlines() if f" {opcode} " in line]
+            (first, *_) = [m for m in found if m]
+            self.assertEqual(first.group(3), opcode)
+            self.assertEqual(model.instruction_class(first.group(3)), klass)
 
 
 def _elf(regcount: int) -> bytes:

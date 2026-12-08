@@ -103,6 +103,8 @@ store, shared atomic, control, shuffle, global, pack, conversion unit, float, se
 prefix, the first match winning. `model.instruction_class(opcode)` is an opcode's class (`other` for none; a uniform-datapath
 opcode, `UIADD3`, has its vector opcode's). It is public: a consumer that budgets instructions by class reads this table, and a
 loop's `class/<name>` figures are its classes ([the manifest](manifest.md#a-kernels-figures)).
+Hopper's `VIADD` (an integer add with a wide immediate) is `integer/address` and `VIMNMX` (integer min or max) is `select/compare`;
+the prefix `VIADD` also holds `VIADDMNMX`, the fused add and clamp.
 
 ### Source lines
 
