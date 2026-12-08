@@ -150,6 +150,9 @@ struct Row {
   //: the resource whose limit the sweep's largest count is (`sweep_to_limit`), where the sweep was still rising there
   std::string limit;
   std::vector<Point> sweep;
+  //: THE MARGINAL POINT (`sweep_with`): how many times the sweep was measured again after missing its plateau (0 to
+  //: kRetries), and the count it was extended by where it was still rising at its last (0: none)
+  int retried = 0, extended = 0;
   double clock_of() const { return clock; }
   int sms_of() const { return sms; }
   double nvml_of() const { return nvml_mhz; }
@@ -167,6 +170,7 @@ struct Cost {
   bool plateau = false;
   std::string limit;
   std::vector<Point> sweep;
+  int retried = 0, extended = 0;
   //: a cost's cycles are its SM's own: no clock is written beside it
   double clock_of() const { return 0; }
   int sms_of() const { return 0; }
@@ -336,39 +340,83 @@ void swept(R& out, std::vector<std::optional<R>>& each, double R::*value, bool h
   }
 }
 
+//: THE MARGINAL POINT: a sweep that misses its plateau is measured again at once, the whole sweep, up to this many times more
+//: (each time the test the same: kPlateau stands). A sweep the noise of its runs failed passes again (the H100's recordings
+//: missed about 1 sweep in 1,200 this way, a count 1% low at one lock and at none of the other seven); one the hardware still
+//: lifts fails every time. Two retries bound the cost at three times the sweep's own time on the few that miss
+constexpr int kRetries = 2;
+
 //: THE SWEEP of a row: `each(std::integral_constant<int, N>{})` the timed launch (`measure`) of the primitive compiled at N
 //: of the work in flight, for each N of `Counts` (rising), or no row where N does not fit the card; the row the N that did
 //: the most work in time (`swept`'s IN TIME: an SM's own stream's rate a cycle x its launch's clock),
-//: every N's beside it (`sweep`), and whether it reached its plateau. A row that did not is written, said, and refused by a
-//: card's recording
-template <const char* LIMIT, int... Counts, class Each>
+//: every N's beside it (`sweep`), and whether it reached its plateau. THE MARGINAL POINT, judged while the card is still the
+//: program's: a sweep still rising at its last count is EXTENDED by one more count where its primitive allows one (`EXTRA`, 0:
+//: none; `extended`), and a sweep that missed its plateau is measured again, whole, up to kRetries times (`retried`), the first
+//: that reaches it kept. A row at a resource's LIMIT (`LIMIT`, `sweep_to_limit`) still rising there is valid as it is. A row
+//: that never did is written, said, and refused by a card's recording
+template <const char* LIMIT, int EXTRA, int... Counts, class Each>
 std::optional<Row> sweep_with(Each each) {
-  std::vector<std::optional<Row>> rows;
-  (rows.push_back([&] {
-     std::optional<Row> r = each(std::integral_constant<int, Counts>{});
-     if (r) r->in_flight = Counts;
-     return r;
-   }()),
-   ...);
-  Row out;
-  const bool own = !rows.empty() && std::any_of(rows.begin(), rows.end(), [](const auto& r) {
-    return r && !device_scope(r->stream);
-  });
-  swept(out, rows, &Row::rate, true, own);
+  const auto counted = [&](auto n) {
+    std::optional<Row> r = each(n);
+    if (r) r->in_flight = decltype(n)::value;
+    return r;
+  };
+  bool extend = false;
+  const auto measured = [&] {
+    std::vector<std::optional<Row>> rows;
+    (rows.push_back(counted(std::integral_constant<int, Counts>{})), ...);
+    if constexpr (EXTRA > 0)
+      if (extend) rows.push_back(counted(std::integral_constant<int, EXTRA>{}));
+    return rows;
+  };
+  const auto judged = [&](std::vector<std::optional<Row>>& rows) {
+    Row out;
+    const bool own = std::any_of(rows.begin(), rows.end(), [](const auto& r) { return r && !device_scope(r->stream); });
+    swept(out, rows, &Row::rate, true, own);
+    return out;
+  };
+  std::vector<std::optional<Row>> rows = measured();
+  Row out = judged(rows);
   if (out.sweep.empty()) return std::nullopt;
-  if (!out.plateau && LIMIT != nullptr && out.in_flight == out.sweep.back().in_flight) {
+  const auto rising = [&] { return !out.plateau && out.in_flight == out.sweep.back().in_flight; };
+  int retried = 0;
+  //: a failed check is the probe's bug, never noise: no retry; a row at its resource's limit is valid rising
+  while (!out.plateau && out.ok && !(LIMIT != nullptr && rising())) {
+    if (EXTRA > 0 && !extend && rising()) {
+      extend = true;
+      if constexpr (EXTRA > 0) rows.push_back(counted(std::integral_constant<int, EXTRA>{}));
+    } else if (retried < kRetries) {
+      ++retried;
+      rows = measured();
+    } else {
+      break;
+    }
+    out = judged(rows);
+  }
+  out.retried = retried;
+  out.extended = extend ? EXTRA : 0;
+  if (!out.plateau && LIMIT != nullptr && rising()) {
     out.limit = LIMIT;
     return out;
   }
   if (!out.plateau)
-    std::fprintf(stderr, "%s%s: the sweep of the work in flight did not reach its plateau (best at %d of the largest %d)\n",
-                 out.stream.c_str(), out.extra.c_str(), out.in_flight, out.sweep.back().in_flight);
+    std::fprintf(stderr, "%s%s: the sweep of the work in flight did not reach its plateau (best at %d of the largest %d, "
+                 "measured %d times%s)\n",
+                 out.stream.c_str(), out.extra.c_str(), out.in_flight, out.sweep.back().in_flight, 1 + retried,
+                 extend ? ", extended" : "");
   return out;
 }
 
 template <int... Counts, class Each>
 std::optional<Row> sweep(Each each) {
-  return sweep_with<nullptr, Counts...>(each);
+  return sweep_with<nullptr, 0, Counts...>(each);
+}
+
+//: THE SWEEP EXTENDING ONE MORE COUNT, `EXTRA`, where it is still rising at its last (a count the primitive allows within its
+//: registers and its memory, measured only where the others did not reach the plateau)
+template <int EXTRA, int... Counts, class Each>
+std::optional<Row> sweep_extending(Each each) {
+  return sweep_with<nullptr, EXTRA, Counts...>(each);
 }
 
 //: THE SWEEP TO A RESOURCE'S LIMIT: as `sweep`, the largest count the most the resource holds (a warpgroup's registers: no
@@ -377,7 +425,7 @@ std::optional<Row> sweep(Each each) {
 inline constexpr char kRegisters[] = "registers";
 template <int... Counts, class Each>
 std::optional<Row> sweep_to_limit(Each each) {
-  return sweep_with<kRegisters, Counts...>(each);
+  return sweep_with<kRegisters, 0, Counts...>(each);
 }
 
 //: A CHAIN'S ROW: `each(std::integral_constant<int, 1>{})` the timed launch of a primitive whose steps form one dependent

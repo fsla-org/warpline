@@ -22,6 +22,14 @@ sys.argv = sys.argv[:1]
 SHIPPED = Path(facts.__file__).parent / "cards" / "h100-80gb-hbm3.json"
 
 
+def first(rows: list[dict]) -> dict:
+    """A table's rows by stream, the first of each (the marginal point's tensor row comes after the made-up one)."""
+    out: dict = {}
+    for r in rows:
+        out.setdefault(r["stream"], r)
+    return out
+
+
 class Written(unittest.TestCase):
     """The probes' own writer over made-up sweeps (`table_test.cu` says which reach their plateau)."""
 
@@ -33,7 +41,7 @@ class Written(unittest.TestCase):
 
     def test_a_failed_count_fails_its_row_and_the_run_and_is_written_invalid(self):
         self.assertEqual(self.run_.returncode, 1, self.run_.stderr)
-        by = {r["stream"]: r for r in self.table["rows"]}
+        by = first(self.table["rows"])
         self.assertIs(by["shared.read"]["valid"], False)
         self.assertIn("its check failed", by["shared.read"]["invalid"])
         self.assertIs(by["hbm.read"]["valid"], True)
@@ -45,14 +53,14 @@ class Written(unittest.TestCase):
         rates = facts.rates_from(self.table)
         self.assertEqual([r.label for r in rates.rows],
                          ["hbm.read", "l2.shared@131072", "tensor m16n8k16 f16.f32", "issue", "shared.read",
-                          "shared.write", "issue.float", "hbm.write", "issue.int", "issue.rise"])
+                          "shared.write", "issue.float", "hbm.write", "issue.int", "issue.rise", "tensor m64n40k16 bf16.f32"])
         self.assertEqual(rates.row("hbm.read").rate, 12.0)
         self.assertEqual(rates.cost("global.reduce", "red.global.add.v2.f32", "spread").cycles, 11.5)
 
     def test_the_measures_are_written_beside_the_rows_and_read_with_their_key(self):
         """THE MEASURES (the schema's): a fact no floor prices, a row of `measures` with its key, its SMs and its sweep."""
         self.assertEqual([(m["measure"], m["valid"], m["in_flight"]) for m in self.table["measures"]],
-                         [("hbm.scatter", True, 4), ("l2.atomic", True, 4)])
+                         [("hbm.scatter", True, 4), ("l2.atomic", True, 4), ("l2.atomic", True, 32), ("l2.atomic", False, 16)])
         rates = facts.rates_from(self.table)
         self.assertEqual(rates.measure("hbm.scatter", 16, 32).rate, 910.0)
         self.assertEqual(rates.measure("l2.atomic", "atom.global.add.u32", 32, 1, sms=66).rate, 1.6)
@@ -61,7 +69,7 @@ class Written(unittest.TestCase):
     def test_each_count_writes_the_cards_own_sm_clock_beside_the_probes(self):
         """THE LIGHT LOAD'S CLOCK (docs/specs/probes/clocks.md#light-load): a count that carries the SM clock NVML reported
         while its launches ran writes it (`nvml_sm_ghz`) beside the probe's own (`clock_ghz`), each count of each sweep."""
-        by = {r["stream"]: r for r in self.table["rows"]}
+        by = first(self.table["rows"])
         for r in self.table["rows"]:
             for p in r["sweep"]:
                 if r["stream"] in ("issue.int", "issue.rise"):  # the throttled sweeps: the card's own clock moved with the probe's
@@ -74,7 +82,7 @@ class Written(unittest.TestCase):
         """THE LIGHT LOAD'S CLOCK (docs/specs/probes/clocks.md#light-load, T300): a launch whose cycle counter read below 0.8 of the
         card's clock has the card's clock written (`clock_ghz`), the counter's own beside it (`counter_ghz`), and its rate a
         cycle the work a nanosecond over the card's clock (0.84 x 0.56); a count that agrees keeps its own."""
-        sweep = {p["in_flight"]: p for p in {r["stream"]: r for r in self.table["rows"]}["issue.float"]["sweep"]}
+        sweep = {p["in_flight"]: p for p in first(self.table["rows"])["issue.float"]["sweep"]}
         self.assertEqual((sweep[2]["clock_ghz"], sweep[2]["counter_ghz"], sweep[2]["nvml_sm_ghz"]), (1.9, 1.064, 1.9))
         self.assertAlmostEqual(sweep[2]["per_cycle"], 0.84 * 0.56, places=3)
         self.assertEqual((sweep[4]["clock_ghz"], "counter_ghz" in sweep[4]), (1.9, False))
@@ -84,12 +92,28 @@ class Written(unittest.TestCase):
     def test_a_row_at_its_resources_limit_is_valid_and_says_so(self):
         """A sweep to a resource's limit (`sweep_to_limit`: a warpgroup's registers hold no more accumulators), still rising
         there, is valid and written with its `limit`; the same sweep not at a limit is refused."""
-        by = {r["stream"]: r for r in self.table["rows"]}
+        by = first(self.table["rows"])
         self.assertEqual((by["shared.write"]["plateau"], by["shared.write"]["limit"], by["shared.write"]["valid"]), (False, "registers", True))
         self.assertNotIn("limit", by["tensor"])
 
+    def test_a_marginal_point_is_measured_again_and_a_rising_sweep_extended(self):
+        """THE MARGINAL POINT (probes/common/core.cuh `sweep_with`, docs/specs/floor/floor.md#the-probes): the two sweeps the writer
+        refused at 1350 MHz in sample 20261208T051422Z-461322-b2783584, as the program now judges them while the card is up.
+        The test is the same 1%: the tensor sweep whose 4 count read 1% low passes when measured again (`retried` 1); the
+        l2.atomic sweep still rising at 16 is extended by its one more count, 32 (`extended`); the same sweep with nothing to
+        extend fails every retry and stays refused (`retried` 2)."""
+        tensor = [r for r in self.table["rows"] if r.get("shape") == "m64n40k16"][0]
+        self.assertEqual((tensor["valid"], tensor["plateau"], tensor["retried"], "extended" in tensor), (True, True, 1, False))
+        self.assertEqual([p["rate"] for p in tensor["sweep"]], [0.1583, 0.2, 0.2])
+        atomic = {m["counters"]: m for m in self.table["measures"] if m["measure"] == "l2.atomic"}
+        self.assertEqual((atomic[64]["valid"], atomic[64]["extended"], atomic[64]["in_flight"], "retried" in atomic[64]),
+                         (True, 32, 32, False))
+        self.assertEqual([p["in_flight"] for p in atomic[64]["sweep"]], [2, 4, 8, 16, 32])
+        self.assertEqual((atomic[128]["valid"], atomic[128]["retried"], "extended" in atomic[128]), (False, 2, False))
+        self.assertNotIn("retried", first(self.table["rows"])["hbm.read"])
+
     def test_each_row_its_sweep_the_count_it_took_and_its_plateau(self):
-        by = {r["stream"]: r for r in self.table["rows"]}
+        by = first(self.table["rows"])
         self.assertEqual([(p["in_flight"], p["rate"]) for p in by["hbm.read"]["sweep"]], [(2, 10), (4, 12), (8, 12)])
         self.assertEqual((by["hbm.read"]["in_flight"], by["hbm.read"]["plateau"]), (4, True))
         self.assertEqual([p["in_flight"] for p in by["l2.shared"]["sweep"]], [2, 4, 8])
@@ -112,14 +136,15 @@ class Written(unittest.TestCase):
         self.assertEqual([(r["stream"], r["valid"]) for r in self.table["rows"]],
                          [("hbm.read", True), ("l2.shared", True), ("tensor", False), ("issue", True), ("shared.read", False),
                           ("shared.write", True), ("issue.float", True), ("hbm.write", True), ("issue.int", True),
-                          ("issue.rise", True)])
+                          ("issue.rise", True), ("tensor", True)])
         self.assertEqual(self.table["rows"][2]["invalid"], "the sweep of the work in flight reached no plateau")
         self.assertEqual((self.table["costs"][0]["valid"], self.table["costs"][0]["invalid"]),
                          (False, "the sweep of the work in flight reached no plateau"))
 
     def test_the_card_writer_names_what_is_invalid(self):
         bad = record_card.invalid(self.table)
-        self.assertEqual(len(bad), 3, bad)
+        self.assertEqual(len(bad), 4, bad)
+        self.assertTrue(bad[3].startswith("l2.atomic atom.global.add.u32 32 128 132 (the sweep"), bad)
         self.assertTrue(bad[0].startswith("tensor m16n8k16 f16.f32 (the sweep of the work in flight reached no plateau)"), bad)
         self.assertTrue(bad[1].startswith("shared.read (its check failed"), bad)
         self.assertTrue(bad[2].startswith("global.reduce red.global.add.v2.f32 spread"), bad)

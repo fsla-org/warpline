@@ -115,8 +115,10 @@ void atomic_placement(Device& d, std::string_view fact, int ctas, uint32_t count
     return r;
   };
   std::optional<Row> row;
+  //: 32 lanes' sweep extends to 32 a trip where it is still rising at 16 (its 256 atomics a warp 8 trips of 32; 32 returns a
+  //: thread, far under the registers' 112): no resource caps it at 16, so the extension, not a limit's label
   if constexpr (LANES == 32)
-    row = sweep<2, 4, 8, 16>(each);
+    row = sweep_extending<32, 2, 4, 8, 16>(each);
   else if constexpr (RED)
     row = sweep<2, 4, 8, 16, 32, 64, 128>(each);
   else

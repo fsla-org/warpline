@@ -71,7 +71,9 @@ std::string sweep_text(const R& r, const char* value, bool device = false) {
     points += (points.empty() ? "" : ",\n    ") + std::string(head) + ", \"runs\": [" + runs_text(p.runs) + "]}";
   }
   return "\n   \"in_flight\": " + std::to_string(r.in_flight) + ", \"plateau\": " + (r.plateau ? "true" : "false") +
-         (r.limit.empty() ? "" : ", \"limit\": " + json_text(r.limit)) + ", \"sweep\": [" + points + "],";
+         (r.limit.empty() ? "" : ", \"limit\": " + json_text(r.limit)) +
+         (r.retried ? ", \"retried\": " + std::to_string(r.retried) : "") +
+         (r.extended ? ", \"extended\": " + std::to_string(r.extended) : "") + ", \"sweep\": [" + points + "],";
 }
 
 //: WHETHER A RESULT IS VALID, as the recording says it (`"valid"`): its exact check held and, where it was swept, its sweep
