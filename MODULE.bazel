@@ -49,9 +49,15 @@ register_toolchains(
     dev_dependency = True,
 )
 
-#: NSIGHT COMPUTE, the profiler `warpline run --profile` runs: the one fsla-devtools pins (`pins/nsight_compute_pin.json`), by its
-#: archive's digest, unpacked as it lays itself out (`ncu` at the root, which `--toolkit` takes)
-environment.pinned(
+#: NSIGHT COMPUTE, the profiler `warpline run --profile` and every session runs, a normal dependency: the one fsla-devtools pins
+#: (`pins/nsight_compute_pin.json`), by its archive's digest, unpacked as it lays itself out (`ncu` at the root, which `--toolkit`
+#: takes). It is declared with the repository rule fsla-devtools' environment extension makes the `pinned` tag of, not the tag:
+#: the extension reads the root module's tags alone, so a tag here (a dev dependency or not) would make nothing in a workspace that
+#: depends on warpline. The repository is warpline's own (`@nsight_compute` in its rules, `Label("@nsight_compute//:ncu")`), so
+#: a session resolves the profiler from warpline's repository in any consumer.
+pinned = use_repo_rule("@fsla_devtools//bazel:repos.bzl", "pinned")
+
+pinned(
     name = "nsight_compute",
     build_file = "//toolchain:nsight_compute.BUILD",
     pin = "@fsla_devtools//pins:nsight_compute_pin.json",
@@ -77,4 +83,4 @@ environment.hermetic(name = "hermetic")
 #: THE RULES' CHECK'S CODE, from the same dev dependency: `//docs:rules` checks every rule and spec under `docs/` in its form
 #: (fsla-devtools' `fsla_devtools.rules`, `docs/BUILD.bazel`)
 environment.rules(name = "rules")
-use_repo(environment, "cuda_tools", "docrefs", "hermetic", "host_toolchain", "nsight_compute", "rules", "warpline_env")
+use_repo(environment, "cuda_tools", "docrefs", "hermetic", "host_toolchain", "rules", "warpline_env")

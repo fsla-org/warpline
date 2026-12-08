@@ -5,8 +5,9 @@ device action of its own -- fsla-devtools' instrument over the build's timing en
 harness (`fsla_devtools.timing.reps`: set up, warmed, each rep's reset, prepare and L2 flush where asked, the reps inside the
 profiler's region) under `warpline session`. It is routed by its own needs (`gpu_counters` only where it profiles, the clock
 lock where it states a level), cached on its own inputs, and its kept directory is the session's (`<name>.dir`: the run, its run
-manifest, `session.json` with the conditions it ran under). A workspace that calls it has fsla-devtools' environment (`venv`)
-and the pinned profiler (`ncu`, its files) where it profiles. With `rates` (a card's facts file) its run manifest holds THE
+manifest, `session.json` with the conditions it ran under). A workspace that calls it has fsla-devtools' environment (`venv`);
+the pinned profiler (`ncu`, its files) where it profiles is warpline's own (`PROFILER`, its repository's `@nsight_compute`), which
+resolves from warpline's repository in any workspace, a workspace passing its own `ncu` to run another. With `rates` (a card's facts file) its run manifest holds THE
 RUN'S FLOOR (docs/specs/floor/floor.md#the-runs-floor): what the launch executed, priced at the card's best rates, `unit` the
 unit of work its instructions are counted a.
 
@@ -16,6 +17,13 @@ them and merged by the recorder, every session's conditions beside it.
 
 load("@fsla_devtools//bazel:defs.bzl", "instrument")
 load(":listing.bzl", "warpline_listing")
+
+#: THE PINNED PROFILER a profiled session runs, by labels of warpline's own repository (`Label`, so they resolve from it in any consumer's
+#: graph): the `ncu` binary and the release whole (its sections, libraries and report tools beside it)
+PROFILER = [
+    Label("@nsight_compute//:ncu"),
+    Label("@nsight_compute//:profiler"),
+]
 
 #: warpline's own files a session's tool imports in the instrument's tree
 _WARPLINE_FILES = [
@@ -29,14 +37,14 @@ _WARPLINE_FILES = [
 
 def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], library = None,
                      toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
-                     affinity = None, cell = None, ncu = [], rates = None, unit = None, data = [], **kwargs):
+                     affinity = None, cell = None, ncu = None, rates = None, unit = None, data = [], **kwargs):
     """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
     --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
     (a session outside the profiler; the profiler flushes its own), `library` (a label: the built library the entry runs) the
     profile's samples grouped into the kernel's regions by the library's line listing, which the session makes
     (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers of its `sources`
     (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route
-    it (fsla-devtools' `device_routing`); `ncu` the pinned profiler's targets, where it profiles. `rates` (a label: the facts file
+    it (fsla-devtools' `device_routing`); `ncu` the profiler's targets where it profiles, by default warpline's own pinned one (`PROFILER`). `rates` (a label: the facts file
     of the card the session runs on, with `profile`) writes the run's floor into its run manifest, the profile collecting what
     it reads; `unit` (`"window=64"`: a name and how many the launch holds, with `rates`) counts its instructions a unit."""
     if not stamps and not profile:
@@ -48,8 +56,7 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
     if library != None:
         lines = ":%s.listing" % name
         warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = kwargs.get("tags", []))
-    if profile and not ncu:
-        fail("%s: a profiled session names the pinned profiler (`ncu`)" % name)
+    ncu = PROFILER if ncu == None else ncu
     if (rates != None and not profile) or (unit != None and rates == None):
         fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
     args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
