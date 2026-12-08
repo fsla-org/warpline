@@ -47,8 +47,11 @@ and the overlay says `SEGMENTS DIFFER`. The overlay is a table, a row a bin of t
 
 ### The variant set
 
-`warpline set <manifest>` (and a session's merge, `warpline session`) takes the variants a user promises are one kernel: the
-plain build and its stamped builds, each with its stamp records, one a rep, and its sampled exports, one a launch (`variants`):
+`warpline set <manifest>` (and an overlap's merge, `warpline overlap`) takes the variants a user promises are one kernel: the
+plain build and its stamped builds, each with its stamp records, one a rep, and its sampled exports, one a launch (`variants`).
+The manifest's `kernel` names the kernel, never one build of it: an overlap writes its sessions' one `kernel`
+([a session](../../guides/run-layer.md#a-session)), the same for builds whose names as the profiler prints them differ in how
+they are instrumented (a stamp level that is a template argument), and refuses sessions of different kernels.
 
 - LAUNCH: a variant's launch length from its samples: each export's live span times the interval, the median over its exports.
 - PROMISE: a variant's launch over the plain one's is its cost; beyond the bound (6%, either way) it is not the same kernel and

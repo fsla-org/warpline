@@ -3,6 +3,7 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_overlap", "warpline_session")
+load("//bazel/private:session.bzl", "staged_file")
 load("//bazel/private:stub_session.bzl", "stub_session")
 
 package(default_visibility = ["//visibility:public"])
@@ -438,12 +439,14 @@ py_binary(
 )
 
 #: AN OVERLAP IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped sessions of one run (the
-#: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`. No GPU, no
-#: profiler.
+#: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`: one
+#: kernel, its two builds at places that differ in the template argument their instruments are (the plain build's 0, the
+#: stamped one's 1). No GPU, no profiler.
 stub_session(
     name = "plain",
-    kernel = "sample::tile_kernel<0>(Params)",
+    kernel = "sample::tile_kernel",
     label_name = "plain",
+    place = "sample::tile_kernel<0>(Params)",
     plain = True,
     record = ":run_example.record.json",
     stub = ":run_stub",
@@ -451,8 +454,9 @@ stub_session(
 
 stub_session(
     name = "coarse",
-    kernel = "sample::tile_kernel<0>(Params)",
+    kernel = "sample::tile_kernel",
     label_name = "coarse",
+    place = "sample::tile_kernel<1>(Params)",
     record = ":run_example.record.json",
     stub = ":run_stub",
 )
@@ -481,13 +485,15 @@ py_test(
 warpline_session(
     name = "profiled_example",
     entry = ":cli",
-    kernel = "sample::tile_kernel<0>(Params)",
+    kernel = "sample::tile_kernel",
     needs = [
         "sm_90a",
         "gpu_counters",
         "gpu_exclusive",
     ],
+    place = "sample::tile_kernel<0>(Params)",
     profile = ["SourceCounters"],
+    rates = "//:warpline/facts/cards/h100-80gb-hbm3.json",
     tags = ["manual"],
     venv = "@warpline_env//:venv",
 )
@@ -504,6 +510,31 @@ py_test(
     args = ["$(rootpath :profiled_example_inputs)"],
     data = [":profiled_example_inputs"],
     main = "tests/test_session_profiler.py",
+)
+
+#: A SESSION'S CARD FROM ANOTHER REPOSITORY (`bazel/private/session.bzl`'s `staged_file`, docs/guides/run-layer.md#a-session): a
+#: session's `rates` is staged into its own package, so its `--rates` names a path of this package -- the path the instrument's
+#: tree holds it at -- never the `../<repository>/...` an external file's `$(rootpath)` is. `:staged_example` stages a file of
+#: another repository (the docs' tool, `@docrefs`); the session above takes its card through its own `.rates`. No GPU.
+staged_file(
+    name = "staged_example",
+    src = "@docrefs//:docrefs.py",
+)
+
+py_test(
+    name = "test_session_rates",
+    srcs = ["tests/test_session_rates.py"],
+    args = [
+        "$(rootpath :staged_example)",
+        "$(rootpath @docrefs//:docrefs.py)",
+        "$(rootpath :profiled_example_inputs)",
+    ],
+    data = [
+        ":profiled_example_inputs",
+        ":staged_example",
+        "@docrefs//:docrefs.py",
+    ],
+    main = "tests/test_session_rates.py",
 )
 
 #: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and the

@@ -183,8 +183,8 @@ class Cards(unittest.TestCase):
 
 class Spec(unittest.TestCase):
     def test_a_priced_session_collects_what_its_floor_reads(self):
-        doc = {"format": session.FORMAT, "kernel": PLACE, "name": "counters", "command": ["true"],
-               "profile": ["SourceCounters"], "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64}}
+        doc = {"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters",
+               "command": ["true"], "profile": ["SourceCounters"], "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64}}
         spec = session.read_spec(json.dumps(doc))
         self.assertEqual(spec.unit, ("window", 64.0))
         self.assertEqual(spec.profiled, ("SourceCounters", ",".join(floor.run_metrics())))

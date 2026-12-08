@@ -21,8 +21,9 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
 - `warpline session SPEC -o DIR`: a SESSION (`session.py`, docs/guides/run-layer.md#a-session): one build of a kernel run under
   one setting of the instruments (stamped, profiled or both), its call `reps` times, into DIR with its run manifest and
   `session.json` (the conditions it ran under, what it collected).
-- `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel: the variant set built from them (exactly one plain)
-  and merged by the recorder (`SESSION_MERGE`), every session's conditions beside it (`sessions.json`).
+- `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel (one `kernel`, its builds at their own places): the
+  variant set built from them (exactly one plain) and merged by the recorder (`SESSION_MERGE`), every session's conditions
+  beside it (`sessions.json`).
 - `warpline floor <work> --rates FILE|DEVICE --clock GHZ|--stored FILE [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
   --factor F [--tolerance T] [--twin-tolerance T] [--kernel REGEX] [--figure launch/grid_ns|launch/ns|launch/cycles] [--reason TEXT]]`: a kernel's
   FLOOR (`floor.py`, docs/specs/floor/floor.md), its work (a declaration's file, or a work function `module.path:function` called with
@@ -309,7 +310,7 @@ def run_session(a) -> int:
             if priced is not None:
                 said.setdefault(SELECTED, ())
                 said[SELECTED] = (*said[SELECTED], f"note: floor: the session ran {s.reps} rep(s); its counts are one launch's")
-            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.lines, s.source_root), priced)
+            made = made_run_manifest(a.modules, given, s.place, said, s.launch, (s.lines, s.source_root), priced)
             (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made))
             print(f"{s.name}: wrote {where / RUN_MANIFEST}")
 
@@ -599,7 +600,8 @@ def register(sub) -> None:
     se = sub.add_parser("session", help="a SESSION: one build of a kernel run under one setting of the instruments, its call "
                                         "`reps` times, all they yield collected with the conditions it ran under "
                                         "(docs/guides/run-layer.md#a-session)")
-    se.add_argument("spec", help="the session's spec (`warpline-session/2`): the kernel, the build's command, its instruments")
+    se.add_argument("spec", help="the session's spec (`warpline-session/3`): the kernel, this build's place, its command, its "
+                                 "instruments")
     se.add_argument("-o", "--out", metavar="DIR", required=True, help="the session's directory: made, refused when not empty")
     se.set_defaults(fn=run_session)
     ov = sub.add_parser("overlap", help="an OVERLAP: sessions of one kernel composed into one view, the promise between "
