@@ -67,6 +67,7 @@ def invalid(table: dict) -> list[str]:
             if r.get("valid") is True:
                 continue
             key = " ".join(str(r[k]) for k in ("footprint", "shape", "dtype", "op", "rows", "read_bytes", "grain", "lanes", "counters",
+                                               "warps", "subcores", "chains", "beside", "subcore", "age", "form", "every", "batch",
                                                "sms") if k in r and (kind == "measures" or k != "sms"))
             out.append(f"{r.get('stream', r.get('cost', r.get('measure')))}{' ' + key if key else ''} ({r.get('invalid') or 'the recording does not say it is valid'})")
     return out
@@ -74,7 +75,7 @@ def invalid(table: dict) -> list[str]:
 
 #: what a card's row or cost keeps of a recording's: what it prices and its key; the rate or cycles are added
 KEEP = ("stream", "cost", "measure", "footprint", "shape", "dtype", "op", "rows", "sms", "read_bytes", "grain", "lanes", "counters",
-        "dram_bytes_per_read")
+        "warps", "subcores", "chains", "beside", "subcore", "age", "form", "every", "batch", "dram_bytes_per_read")
 
 
 #: THE SITUATION a recording's row states past the clock (the schema's `situations`: a tensor row's warpgroups issuing at

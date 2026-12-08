@@ -246,8 +246,8 @@ streams and the work each covers:
 | `l2.shared` | `l2` shared bytes, at a footprint | `footprint` |
 | `shared.read`, `shared.write`, `shared` | the bytes read, written, both | |
 | `tensor` | the MMAs of one shape and dtype | `shape`, `dtype` |
-| `issue` | every class's warp instructions, and the MMAs | |
-| `issue.<class>` | the class's | |
+| `issue` | every class's warp instructions, and the MMAs: the front end's cap | |
+| `issue.<class>` | the class's, one pipe's alone | |
 
 - A shared L2 quantity at footprint F is priced by the `l2.shared` row of the largest footprint at most F (a smaller
   footprint reads no slower: the probes' rows show it). THE FOOTPRINT RULE BELOW THE SMALLEST ROW (T283): a footprint under
@@ -260,6 +260,12 @@ streams and the work each covers:
 - A row is used only for a launch on the SMs it was measured on: the rate of a device stream depends on how many SMs share
   it (on an H100, an own slice past L1 measured about 31 bytes a cycle an SM on 132 SMs and about 52 on 66).
 - An MMA is priced by its `tensor` row (which must exist) and by the `issue` row, whose slot it takes.
+- THE ISSUE ROWS: the unkeyed `issue` row is THE FRONT END'S CAP, the most warp instructions an SM issues a cycle when two
+  pipes share the work (its probe interleaves FFMA and LOP3: about one a sub-core a cycle); an `issue.<class>` row is ONE
+  CLASS ALONE, one pipe's rate (`issue.float` the FFMA's; the others their class's fastest kind's, each kind an `issue.kind`
+  measure). A class with a row of its own is priced by it and the whole count by the cap, the larger binding
+  (`//tests/pricing:test_pricing`'s `IssueClasses`): integer code is priced at the integer row, about half the cap, never at
+  the mixed one. A class with no row of its own is held by the cap alone.
 
 <a id="points-by-situation"></a>
 
@@ -522,6 +528,11 @@ primitives:
 | `reduce_rate(form, lines)` | `reduce.cuh` | the `global.reduce` cost of `red.global.add.f32` and the sm_90 `red.global.add.v2.f32`, into 64 lines of each CTA's own or 1,024 lines every CTA shares, swept over 4, 8, 16 reductions a warp a trip |
 | `scatter_reads(R)` | `scatter.cuh` | the `hbm.scatter` MEASURES (R 16, 32, 64 bytes): every thread of a CTA an SM 1,024 independent reads of R bytes (R/16 adjacent `ld.global.cg` of 16 bytes) at hashed, R-aligned addresses of the 1 GiB table, 20 L2s of the H100's, at each L2 fetch granularity the runtime offers (`cudaLimitMaxL2FetchGranularity` 32, 64, 128: set, read back, restored after; a grain the runtime refuses is no row, one read back otherwise an invalid row), swept over 4, 8, 16 loads a thread a trip; a row a (read size, grain): the read bytes a nanosecond, every SM at once. The DRAM bytes a read moved are the profiler's `dram__bytes_read.sum`, which no program reads of itself: `WARPLINE_PROBE_COUNTERS=1` runs one launch a (read size, grain) and prints it for `record_card --ncu` to pair with the counter. It decides whether fsla's `set_l2_fetch_grain` is kept (a grain below the default that moves fewer DRAM bytes a read and so more reads a nanosecond) or dropped |
 | `atomic_rate(op, lanes)` | `atomic.cuh` | the `l2.atomic` MEASURES (`atom.global.add.u32` returning, `red.global.add.u32` not; the first lane alone or all 32 at the one address): every warp 4,096 (1 lane) or 256 (32 lanes) atomics of 1, a counter in a 128-byte line of its own, the counter of op `o` of warp `w` the `(w + o) mod K`; ONE COUNTER with 1, 2, 4 ... 64 and all SMs contending, and ALL SMs over K = 2 ... 1,024 counters, swept over 2 to 64 and 112 independent atomics a warp a trip (red's to 128; 32 lanes' 2 to 16): a trip's returns are waited for before the next trip issues, so a returning atom's single lane's rate climbs as T / (T + c) with the atomics a trip (on the H100 1 / rate is about 5.6 + 10 / T cycles an SM, still 1% to 3% a doubling at 64, on its way to 0.18 a cycle an SM where red's reaches 0.1955 from T 32) and the sweep runs to the registers' limit, 112 (the most a thread of 512 holds without spilling; 120 spills): an atom single-lane row still rising there is valid and written `limit: registers`, the most a kernel that keeps that many returns in flight does (ops a warp a whole number of trips: 4,032 at 112); a row a placement (`sms`, `counters`): the atomic operations (a lane's) a nanosecond, the SMs together. Exact: each counter's final value is the operations that landed on it, and a returning atom's old values on a counter are 0 ... n - 1 (their sum checked). It decides what a counter many warps share (a work queue's ticket, a barrier's arrival count) costs as the contenders grow, and whether a spread counter or red's no-return form is cheaper |
+| `issue_kinds(class)` | `kinds.cuh` | ONE PIPE'S INSTRUCTIONS ALONE: each kind of an instruction class (`IADD3`, `LOP3`, `SHF`, `IMAD`, `POPC`, `FLO` of `integer_address`; `ISETP+SEL`, `VOTE` of `select_compare`; `SHFL`, `REDUX` of `shuffle`; `LDS`, `STS`; `BREV`, which no class holds; `IMAD.WIDE` and `IMAD+LOP3`, measures alone) 16 warps a CTA an SM, each thread 2, 4, 8 independent chains, each a RING of 3 registers whose every step reads the other two (three distinct inputs: no two steps fold; each step reads the one before it), 96 steps a trip, every instruction of the loop counted: each kind an `issue.kind` measure, the class's fastest kind its `issue.<class>` row |
+| `placed_kinds()` | `kinds.cuh` | `issue.placed`: a kind on the warps chosen of a 16-warp CTA (the others waiting at the span's barrier), its steps a cycle an SM: each kind's dependent chain on one warp (its latency, cycles a step = 1 / rate), one warp alone with 1, 2, 4, 8 chains of LOP3 and of FFMA, the shared loads and stores from 1 warp, 4 on one sub-core, 4 on four and 16 |
+| `beside_kinds()` | `kinds.cuh` | `issue.beside`: a lone LOP3 warp (4 chains) beside 1, 3, 7 warps issuing LOP3 until it ends, on its sub-core or the others, it the oldest (warp 0) or youngest (warp 28) of a 32-warp CTA's sub-core: its own LOP3 a cycle |
+| `taken_branches()` | `kinds.cuh` | `branch.taken`: 4 LOP3 chains on 4 or 16 warps with a taken branch every 1, 8, 32 steps over a `nanosleep` and a LOP3 no thread runs, warp-uniform (`bra.uni`) or divergent to the assembler (`bra`, wrapped in BSSY/BSYNC), and none: every instruction it runs a cycle an SM |
+| `handoffs()` | `handoff.cuh` | `handoff`: an `mbarrier.arrive` (every lane), a `test_wait` (sm_90's `try_wait` too) succeeding at once, `fence.acq_rel.cta`, a 16-byte `cp.async` a lane (a commit group a trip, waited one trip later), a landed copy's round trip (`cp.async.mbarrier.arrive.noinc` and the wait), and on sm_90 many small bulk copies (`cp.async.bulk` of 128 bytes a lane, 32 to 256 a warp, on 1 to 16 warps): the operations a cycle an SM |
 | `attribute(name)`, `compute_capability()` | `attribute.cuh` | a fact the card states of itself, a runtime attribute (`sm_count`, `l2_bytes`, and the architecture's `warp_size`, `regs_per_cta`, ...) |
 
 A PRIMITIVE AN ARCHITECTURE LACKS IS GUARDED to the ones that have it: the warpgroup MMA's kernels compile their bodies on
@@ -585,7 +596,11 @@ value for an MMA's fragment registers, it copies it into each register every tri
 reads kernel parameters from the constant bank every trip instead), so the MMA loop reads its fragments from global memory
 once, before the loop, and its trip is its MMAs and the loop's own; and sm_80 leaves a loop of over about 200 instructions
 by a call (so the issue mix's trip stays under it, every instruction it prices exact, and the float trip's 512 FFMA declare
-it).
+it). The kinds' loops found three more: a warp-wide shuffle, vote or reduction under a branch the assembler cannot prove
+warp-uniform is compiled twice, a converged form and a fallback (so the warps a placement chooses are chosen by a vote); a
+taken branch over one LOP3 is no branch at all, the LOP3 predicated (so the branch skips a `nanosleep` too, which it keeps);
+and a 64-bit multiply-add whose sum a later step reads is IMAD.WIDE with no addend, IADD3 and IADD3.X, in every form tried
+(so `IMAD.WIDE` is that triple, a measure alone).
 
 A CARD'S RECORDING writes its facts file ([the facts](../facts/hardware-facts.md#a-card)) from the probe RUN AT SEVERAL LOCKED SM CLOCKS:
 `//probes/record:h100` is the H100's, 8 device actions (`h100_0900` to `h100_1980`, 900 to 1980 MHz, 150 MHz apart) the

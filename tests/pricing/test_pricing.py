@@ -215,6 +215,31 @@ class SharedFootprint(unittest.TestCase):
                                        1.0).why, pricing.NO_ROW)
 
 
+class IssueClasses(unittest.TestCase):
+    """THE ISSUE ROWS: the unkeyed `issue` row is the front end's cap (every warp instruction, two pipes sharing the work),
+    an `issue.<class>` row one class alone, one pipe's. A class with a row of its own is priced by it and the whole count by
+    the cap, the larger binding: integer code is priced at the integer row, never at the mixed one."""
+
+    RATES = table({"stream": "issue", "rate": 3.81}, {"stream": "issue.float", "rate": 3.95},
+                  {"stream": "issue.integer_address", "rate": 1.9})
+
+    def test_integer_instructions_alone_price_at_the_integer_row(self):
+        got = pricing.price(self.RATES, [pricing.Usage("issue", 1.9e6, ("integer_address",))], 4, 1, 1.5)
+        self.assertEqual((got.refused, got.binding.label), (-1, "issue.integer_address"))
+        self.assertAlmostEqual(got.cycles, 1e6, delta=1e-6)
+
+    def test_a_mix_is_held_to_the_cap_and_each_class_to_its_row(self):
+        #: float and integer at once: the integer row binds while the integer share is the larger; the cap where the pipes
+        #: together issue more than one a sub-core
+        mixed = [pricing.Usage("issue", 1.9e6, ("integer_address",)), pricing.Usage("issue", 3.95e6, ("float",))]
+        got = pricing.price(self.RATES, mixed, 4, 1, 1.5)
+        self.assertEqual(got.binding.label, "issue")
+        self.assertAlmostEqual(got.cycles, (1.9e6 + 3.95e6) / 3.81, delta=1e-3)
+        #: a class with no row of its own is held by the cap alone
+        other = pricing.price(self.RATES, [pricing.Usage("issue", 3.81e6, ("shuffle",))], 4, 1, 1.5)
+        self.assertEqual((other.binding.label, round(other.cycles)), ("issue", 1000000))
+
+
 class ListScheduler(unittest.TestCase):
     """The list scheduler's classes on SMs (`CtaClass.first_sm`, `sms`): placed only on slots of their SMs, the others on any."""
 

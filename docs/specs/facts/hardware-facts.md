@@ -142,6 +142,11 @@ A table also holds MEASURES (`"measures"`, the schema's `measures`): facts a flo
 | --- | --- | --- |
 | `hbm.scatter` | `read_bytes` (16, 32, 64), `grain` (the L2 fetch granularity, 32, 64, 128) | the read bytes a nanosecond of independent reads at random addresses of a footprint far past the L2, every SM at once; `dram_bytes_per_read`, where the profiler's DRAM counter was read, the DRAM bytes a read moved |
 | `l2.atomic` | `op` (`atom.global.add.u32`, `red.global.add.u32`), `lanes` (1, 32), `counters` | the atomic operations (a lane's) a nanosecond of the `sms` SMs contending, over `counters` counters in lines of their own |
+| `issue.kind` | `op` (a SASS opcode: `IADD3`, `LOP3`, `SHF`, `IMAD`, `IMAD.WIDE`, `ISETP+SEL`, `POPC`, `FLO`, `BREV`, `SHFL`, `VOTE`, `REDUX`, `LDS`, `STS`, `IMAD+LOP3`) | one kind alone, 16 warps a CTA an SM: every warp instruction of its loop a cycle an SM (a class's `issue.<class>` row is its fastest kind's) |
+| `issue.placed` | `op`, `warps`, `subcores`, `chains` | a kind on `warps` warps of a CTA on `subcores` sub-cores, `chains` independent chains a thread: its steps a cycle an SM (at one warp and one chain, 1 / rate is its dependent latency in cycles) |
+| `issue.beside` | `beside`, `subcore` (`same`, `other`), `age` (`oldest`, `youngest`) | one warp's LOP3 a cycle beside `beside` busy warps, on its sub-core or the others, it the oldest or youngest of its sub-core's |
+| `branch.taken` | `form` (`none`, `uniform`, `bssy`), `every`, `warps` | every instruction a loop of LOP3 runs a cycle an SM with a taken branch every `every` steps |
+| `handoff` | `op`, `warps`, `batch` | a hand-off kind's operations a cycle an SM (`mbarrier.arrive`, `mbarrier.test_wait`, `mbarrier.try_wait`, `fence.acq_rel.cta`, `cp.async.cg.16`, `cp.async.landed`, `cp.async.bulk.128`), `batch` a warp a trip |
 
     "measures": [{"measure": "hbm.scatter", "read_bytes": 16, "grain": 32, "sms": 132, "rate": 900.0, "dram_bytes_per_read": 32.0}]
 

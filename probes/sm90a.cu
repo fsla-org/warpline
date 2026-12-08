@@ -55,6 +55,13 @@ constexpr Answer kSm90a[] = {
     {"hbm.scatter", scatter_reads(16), scatter_reads(32), scatter_reads(64)},
     {"l2.atomic", atomic_rate(Atomic::atom, 1), atomic_rate(Atomic::atom, 32), atomic_rate(Atomic::red, 1),
      atomic_rate(Atomic::red, 32)},
+    {"issue.kind", issue_kinds(KindClass::integer_address), issue_kinds(KindClass::select_compare),
+     issue_kinds(KindClass::shuffle), issue_kinds(KindClass::shared_load), issue_kinds(KindClass::shared_store),
+     issue_kinds(KindClass::other)},
+    {"issue.placed", placed_kinds()},
+    {"issue.beside", beside_kinds()},
+    {"branch.taken", taken_branches()},
+    {"handoff", handoffs()},
 };
 
 }  // namespace
