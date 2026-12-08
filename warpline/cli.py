@@ -19,12 +19,12 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   the run manifest written there from them (`DIR/run.manifest.json`, by `run-manifest`'s code). At least one instrument; an
   instrument whose module is absent is refused by name.
 - `warpline session SPEC -o DIR`: a SESSION (`session.py`, docs/guides/run-layer.md#a-session): one build of a kernel run under
-  one setting of the instruments (stamped, profiled or both), its call `reps` times, into DIR with its run manifest and
-  `session.json` (the conditions it ran under, what it collected).
+  one setting of the instruments (stamped, profiled or both), its call `reps` times, into DIR with its run manifest,
+  `session.json` (the conditions it ran under, what it collected) and its summary (`summary.txt`, printed as it finishes).
 - `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel (one `kernel`, its builds at their own places): the
   variant set built from them (exactly one plain) and merged by the recorder (`SESSION_MERGE`), every session's conditions
   beside it (`sessions.json`).
-- `warpline floor <work> --rates FILE|DEVICE --clock GHZ|--stored FILE [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
+- `warpline floor <work> --rates FILE|DEVICE --clock GHZ|--timing PATH [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
   --factor F [--tolerance T] [--twin-tolerance T] [--kernel REGEX] [--figure launch/grid_ns|launch/ns|launch/cycles] [--reason TEXT]]`: a kernel's
   FLOOR (`floor.py`, docs/specs/floor/floor.md), its work (a declaration's file, or a work function `module.path:function` called with
   the kernel's descriptor, `--descriptor FILE`, and the cell the parameters make) over a card's rates (a rates table's file, a card's facts file, or a shipped card's name:
@@ -33,11 +33,12 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   counters it expects; with `--bound`, the declarations a run's manifests are judged by (`compare`): the time against the
   floor at each run's own clock, each counter (its band at `--clock`) and every stamped run's twin, written to FILE; with
   `--time NS --factor F`, a plain run's measured time at that clock judged against the floor (`floor.judge_time`): exit 1 when it
-  is over F times the floor or under it; `--stored FILE` in place of `--clock` and `--time`, a kernel's stored time (its record's
-  newest sample, `bazel/stored_time.py`) judged at the clock it ran at; `--owed WHY`, the bound owed (`floor.judge_owed`, a strict
+  is over F times the floor or under it; `--timing PATH` in place of `--clock` and `--time`, a kernel's time from a timing session's
+  output (fsla-devtools' `device_session`'s sample directory, `floor.timed`) judged at the clock it ran at; `--owed WHY`, the bound owed (`floor.judge_owed`, a strict
   expected failure): exit 0 while the time is over it, exit 1 once it is within it; `--run MANIFEST|SESSION` in place of a work,
   THE RUN'S FLOOR of a run manifest priced again at the clock of the time it is compared with (`--time` with `--clock`,
-  `--stored`, `--stamped`), and the time over it (`floor.judge_run`).
+  `--timing`, `--stamped`), and the time over it (`floor.judge_run`), judged with `--factor` (`floor.judge_run_time`) and
+  owed with `--owed`.
 - `warpline card-header <card> [--source TEXT] [-o FILE]`: a card's GENERATED FACTS HEADER (`pricing.header`,
   docs/specs/floor/floor.md#the-pricing-primitive): its facts and rates as the pricing primitive (`include/warpline/pricing.hpp`) reads
   them, a `constexpr` value callable on the host and the device.
@@ -46,7 +47,8 @@ A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manife
 manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--lines` to a function `(profile paths,
 listing, source root, place[, launch]) -> manifest.RunPart`; `RUN_USAGE`, `--profile` to a function `(profile paths, place, launch,
 listing, source root) -> (the kernel's usage, each region's, lines said)`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
-session's variant set (`(set manifest, session directory) -> lines said`); and `rule_names(ledger)`, the rule
+session's variant set (`(set manifest, session directory) -> lines said`); `SESSION_SUMMARY`, `--stamps` to the function that gives
+a session's summary its sections (`(session directory, its session.json) -> [(title, lines)]`); and `rule_names(ledger)`, the rule
 names a declaration may name (with the project's ledger, `--ledger`). This file imports neither module: it asks the modules the
 command was assembled from (`args.modules`).
 """
@@ -297,10 +299,13 @@ def run_task(a) -> int:
 
 def run_session(a) -> int:
     """`session`: one build of the kernel run under one setting of the instruments into `-o DIR`, its call `reps` times back to
-    back: its run manifest and `session.json` (what it ran under, what it collected)."""
+    back: its run manifest, `session.json` (what it ran under, what it collected) and THE SESSION'S SUMMARY (`session.summary`),
+    printed and written as `summary.txt`: the modules' sections (`SESSION_SUMMARY`) and, where it priced its run, the run's floor
+    and its regions (`floor.run_report`)."""
     try:
         spec = session_mod.read_spec(Path(a.spec).read_text())
         takes = _gathered(a.modules, "RUN_TAKES")
+        made = {}
 
         def write_manifest(s, where, got):
             #: a session's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
@@ -310,12 +315,22 @@ def run_session(a) -> int:
             if priced is not None:
                 said.setdefault(SELECTED, ())
                 said[SELECTED] = (*said[SELECTED], f"note: floor: the session ran {s.reps} rep(s); its counts are one launch's")
-            made = made_run_manifest(a.modules, given, s.place, said, s.launch, (s.lines, s.source_root), priced)
-            (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made))
+            made["manifest"] = made_run_manifest(a.modules, given, s.place, said, s.launch, (s.lines, s.source_root), priced)
+            (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made["manifest"]))
             print(f"{s.name}: wrote {where / RUN_MANIFEST}")
 
-        root, _ = session_mod.run(spec, a.out, takes, write_manifest)
+        root, doc = session_mod.run(spec, a.out, takes, write_manifest)
         print(f"{spec.name}: wrote {root / session_mod.SESSION_FILE}")
+        sections = [part for give in _gathered(a.modules, "SESSION_SUMMARY").values() for part in give(root, doc)]
+        kernels = [p for p in made["manifest"].places if p.kernel]
+        part = (kernels[0].figures or {}).get("floor") if kernels else None
+        if spec.rates and part:
+            sections.append(("the run's floor", floor_mod.run_report(floor_mod.judge_run(part, facts.rates_of(spec.rates)))
+                             .rstrip("\n").splitlines()))
+        text = session_mod.summary(doc, sections)
+        (root / session_mod.SUMMARY_FILE).write_text(text)
+        sys.stdout.write("\n" + text)
+        print(f"{spec.name}: wrote {root / session_mod.SUMMARY_FILE}")
     except (_Refused, *_USER_ERRORS) as e:
         return _fail(e)
     return 0
@@ -385,40 +400,34 @@ def _card_of(given: str) -> facts.Card | None:
     return facts.card(given)
 
 
-def _stored(a) -> dict | None:
-    """`--stored FILE`: a kernel's stored time (`bazel/stored_time.py`'s: its `ns`, the `clock_ghz` it ran at, its `run` and
-    `member`), which gives the time and the clock; `--time` beside it is refused."""
-    if not a.stored:
+def _timed(a) -> dict | None:
+    """`--timing PATH`: a kernel's time from a timing session's output (`floor.timed`: its `ns`, the `clock_ghz` it ran at, its
+    `run` and `member`), which gives the time and the clock; `--time` beside it is refused."""
+    if not a.timing:
         return None
     if a.time is not None:
-        raise floor_mod.FloorError("--stored gives the time and its clock: --time beside it is refused")
-    try:
-        doc = json.loads(Path(a.stored).read_text())
-    except ValueError as e:
-        raise floor_mod.FloorError(f"{a.stored}: not JSON ({e})") from e
-    if not isinstance(doc, dict) or not all(isinstance(doc.get(k), (int, float)) for k in ("ns", "clock_ghz")):
-        raise floor_mod.FloorError(f"{a.stored}: a stored time is a JSON object with `ns` and `clock_ghz`")
-    return doc
+        raise floor_mod.FloorError("--timing gives the time and its clock: --time beside it is refused")
+    return floor_mod.timed(a.timing)
 
 
 def write_floor(a) -> int:
     """`floor`: the floor of the work declared at the rates, printed (or `--json`); with `--bound`, the declarations written;
-    with a time (`--time`, or `--stored`'s, at its own clock) the time judged, an owed bound with `--owed`; with `--run` in
+    with a time (`--time`, or `--timing`'s, at its own clock) the time judged, an owed bound with `--owed`; with `--run` in
     place of a work, the run's floor (`write_run_floor`)."""
     if a.run is not None:
         return write_run_floor(a)
     try:
-        if a.work is None or (a.clock is None and a.stored is None):
+        if a.work is None or (a.clock is None and a.timing is None):
             raise floor_mod.FloorError("floor: give the kernel's work (or --run) and the clock it is asked at (--clock, or "
-                                       "--stored's)")
+                                       "--timing's)")
         if a.stamped is not None:
             raise floor_mod.FloorError("--stamped is a run's time, compared with the run's floor: give --run")
         cell = _given(a)
-        stored = _stored(a)
-        clock = stored["clock_ghz"] if stored else a.clock
-        time = stored["ns"] if stored else a.time
+        timed = _timed(a)
+        clock = timed["clock_ghz"] if timed else a.clock
+        time = timed["ns"] if timed else a.time
         if a.owed is not None and time is None:
-            raise floor_mod.FloorError("--owed judges a time: give --time or --stored")
+            raise floor_mod.FloorError("--owed judges a time: give --time or --timing")
         work = floor_mod.work_of(a.work, cell, _descriptor(a))
         result = floor_mod.floor(work, facts.rates_of(a.rates), cell, clock, _card_of(a.rates))
         if a.bound:
@@ -435,7 +444,7 @@ def write_floor(a) -> int:
                 raise floor_mod.FloorError("--time needs --factor, the project's (1.3: within 30% of the floor)")
             verdict = (floor_mod.judge_time(result, time, a.factor) if a.owed is None
                        else floor_mod.judge_owed(result, time, a.factor, a.owed))
-        said = f"the stored time: {stored.get('member')}, run {stored.get('run')}\n" if stored else ""
+        said = f"the timed session: {timed.get('member')}, run {timed.get('run')}\n" if timed else ""
         if a.json:
             data = floor_mod.to_data(result)
             if verdict:
@@ -480,14 +489,17 @@ def _stamped_time(given: str) -> tuple[float, float]:
 
 def write_run_floor(a) -> int:
     """`floor --run`: THE RUN'S FLOOR of a run manifest priced at `--rates` and the clock of the time it is compared with, and
-    that time over it (`floor.judge_run`), as text or `--json`; exit 1 where `--factor` is given and the time is not within it."""
+    that time over it (`floor.judge_run`), as text or `--json`; with `--factor`, the time judged within it and not under the
+    floor (`floor.judge_run_time`), an owed bound with `--owed`: exit 1 where the verdict fails."""
     try:
-        if a.work is not None or a.bound or a.owed is not None:
-            raise floor_mod.FloorError("--run prices a run's own floor: no work, --bound or --owed beside it")
+        if a.work is not None or a.bound:
+            raise floor_mod.FloorError("--run prices a run's own floor: no work or --bound beside it")
+        if a.owed is not None and a.factor is None:
+            raise floor_mod.FloorError("--owed judges a time within --factor: give both")
         part = _run_part(a.run)
-        stored = _stored(a)
-        if stored:
-            ns, clock = float(stored["ns"]), float(stored["clock_ghz"])
+        timed = _timed(a)
+        if timed:
+            ns, clock = timed["ns"], timed["clock_ghz"]
         elif a.stamped:
             ns, clock = _stamped_time(a.stamped)
         else:
@@ -495,12 +507,17 @@ def write_run_floor(a) -> int:
                 raise floor_mod.FloorError("--time is a launch at the clock --clock gives: give both")
             ns, clock = a.time, a.clock
         data = floor_mod.judge_run(part, facts.rates_of(a.rates), clock, ns, a.factor)
-        text = json.dumps(data, indent=1) + "\n" if a.json else floor_mod.run_report(data)
+        verdict = floor_mod.judge_run_time(data, a.factor, a.owed) if a.factor is not None else None
+        if verdict:
+            data["verdict"] = {"passes": verdict[0], "said": verdict[1], "owed": a.owed}
+        said = f"the timed session: {timed.get('member')}, run {timed.get('run')}\n" if timed else ""
+        text = (json.dumps(data, indent=1) + "\n" if a.json else
+                floor_mod.run_report(data) + said + (verdict[1] + "\n" if verdict else ""))
         if a.out:
             Path(a.out).write_text(text)
         else:
             sys.stdout.write(text)
-        if a.factor is not None and not data.get("measured", {}).get("within", True):
+        if verdict and not verdict[0]:
             return 1
     except (_Refused, *_USER_ERRORS) as e:
         return _fail(e)
@@ -617,7 +634,7 @@ def register(sub) -> None:
     fl.add_argument("--run", metavar="MANIFEST|SESSION",
                     help="in place of a work, THE RUN'S FLOOR: a run manifest with a `floor` part (`run-manifest --rates`), or "
                          "a session's directory (its run.manifest.json): what the launch executed, priced again at --rates "
-                         "and the clock of the time it is compared with (--time with --clock, --stored, --stamped; else the "
+                         "and the clock of the time it is compared with (--time with --clock, --timing, --stamped; else the "
                          "run's own clock), and the time over it")
     fl.add_argument("--rates", metavar="FILE|DEVICE", required=True,
                     help="the card's rates: a rates table's file (`warpline-rates/2`, the probes'), a card's facts file "
@@ -626,9 +643,10 @@ def register(sub) -> None:
     at.add_argument("--clock", metavar="GHZ", type=float,
                     help="the SM clock the floor is asked at, GHz (a run's own: its manifest's launch/clock_ghz; the bound "
                          "judges each run at its own, and this clock prices the counters' bands)")
-    at.add_argument("--stored", metavar="FILE",
-                    help="a kernel's STORED TIME (`bazel/stored_time.py`'s JSON: `ns`, `clock_ghz`, `run`, `member`): the "
-                         "time judged (needs --factor) at the clock it ran at, which the floor is asked at")
+    at.add_argument("--timing", metavar="PATH",
+                    help="a kernel's TIME from a TIMING SESSION'S OUTPUT (fsla-devtools' `device_session`: its sample directory, "
+                         "or its session.json): its one member's median GPU time, judged (needs --factor) at the SM clock it ran "
+                         "at, which the floor is asked at")
     at.add_argument("--stamped", metavar="MANIFEST",
                     help="with --run: a stamped run manifest of the same build, whose launch (`launch/grid_ns`, else "
                          "`launch/ns`) at its own clock (`launch/clock_ghz`) is the time compared")

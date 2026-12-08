@@ -1,0 +1,144 @@
+{
+ "box": "GPU-7982c537-cf46-0fc8-086a-20096a2f165d",
+ "bundles": {},
+ "claim": "",
+ "clock": {
+  "after": 1.9799921909154845,
+  "before": 1.9800008395188449,
+  "declared": null,
+  "locked": false,
+  "mhz": null
+ },
+ "first_round": 0,
+ "instrument": "cuda_events+activity+l2_flush",
+ "machine": {
+  "devices": [
+   {
+    "compute_cap": "9.0",
+    "driver": "580.196.07",
+    "name": "NVIDIA H100 80GB HBM3"
+   }
+  ]
+ },
+ "members": [
+  {
+   "cell": "carry-alt-k4-256x256-T65536",
+   "cell_s": 0.7285962979999994,
+   "executor": "measure.provider:timed",
+   "id": "m0",
+   "instrument": "cuda_events+activity+l2_flush",
+   "owner": "//k:time_entry",
+   "pooled": {
+    "breakdown": {
+     "calls": 5511,
+     "host_us": 87.87199854850769,
+     "idle_us": 74.20799879217145,
+     "kernels": [
+      {
+       "end_us": 87.87199854850769,
+       "name": "void sample::plan_kernel(Args)",
+       "start_us": 74.20799879217145
+      }
+     ],
+     "ops": [],
+     "others": 0,
+     "overlap_us": 0.0
+    },
+    "calls": [
+     5511
+    ],
+    "gpu_iqr_ms": 0.00012900000000013248,
+    "gpu_mean_ms": 0.013663440573398656,
+    "gpu_ms": 0.013663999999999987,
+    "gpu_noise": 0.008273407627962758,
+    "iqr_ms": 0.0031679943203926086,
+    "mean_ms": 0.08989308651984873,
+    "ms": 0.08787199854850769,
+    "noise": 0.07407438244448729,
+    "processes": [
+     0.08787199854850769
+    ],
+    "sm_ghz": 1.979389721627409,
+    "spread_ms": null
+   },
+   "reset_s": 0.0,
+   "status": "ok"
+  }
+ ],
+ "processes_per_bundle": 1,
+ "reps": 11,
+ "rounds": 501,
+ "run": "20261207T000617Z-251307-afa4d8b1",
+ "samples": [
+  {
+   "gpu_ms": 0.013600000000000024,
+   "kernels": [
+    [
+     "void sample::plan_kernel(Args)",
+     75.32799913883207,
+     88.92799913883209
+    ]
+   ],
+   "member": "m0",
+   "ms": 0.08892799913883209,
+   "ops": [],
+   "position": 0,
+   "process": 0,
+   "rep": 0,
+   "round": 0,
+   "sm_ghz": 1.9793106155778895
+  },
+  {
+   "gpu_ms": 0.013663999999999987,
+   "kernels": [
+    [
+     "void sample::plan_kernel(Args)",
+     75.32799962615968,
+     88.99199962615967
+    ]
+   ],
+   "member": "m0",
+   "ms": 0.08899199962615967,
+   "ops": [],
+   "position": 0,
+   "process": 0,
+   "rep": 1,
+   "round": 0,
+   "sm_ghz": 1.9792250828447617
+  },
+  {
+   "gpu_ms": 0.013599999999999909,
+   "kernels": [
+    [
+     "void sample::plan_kernel(Args)",
+     79.13599833250055,
+     92.73599833250046
+    ]
+   ],
+   "member": "m0",
+   "ms": 0.09273599833250046,
+   "ops": [],
+   "position": 0,
+   "process": 0,
+   "rep": 2,
+   "round": 0,
+   "sm_ghz": 1.979589819995135
+  }
+ ],
+ "seed": 3992024089091532852,
+ "session": "//k:time",
+ "split": {
+  "cell_s": 0.7285962979999994,
+  "other_s": 12.160116156999948,
+  "reset_s": 0.0,
+  "start_s": 0.043198195000002215,
+  "timed_s": 13.084791566000064,
+  "wall_s": 30.552936016999993,
+  "warmup_s": 4.53623380099998
+ },
+ "stopping": "stdrel",
+ "trace": [
+  "cuda"
+ ],
+ "warmup": 10
+}

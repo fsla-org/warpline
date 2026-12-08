@@ -2,18 +2,26 @@
 card's best rates as a run manifest's `floor` part (`run-manifest --rates`), and compared with a measured time (`floor --run`). The
 profile is the checker's usage fixture (`tests/checker/fixtures/usage/`: its source page, line listing, marked source and a details
 page of the counters), the rates a synthetic card's and the H100's (the shipped card, and `tests/run_floor/h100-issue-rows.card.json`,
-the shipped card with the issue rows its probes' recording measured). No GPU."""
+the shipped card with the issue rows its probes' recording measured). A KERNEL'S TIME against it is a timing session's output
+(`tests/run_floor/timing/`: a cut of a real one, fsla-devtools' `device_session`'s sample directory, its kernel renamed) and the
+run's floor a real session's (`tests/run_floor/session/`: a priced session's run manifest, its floor part alone, on the H100);
+a priced session's summary is a stub run's (`tests/run_stub.py`). No GPU."""
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_run import call
+from tests.test_run import Run, STUB, call
 from warpline import facts, floor, manifest, session
 
 HERE = Path(__file__).parent
 USAGE = HERE / "checker" / "fixtures" / "usage"
 ISSUE_ROWS = HERE / "run_floor" / "h100-issue-rows.card.json"
+#: a timing session's output (its sample directory) and a priced session's directory, cut from real ones
+TIMING = HERE / "run_floor" / "timing"
+SESSION = HERE / "run_floor" / "session"
 PLACE = "sample::usage_kernel(Params)"
 #: the tests' card: an SM's own streams a cycle an SM, the device's a nanosecond (its 4 SMs at once: a launch on 2 of them
 #: reads at half the rate, the pricing primitive's)
@@ -162,6 +170,112 @@ class Judged(Written):
         code, _, err = call(["floor", "--rates", self.card(), "--clock", "1.0"])
         self.assertEqual(code, 2)
         self.assertIn("give the kernel's work (or --run)", err)
+
+
+class Timed(unittest.TestCase):
+    """A KERNEL'S TIME from a timing session's output (`floor.timed`), and the run's floor's test over it (`floor --run --timing
+    --factor [--owed]`), at the real session's floor."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def timing(self, **pooled) -> Path:
+        """The fixture's session with its member's `pooled` fields replaced (and dropped where None), as a sample directory."""
+        doc = json.loads((TIMING / floor.TIMING_FILE).read_text())
+        mine = doc["members"][0]["pooled"]
+        for k, v in pooled.items():
+            if v is None:
+                mine.pop(k, None)
+            else:
+                mine[k] = v
+        out = self.tmp / "timing"
+        out.mkdir(exist_ok=True)
+        (out / floor.TIMING_FILE).write_text(json.dumps(doc))
+        return out
+
+    def test_a_sessions_one_member_its_median_gpu_time_and_the_clock_its_calls_ran_at(self):
+        got = floor.timed(str(TIMING))
+        self.assertAlmostEqual(got["ns"], 13664.0, places=3)
+        self.assertAlmostEqual(got["clock_ghz"], 1.979389721627409)
+        self.assertEqual((got["member"], got["run"]), ("//k:time_entry", "20261207T000617Z-251307-afa4d8b1"))
+        self.assertEqual(floor.timed(str(TIMING / floor.TIMING_FILE)), got)            # the directory or its record
+        #: calls that read no clock: the clock reader's readings before and after, their mean
+        self.assertAlmostEqual(floor.timed(str(self.timing(sm_ghz=None)))["clock_ghz"], (1.9800008395188449 + 1.9799921909154845) / 2)
+
+    def test_what_is_no_kernels_time_is_refused_by_name(self):
+        doc = json.loads((TIMING / floor.TIMING_FILE).read_text())
+        member = doc["members"][0]
+        for bad, said in (({**doc, "members": [member, member]}, "timed 2 members"),
+                          ({**doc, "members": [{**member, "status": "failed", "error": "e"}]}, "failed: e"),
+                          ({**doc, "members": [{**member, "pooled": {**member["pooled"], "gpu_ms": None}}]}, "no GPU time"),
+                          ({**doc, "clock": {}, "members": [{**member, "pooled": {**member["pooled"], "sm_ghz": None}}]},
+                           "read no SM clock"),
+                          ({"run": "r"}, "holds its `members`")):
+            path = self.tmp / "bad.json"
+            path.write_text(json.dumps(bad))
+            with self.assertRaisesRegex(floor.FloorError, said):
+                floor.timed(str(path))
+        with self.assertRaisesRegex(floor.FloorError, "not a timing session's output"):
+            floor.timed(str(self.tmp))
+
+    def test_the_time_against_the_runs_floor_printed_pass_or_fail_and_owed(self):
+        base = ["floor", "--run", str(SESSION), "--rates", "h100-80gb-hbm3", "--factor", "1.15"]
+        #: the fixture's time (another kernel's, 13.7 us) is under this run's floor: refused, whatever is owed
+        code, out, _ = call([*base, "--timing", str(TIMING)])
+        self.assertEqual(code, 1)
+        self.assertIn("TIME UNDER THE FLOOR: 13664.0 ns", out)
+        self.assertIn("the rates or the run's counts are wrong", out)
+        self.assertEqual(call([*base, "--timing", str(TIMING), "--owed", "why"])[0], 1)
+        #: the session's own kernel's time, about 4x its run's floor at the clock its calls ran at
+        carry = self.timing(gpu_ms=0.35674, sm_ghz=1.9775)
+        code, out, _ = call([*base, "--timing", str(carry)])
+        self.assertEqual(code, 1)
+        for said in ("the run's floor on NVIDIA H100 80GB HBM3 (128 SMs) at the SM clock 1.978 GHz", "BINDS",
+                     "the run's floor: ", "(issue binds)", "x the run's floor (stalls and missed overlap)", "by region",
+                     "supply.table", "the timed session: //k:time_entry, run 20261207T000617Z-251307-afa4d8b1",
+                     "TIME OVER THE BOUND: 356740.0 ns = 4."):
+            self.assertIn(said, out)
+        code, out, _ = call([*base, "--timing", str(carry), "--owed", "the carry is restored as it was"])
+        self.assertEqual(code, 0)
+        self.assertIn("owed: TIME OVER THE BOUND", out)
+        self.assertIn("the carry is restored as it was", out)
+        wide = ["floor", "--run", str(SESSION), "--rates", "h100-80gb-hbm3", "--factor", "5", "--timing", str(carry)]
+        code, out, _ = call(wide)
+        self.assertEqual(code, 0)
+        self.assertIn("time within the bound", out)
+        code, out, _ = call([*wide, "--owed", "why"])
+        self.assertEqual(code, 1)
+        self.assertIn("OWED BOUND MET", out)
+        code, out, _ = call([*wide, "--json"])
+        self.assertEqual((code, json.loads(out)["verdict"]["passes"]), (0, True))
+        code, _, err = call(["floor", "--run", str(SESSION), "--rates", "h100-80gb-hbm3", "--timing", str(carry), "--owed", "w"])
+        self.assertEqual(code, 2)
+        self.assertIn("--owed judges a time within --factor", err)
+        code, _, err = call([*base, "--timing", str(carry), "--time", "5"])
+        self.assertEqual(code, 2)
+        self.assertIn("--timing gives the time and its clock", err)
+
+
+class PricedSession(Run):
+    def test_a_priced_sessions_summary_holds_its_runs_floor_and_regions(self):
+        os.environ.update({"STUB_NCU_DETAILS": str(USAGE / "details.csv"), "STUB_NCU_SOURCE0": str(USAGE / "source.csv")})
+        card = self.tmp / "card.json"
+        card.write_text(json.dumps(CARD))
+        spec = self.tmp / "counters.spec.json"
+        spec.write_text(json.dumps({"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters",
+                                    "command": [sys.executable, str(STUB), "task"], "profile": ["SourceCounters"],
+                                    "lines": str(USAGE / "kernel.lines"), "source_root": str(USAGE), "launch": 0,
+                                    "rates": str(card), "unit": {"name": "window", "count": 2}}))
+        code, out, err = call(["session", str(spec), "-o", str(self.out)])
+        self.assertEqual(code, 0, err)
+        summary = (self.out / session.SUMMARY_FILE).read_text()
+        self.assertIn(summary, out)
+        self.assertIn("1 rep(s) under profile (SourceCounters; ", summary)
+        self.assertIn("the run's floor:\n  the run's floor on test card (2 SMs) at the SM clock 1.5 GHz", summary)
+        self.assertIn("(tensor m64n64k16 bf16.f32 binds)", summary)
+        self.assertIn("by region", summary)
+        self.assertIn("fold", summary)
+        self.assertNotIn("stamps (", summary)
 
 
 class Cards(unittest.TestCase):

@@ -28,9 +28,10 @@ that floor reads, `warpline.floor.run_metrics`: the counted streams' metrics, th
 unit of work and how many the launch holds, the instructions counted a unit) and `conditions` (what the caller ran the reps
 under: a flush, a clock, a warm-up; recorded, never interpreted).
 
-THE SESSION'S DIRECTORY `DIR`: the run (its records, the profiler's pages, `run.manifest.json`) and `session.json`
+THE SESSION'S DIRECTORY `DIR`: the run (its records, the profiler's pages, `run.manifest.json`), `session.json`
 (`warpline-session-dir/2`: the kernel, the place, the name, `plain`, the reps, the instruments, the conditions, and the records
-and sampled pages by their paths in `DIR`). A failed run fails the session.
+and sampled pages by their paths in `DIR`) and `summary.txt`, THE SESSION'S SUMMARY (`summary`), which the session also prints
+when it finishes. A failed run fails the session.
 
 THE OVERLAP'S DIRECTORY `OUT`: `set.manifest.json` (the recorder's variant set, a variant a session, its paths relative to
 `OUT`, under the sessions' one `kernel`), `sessions.json` (every session's name, place, instruments and conditions) and what the
@@ -51,6 +52,8 @@ FORMAT = "warpline-session/3"
 #: a session's own record of itself in its directory
 DIR_FORMAT = "warpline-session-dir/2"
 SESSION_FILE = "session.json"
+#: the session's summary in its directory, the text it prints when it finishes
+SUMMARY_FILE = "summary.txt"
 #: where the overlap writes the variant set's manifest and the sessions' conditions
 SET_MANIFEST = "set.manifest.json"
 SESSIONS_FILE = "sessions.json"
@@ -170,6 +173,28 @@ def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -
            "records": [os.path.relpath(r, where) for r in records], "samples": [os.path.relpath(p, where) for p in samples]}
     (where / SESSION_FILE).write_text(json.dumps(doc, indent=1) + "\n")
     return where, doc
+
+
+def summary(doc: dict, sections: list[tuple[str, list[str]]]) -> str:
+    """THE SESSION'S SUMMARY (docs/guides/run-layer.md#a-session), whatever its instruments: its kernel, its build's place, its
+    reps and instruments and the conditions it ran under (its `session.json`, `doc`), then each SECTION the modules and the
+    floor give it (`(title, lines)`: the stamps' launch and phases, the sampled launch, the run's floor and its regions), each
+    as its own code computes it; a section with no lines is left out, never printed empty."""
+    instruments = doc["instruments"]
+    used = (["stamps"] if instruments.get("stamps") else []) + \
+           ([f"profile ({'; '.join(instruments['profile'])})"] if instruments.get("profile") else [])
+    conditions = dict(doc.get("conditions") or {})
+    clock = conditions.pop("clock_mhz", None)
+    said = [f"the SM clock locked at {clock} MHz" if clock else "the card's own SM clock"]
+    said += [f"{k} {v}" for k, v in sorted(conditions.items()) if v is not None]
+    out = [f"session {doc['name']}: kernel {doc['kernel']}",
+           f"  build: {doc['place']}" + (" (plain)" if doc.get("plain") else ""),
+           f"  {doc['reps']} rep(s) under {', '.join(used) or 'no instrument'}",
+           f"  conditions: {'; '.join(said)}"]
+    for title, lines in sections:
+        if lines:
+            out += ["", f"{title}:"] + [f"  {line}" for line in lines]
+    return "\n".join(out) + "\n"
 
 
 def read_session(directory: str) -> dict:

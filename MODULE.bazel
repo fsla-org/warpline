@@ -64,8 +64,7 @@ pinned(
 )
 
 #: FSLA-DEVTOOLS' ENVIRONMENT, from the same dev dependency: no locked package (`toolchain/requirements.lock` is empty), the standard
-#: library and fsla_devtools on rules_python's interpreter -- what the store step runs on (`//probes/record:h100.store`) and
-#: `warpline_floor_test`'s reader of the store where warpline's own graph declares one
+#: library and fsla_devtools on rules_python's interpreter -- what the store step runs on (`//probes/record:h100.store`)
 environment.python(
     name = "warpline_env",
     interpreter = "@python_3_14_x86_64-unknown-linux-gnu//:python",
