@@ -163,9 +163,12 @@ With `--rates CARD` (`--clock GHZ` and `--grid CTAS` where the profile counted n
 manifest holds THE RUN'S FLOOR, `figures/floor`: what the launch executed (its source page's instructions by class, its MMAs, its
 shared wavefronts and L2 sectors, by region with `--lines`; its counters' HBM, L2 and shared bytes where the profile collected
 them) priced at the card's best rates, each stream's cycles and the binding one ([the floor](../specs/floor/floor.md#the-runs-floor)).
-`python -m warpline floor --run <run manifest | session directory> --rates CARD [--time NS --clock GHZ | --stored FILE | --stamped
-MANIFEST] [--factor F] [--json]` prices it again at the time's clock and prints each stream's usage, rate and cycles, the binding
-row, the time over the floor (stalls and missed overlap), the warp instructions a unit of work by class and each region's floor.
+`python -m warpline floor --run <run manifest | session directory> --rates CARD [--time NS --clock GHZ | --timing TIMING |
+--stamped MANIFEST] [--factor F [--owed WHY]] [--json]` prices it again at the time's clock and prints each stream's usage, rate
+and cycles, the binding row, the time over the floor (stalls and missed overlap), the warp instructions a unit of work by class and
+each region's floor; `--timing` is a timing session's output (fsla-devtools' `device_session`'s sample directory: its median GPU
+time and the clock it ran at), and `--factor` judges the time within it, exit 1 where it is not ([a kernel's
+time](../specs/floor/floor.md#a-kernels-time)).
 
 `python -m warpline compare <manifest> [<manifest> ...] --declare FILE [--declare FILE ...]` judges manifests, a binary's and its
 kernels' runs, against the project's declarations (exit 1 on a refusal) ([the manifest](../specs/checker/manifest.md#the-checkers-in-the-declarations)).
@@ -193,16 +196,16 @@ floor's, `floor --bound`) is judged with the project's own `"coverage": true` an
     python -m warpline set      <manifest.json> [--cost PCT] [--merge-unchecked] [-o merged.json] [--json]
                                                          variants the user promises are one kernel: the promise (each
                                                          launch against the plain one's), the merge, the segment overlay
-    python -m warpline floor    <work.json|module:function> --rates <rates.json|device> --clock GHZ|--stored TIME.json
+    python -m warpline floor    <work.json|module:function> --rates <rates.json|device> --clock GHZ|--timing TIMING
                                 [--param NAME=VALUE]... [--json] [--bound out.json --factor F [--tolerance T]]
                                 [--time NS --factor F] [--owed WHY]
                                                          a kernel's floor by phase, the stream that binds and the counters
-                                                         it expects; the bounds; a time (measured, or stored) judged,
+                                                         it expects; the bounds; a time (measured, or timed) judged,
                                                          an owed bound passing only while the time is over it
     python -m warpline floor    --run <run.manifest.json|session dir> --rates <rates.json|device>
-                                [--time NS --clock GHZ | --stored TIME.json | --stamped MANIFEST] [--factor F] [--json]
+                                [--time NS --clock GHZ | --timing TIMING | --stamped MANIFEST] [--factor F [--owed WHY]] [--json]
                                                          THE RUN'S FLOOR: what a launch executed at the card's best
-                                                         rates, the binding stream, the time over it
+                                                         rates, the binding stream, the time over it, judged
 
 `check`, `rates`, `merge` and `set` print findings grouped by kind with a count and the worst case; `--all`
 prints every one (`--json` is unchanged). `rates` prints a line a role, not a line a lane, unless `--all`.

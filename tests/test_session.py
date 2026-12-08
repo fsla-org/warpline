@@ -85,6 +85,17 @@ class Session(Written):
         self.assertEqual(made["records"], ["records/p0.record.json", "records/p1.record.json"])
         self.assertEqual(made["instruments"], {"stamps": True, "profile": []})
         self.assertIn("session.json", out)
+        #: its summary, printed and kept: the build and what it ran under, the stamps' launch and phases over both records
+        summary = (self.out / session.SUMMARY_FILE).read_text()
+        self.assertIn(summary, out)
+        self.assertIn(f"session coarse: kernel {KERNEL}", summary)
+        self.assertIn(f"build: {PLACE}", summary)
+        self.assertIn("2 rep(s) under stamps", summary)
+        self.assertIn("conditions: the card's own SM clock; flush l2", summary)
+        self.assertIn("stamps (the median over the records):", summary)
+        self.assertIn("the median of 2 of 2 record(s)", summary)
+        self.assertNotIn("samples:", summary)                                    # nothing sampled: no section
+        self.assertNotIn("the run's floor", summary)
 
     def test_a_failed_run_fails_the_session(self):
         doc = spec("bad", command=[sys.executable, str(STUB), "task", "--exit", "3"], stamps=True)
@@ -115,6 +126,16 @@ class Overlap(Written):
         self.assertEqual({s["name"]: s["conditions"] for s in held["sessions"]}, {"plain": {}, "coarse": {"cache": "profiler"}})
         self.assertTrue((self.out / "set.txt").is_file())                          # the recorder merged the set
         self.assertIn("set.txt", out)
+        #: each session's summary holds what it has: the plain one its sampled launch alone, the coarse one its stamps too
+        plain_said = (plain / session.SUMMARY_FILE).read_text()
+        self.assertIn("(plain)", plain_said)
+        self.assertIn("samples:\n  launch: ", plain_said)
+        self.assertIn("from 2 launch(es) of samples", plain_said)
+        self.assertNotIn("stamps (", plain_said)
+        coarse_said = (coarse / session.SUMMARY_FILE).read_text()
+        self.assertIn("stamps (the median over the records):", coarse_said)
+        self.assertIn("samples:", coarse_said)
+        self.assertIn("cache profiler", coarse_said)
 
     def test_builds_of_one_kernel_at_places_that_differ_in_their_stamp_level_compose(self):
         os.environ["STUB_NCU_RAW0"] = os.environ["STUB_NCU_RAW1"] = samples(str(self.tmp / "raw.csv"), P)

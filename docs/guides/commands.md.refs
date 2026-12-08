@@ -5,6 +5,7 @@
 {"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "c627aa0b0ac6fcbe", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "ad620e4937cd5b0d", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
+{"pinned_at": "727888bb7ef8", "reviewed": true, "sha256": "897d119ac1b0212b", "target": "docs/specs/floor/floor.md#a-kernels-time"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "70454d82a8c77c1f", "target": "docs/specs/floor/floor.md#the-runs-floor"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/record/format.md"}
 {"pinned_at": "c83dafe8d663", "reviewed": true, "sha256": "873c5b2a62927e55", "target": "docs/specs/record/sampling.md#the-segment-overlay"}

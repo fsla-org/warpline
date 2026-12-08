@@ -761,20 +761,25 @@ class Verb(unittest.TestCase):
             self.assertEqual(code, 2)
             self.assertIn("--time needs --factor", err)
 
-    def test_a_stored_time_is_judged_at_the_clock_it_ran_at_and_an_owed_bound_is_a_strict_expected_failure(self):
+    def test_a_timed_sessions_time_is_judged_at_the_clock_it_ran_at_and_an_owed_bound_is_a_strict_expected_failure(self):
         with tempfile.TemporaryDirectory() as d:
-            work, rates, stored = Path(d) / "w.json", Path(d) / "r.json", Path(d) / "t.json"
+            work, rates, timed = Path(d) / "w.json", Path(d) / "r.json", Path(d) / "timing"
             work.write_text(json.dumps(WORK))
             rates.write_text(json.dumps(RATES))
-            base = ("floor", str(work), "--rates", str(rates), "--param", "n=1000", "--stored", str(stored), "--factor", "1.3")
+            timed.mkdir()
+            base = ("floor", str(work), "--rates", str(rates), "--param", "n=1000", "--timing", str(timed), "--factor", "1.3")
 
             def at(ns):
-                stored.write_text(json.dumps({"ns": ns, "clock_ghz": 2.0, "run": "r1", "member": "m"}))
+                #: a timing session's output (fsla-devtools' `device_session`): its one member's median GPU time and the
+                #: median SM clock of its calls
+                (timed / "session.json").write_text(json.dumps({
+                    "run": "r1", "clock": {"before": 1.9, "after": 2.1},
+                    "members": [{"owner": "m", "status": "ok", "pooled": {"gpu_ms": ns / 1e6, "sm_ghz": 2.0}}]}))
 
             at(9000)                                                                  # the floor at 2 GHz: 8000 ns
             code, out, _ = self.call(*base)
             self.assertEqual(code, 0)
-            self.assertIn("the stored time: m, run r1", out)
+            self.assertIn("the timed session: m, run r1", out)
             self.assertIn("time within the bound: 9000.0 ns = 1.125x the floor (8000.0 ns at 2 GHz", out)
             code, out, _ = self.call(*base, "--owed", "the kernel is restored as it was")
             self.assertEqual(code, 1)                                                 # met: the owed mark goes
@@ -792,15 +797,15 @@ class Verb(unittest.TestCase):
             self.assertIn("TIME UNDER THE FLOOR", out)
             code, _, err = self.call(*base, "--time", "9000")
             self.assertEqual(code, 2)
-            self.assertIn("--stored gives the time and its clock", err)
+            self.assertIn("--timing gives the time and its clock", err)
             code, _, err = self.call("floor", str(work), "--rates", str(rates), "--clock", "2.0", "--param", "n=1000",
                                      "--owed", "why")
             self.assertEqual(code, 2)
             self.assertIn("--owed judges a time", err)
-            stored.write_text(json.dumps({"ns": 9000}))
+            (timed / "session.json").write_text(json.dumps({"run": "r1", "members": []}))
             code, _, err = self.call(*base)
             self.assertEqual(code, 2)
-            self.assertIn("a stored time is a JSON object with `ns` and `clock_ghz`", err)
+            self.assertIn("the session timed 0 members", err)
 
 if __name__ == "__main__":
     unittest.main()

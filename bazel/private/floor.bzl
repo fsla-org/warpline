@@ -4,12 +4,15 @@ called with the descriptor and the cell) at a card's rates, written as the bound
 expects within its band, and every stamped run within its tolerance of its plain twin. A project's gate is floor, then bound, then check, with no number copied by hand. Its default output
 is the declarations file (`<name>.json`); the output group `floor` holds the floor's text (`<name>.floor.txt`).
 
-`warpline_floor_test`: a kernel's STORED TIME against its floor, a test: the newest sample of the kernel's `:time` record in the
-workspace's pinned data (`bazel/stored_time.py`, read on the workspace's environment through fsla-devtools' store reader), its
-time judged by `warpline floor --stored` within the project's factor of the floor at the clock it ran at, and not under it; an
-OWED bound (`owed`) is a strict expected failure, passing while the time is over the bound and failing once it is within."""
+`warpline_floor_test`: a kernel's TIME against its floor, a test over BUILD OUTPUTS alone: the timing session's output (`time`,
+fsla-devtools' `device_session`'s sample directory: its one member's median GPU time and the SM clock its calls ran at,
+`floor.timed`), judged by `warpline floor --timing` within the project's factor of its work function's floor at that clock, and
+not under it. `warpline_run_floor_test`: the same time against THE RUN'S FLOOR of a priced session (`run`, a `warpline_session`
+with `rates`: what its launch executed at the card's best rates), `warpline floor --run --timing`, which prints the time, the
+floor, the ratio, the binding stream and each region's floor, pass or fail. In both an OWED bound (`owed`) is a strict expected
+failure, passing while the time is over the bound and failing once it is within. A test that depends on a device action is
+incompatible, so skipped, where no platform serves the device: it judges the tree where a GPU is served, and reads no store."""
 
-load("@fsla_devtools//bazel:defs.bzl", "VENV_ATTR", "environment")
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
 
 def _floor_bound_impl(ctx):
@@ -108,72 +111,24 @@ def warpline_floor_bound(name, work = None, work_function = None, deps = [], **k
         **kwargs
     )
 
-def _stored_time_impl(ctx):
-    #: the records' files, listed: the reader finds the record of `record` among them by its label (fsla-devtools' store)
-    listing = ctx.actions.args()
-    listing.set_param_file_format("multiline")
-    listing.add_all(ctx.files.records)
-    listed = ctx.actions.declare_file(ctx.label.name + ".files")
-    ctx.actions.write(listed, listing)
-    out = ctx.actions.declare_file(ctx.label.name + ".json")
-    env = environment(ctx)
-    args = ctx.actions.args()
-    args.add_all(["-I", ctx.file._tool, "--record", ctx.attr.record, "--files", listed, "--out", out])
-    ctx.actions.run(
-        executable = env.tool,
-        arguments = [args],
-        inputs = [ctx.file._tool, listed, env.key] + ctx.files.records,
-        outputs = [out],
-        mnemonic = "WarplineStoredTime",
-        progress_message = "Reading %{label}'s newest stored time",
-    )
-    return [DefaultInfo(files = depset([out]))]
+def _output_impl(ctx):
+    files = ctx.attr.src[DefaultInfo].files.to_list()
+    kept = files if len(files) == 1 else [f for f in files if f.is_directory]
+    if len(kept) != 1:
+        fail("%s: %s gives %d files and %d directories: a time or a run is one file or one directory (a timing session's " %
+             (ctx.label, ctx.attr.src.label, len(files), len(kept)) + "sample directory, a session's kept directory)")
+    return [DefaultInfo(files = depset(kept))]
 
-_stored_time = rule(
-    implementation = _stored_time_impl,
-    attrs = {
-        "record": attr.string(mandatory = True, doc = "the record's label: the kernel's `:time`, `@<workspace>//<package>:time`"),
-        "records": attr.label(mandatory = True, allow_files = True, doc = "the pinned data's records' files"),
-        "venv": VENV_ATTR,
-        "_tool": attr.label(default = Label("//bazel:stored_time.py"), allow_single_file = True),
-    },
-    doc = "A kernel's time from the newest stored sample of its `:time` record (`bazel/stored_time.py`): the session's one " +
-          "member's median and the clock it ran at, `<name>.json`. A record the data does not hold is refused by name.",
+#: THE OUTPUT A FLOOR'S TEST READS: a target's one file, or its one directory (a timing session's sample directory; a
+#: `warpline_session`'s kept directory beside its JSON), so the test's argument names it
+_output = rule(
+    implementation = _output_impl,
+    attrs = {"src": attr.label(mandatory = True, allow_files = True,
+                               doc = "the target: a timing session's action, a session, a run manifest, a file")},
 )
 
-def warpline_floor_test(name, work_function, record, records, venv, rates, factor, parameters = None, descriptor = None,
-                        deps = [], owed = None, **kwargs):
-    """A kernel's stored time against its floor: `<name>.time` reads the record's newest sample (`<name>.time.json`), and the
-    test `<name>` judges it (`warpline floor --stored`).
-
-    Args:
-      name: the test.
-      work_function: the kernel's work function, `module.path:function`, imported from `deps`.
-      record: the label of the kernel's `:time` record in the store (`@<workspace>//<package>:time`).
-      records: the pinned data's records' files (a workspace's `environment.data` repository's `:records`).
-      venv: the workspace's environment (fsla-devtools' `VENV`), which reads the store.
-      rates: the card's facts and rates (`@warpline//:warpline/facts/cards/<device>.json`).
-      factor: the project's factor over the floor (`1.15`).
-      parameters: the cell, a JSON file: the work function's second argument.
-      descriptor: the kernel's descriptor, a JSON file: its first (none: `{}`).
-      deps: the py_library targets the work function's module is in.
-      owed: why the kernel is known to be over its bound: the test then passes while it is over and fails once it is within
-        (`--owed`), so a kernel that meets its bound removes the mark.
-      **kwargs: passed to the test (`size`, `tags`).
-    """
-    _stored_time(
-        name = name + ".time",
-        record = record,
-        records = records,
-        venv = venv,
-        tags = kwargs.get("tags", []),
-    )
-    data = [":%s.time" % name, rates] + [f for f in (parameters, descriptor) if f]
-    args = ["floor", work_function, "--rates", "$(rootpath %s)" % rates, "--stored", "$(rootpath :%s.time)" % name,
-            "--factor", factor]
-    args += ["--parameters", "$(rootpath %s)" % parameters] if parameters else []
-    args += ["--descriptor", "$(rootpath %s)" % descriptor] if descriptor else []
-    args += ["--owed", "'%s'" % owed.replace("'", "")] if owed else []
+def _floor_py_test(name, args, data, deps, owed, **kwargs):
+    args = args + (["--owed", "'%s'" % owed.replace("'", "")] if owed else [])
     py_test(
         name = name,
         srcs = [Label("//:warpline/checker/__main__.py")],
@@ -183,3 +138,50 @@ def warpline_floor_test(name, work_function, record, records, venv, rates, facto
         deps = [Label("//:checker")] + deps,
         **kwargs
     )
+
+def warpline_floor_test(name, work_function, time, rates, factor, parameters = None, descriptor = None, deps = [], owed = None,
+                        **kwargs):
+    """A kernel's time against its floor: the test `<name>` judges the timing session's output `time` (`<name>.time`, its one
+    file or directory) against the work function's floor at the clock it ran at (`warpline floor --timing`).
+
+    Args:
+      name: the test.
+      work_function: the kernel's work function, `module.path:function`, imported from `deps`.
+      time: the kernel's timing session's output: the label of fsla-devtools' `device_session` action whose output is its sample
+        directory (a split session's `<name>.measured`). A device action: where no platform serves it, the test is skipped.
+      rates: the card's facts and rates (`@warpline//:warpline/facts/cards/<device>.json`).
+      factor: the project's factor over the floor (`1.15`).
+      parameters: the cell, a JSON file: the work function's second argument.
+      descriptor: the kernel's descriptor, a JSON file: its first (none: `{}`).
+      deps: the py_library targets the work function's module is in.
+      owed: why the kernel is known to be over its bound: the test then passes while it is over and fails once it is within
+        (`--owed`), so a kernel that meets its bound removes the mark.
+      **kwargs: passed to the test (`size`, `tags`).
+    """
+    _output(name = name + ".time", src = time, tags = kwargs.get("tags", []))
+    args = ["floor", work_function, "--rates", "$(rootpath %s)" % rates, "--timing", "$(rootpath :%s.time)" % name,
+            "--factor", factor]
+    args += ["--parameters", "$(rootpath %s)" % parameters] if parameters else []
+    args += ["--descriptor", "$(rootpath %s)" % descriptor] if descriptor else []
+    _floor_py_test(name, args, [":%s.time" % name, rates] + [f for f in (parameters, descriptor) if f], deps, owed, **kwargs)
+
+def warpline_run_floor_test(name, time, run, rates, factor, owed = None, **kwargs):
+    """A kernel's time against THE RUN'S FLOOR: the test `<name>` judges the timing session's output `time` against the run's
+    floor of the session `run` (its run manifest's `floor` part, priced again at the clock the time ran at), within `factor` and
+    not under it (`warpline floor --run --timing`), and prints the time, the floor, the ratio, the binding stream and each
+    region's floor, pass or fail.
+
+    Args:
+      name: the test.
+      time: the kernel's timing session's output, as `warpline_floor_test`'s (`<name>.time`).
+      run: a priced session (`warpline_session` with `rates`: its kept directory, `<name>.run`), or a run manifest with a `floor`.
+      rates: the card's facts and rates, the session's own (`@warpline//:warpline/facts/cards/<device>.json`).
+      factor: the project's factor over the run's floor.
+      owed: why the kernel is known to be over its bound (`--owed`): the test passes while it is over and fails once within.
+      **kwargs: passed to the test (`size`, `tags`).
+    """
+    _output(name = name + ".time", src = time, tags = kwargs.get("tags", []))
+    _output(name = name + ".run", src = run, tags = kwargs.get("tags", []))
+    args = ["floor", "--run", "$(rootpath :%s.run)" % name, "--rates", "$(rootpath %s)" % rates,
+            "--timing", "$(rootpath :%s.time)" % name, "--factor", factor]
+    _floor_py_test(name, args, [":%s.time" % name, ":%s.run" % name, rates], [], owed, **kwargs)

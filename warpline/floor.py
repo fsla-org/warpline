@@ -830,32 +830,99 @@ def _result(work: Work, rates: Rates, values, sms: int, clock_ghz: float, phases
 
 # ------------------------------------------------------------------------------------------------ the bound
 
-def judge_time(result: Result, ns: float, factor: float) -> tuple[bool, str]:
-    """A MEASURED TIME against the floor: a launch's time `ns` (a plain run's, timed at the clock the floor was asked at) within
-    `factor` of the launch's floor and not under it (a time under its floor refutes the rates or the work declared). The verdict
-    and its line, the ratio and the binding row named."""
+def _verdict(ns: float, floor_ns: float, clock_ghz: float, binding: str | None, factor: float, of: str,
+             wrong: str) -> tuple[bool, str]:
+    """A MEASURED TIME `ns` against a floor `floor_ns` (`of` names it) at the clock it was priced at: within `factor` of it and
+    not under it (a time under its floor refutes `wrong`). The verdict and its line, the ratio and the binding row named."""
     if ns <= 0 or factor < 1:
         raise FloorError(f"a time is a positive number of nanoseconds and the factor at least 1 (got {ns}, {factor})")
-    ratio = ns / result.ns
-    binding = result.binding.label if result.binding else "none"
-    where = f"{ns:.1f} ns = {ratio:.3f}x the floor ({result.ns:.1f} ns at {result.clock_ghz:g} GHz, bound by {binding})"
-    if ns < result.ns:
-        return False, f"TIME UNDER THE FLOOR: {where}: the rates or the work declared are wrong"
+    if floor_ns <= 0:
+        raise FloorError(f"{of} is 0 ns: no stream prices what it holds, and no time is judged against it")
+    ratio = ns / floor_ns
+    where = f"{ns:.1f} ns = {ratio:.3f}x {of} ({floor_ns:.1f} ns at {clock_ghz:g} GHz, bound by {binding or 'none'})"
+    if ns < floor_ns:
+        return False, f"TIME UNDER THE FLOOR: {where}: {wrong} are wrong"
     if ratio > factor:
         return False, f"TIME OVER THE BOUND: {where}, over {factor:g}x"
     return True, f"time within the bound: {where}, at most {factor:g}x"
 
 
-def judge_owed(result: Result, ns: float, factor: float, why: str) -> tuple[bool, str]:
+def _owed(verdict: tuple[bool, str], under: bool, why: str) -> tuple[bool, str]:
     """An OWED BOUND, a strict expected failure: the kernel is known to be over its bound (`why`), so a time over it passes and
-    a time within it FAILS -- the kernel has met its bound and the owed mark is removed. A time under the floor fails as
-    `judge_time`'s does."""
-    within, line = judge_time(result, ns, factor)
+    a time within it FAILS -- the kernel has met its bound and the owed mark is removed. A time under the floor (`under`) fails
+    as the verdict does."""
+    within, line = verdict
     if within:
         return False, f"OWED BOUND MET: {line}: the kernel is owed its bound no longer ({why}): remove the owed mark"
-    if ns < result.ns:
+    if under:
         return False, line
     return True, f"owed: {line}, as recorded ({why})"
+
+
+def judge_time(result: Result, ns: float, factor: float) -> tuple[bool, str]:
+    """A MEASURED TIME against the floor: a launch's time `ns` (a plain run's, timed at the clock the floor was asked at) within
+    `factor` of the launch's floor and not under it (a time under its floor refutes the rates or the work declared). The verdict
+    and its line, the ratio and the binding row named."""
+    return _verdict(ns, result.ns, result.clock_ghz, result.binding.label if result.binding else None, factor, "the floor",
+                    "the rates or the work declared")
+
+
+def judge_owed(result: Result, ns: float, factor: float, why: str) -> tuple[bool, str]:
+    """An OWED BOUND on the floor (`_owed`): a time over it passes, a time within it fails, a time under the floor fails."""
+    return _owed(judge_time(result, ns, factor), ns < result.ns, why)
+
+
+def judge_run_time(data: dict, factor: float, owed: str | None = None) -> tuple[bool, str]:
+    """A MEASURED TIME against THE RUN'S FLOOR (`judge_run`'s data, with its `measured` time, priced at that time's clock):
+    within `factor` of it and not under it (under it refutes the rates or the run's counts), or, `owed` (the reason the kernel is
+    known to be over it), an owed bound (`_owed`). The verdict and its line."""
+    if "measured" not in data:
+        raise FloorError("the run's floor judges a time: give one (a timing session's output, --time with --clock, --stamped)")
+    ns = data["measured"]["ns"]
+    verdict = _verdict(ns, data["ns"], data["clock_ghz"], data["binding"], factor, "the run's floor",
+                       "the rates or the run's counts")
+    return verdict if owed is None else _owed(verdict, ns < data["ns"], owed)
+
+
+# ------------------------------------------------------------------------------------------------ a timing session's time
+
+#: THE RECORD A TIMING SESSION WRITES into its sample directory (fsla-devtools' `device_session`, its action's output)
+TIMING_FILE = "session.json"
+
+
+def timed(path: str) -> dict:
+    """A KERNEL'S TIME, read from a TIMING SESSION'S OUTPUT (docs/specs/floor/floor.md#a-kernels-time): the sample directory
+    fsla-devtools' `device_session` writes as its action's output, or the `session.json` in it -- a build output, never a
+    store's. The session's one member's median GPU time over its timed calls (its `pooled` `gpu_ms`, the stopwatch's device
+    time of its kernels), in nanoseconds, and the SM clock it ran at, GHz: the median of its timed calls' own clocks (`pooled`
+    `sm_ghz`), or, where its calls read none, the mean of the session's clock readings before and after. `{"ns", "clock_ghz",
+    "run", "member"}`. Refused by name: a session of other than one member, a failed member, one that traced nothing
+    (`trace = []`: no GPU time), one that read no clock."""
+    given = Path(path)
+    file = given / TIMING_FILE if given.is_dir() else given
+    try:
+        session = json.loads(file.read_text())
+    except (OSError, ValueError) as e:
+        raise FloorError(f"{path}: not a timing session's output (its sample directory, or its {TIMING_FILE}): {e}") from e
+    if not isinstance(session, dict) or not isinstance(session.get("members"), list):
+        raise FloorError(f"{file}: a timing session's record holds its `members`")
+    members = session["members"]
+    if len(members) != 1:
+        raise FloorError(f"{file}: the session timed {len(members)} members; a kernel's time is one member's")
+    member = members[0]
+    if member.get("status") != "ok":
+        raise FloorError(f"{file}: its member {member.get('owner')} failed: {member.get('error')}")
+    pooled = member.get("pooled") or {}
+    if pooled.get("gpu_ms") is None:
+        raise FloorError(f"{file}: its member holds no GPU time (a session that traced nothing, `trace = []`, has none)")
+    clock = session.get("clock") or {}
+    ghz = pooled.get("sm_ghz")
+    if ghz is None and clock.get("before") and clock.get("after"):
+        ghz = (clock["before"] + clock["after"]) / 2
+    if not ghz:
+        raise FloorError(f"{file}: the session read no SM clock (neither its calls' nor its clock reader's)")
+    return {"ns": float(pooled["gpu_ms"]) * 1e6, "clock_ghz": float(ghz), "run": session.get("run"),
+            "member": member.get("owner")}
 
 
 def declarations(result: Result, kernel: str, factor: float, figure: str = "launch/grid_ns", reason: str = "",

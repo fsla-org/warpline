@@ -2,7 +2,7 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_overlap", "warpline_session")
+load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_floor_test", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel/private:session.bzl", "staged_file")
 load("//bazel/private:stub_session.bzl", "stub_session")
 
@@ -285,16 +285,6 @@ py_test(
     deps = [":checker"],
 )
 
-#: A KERNEL'S STORED TIME (`tests/test_stored_time.py`, `bazel/stored_time.py`): a stored session's median GPU time and its clock,
-#: and its refusals. The store's reader is fsla-devtools', run on a workspace's environment, never here. No GPU.
-py_test(
-    name = "test_stored_time",
-    size = "small",
-    srcs = ["//bazel:stored_time.py", "tests/test_stored_time.py"],
-    imports = ["bazel"],
-    main = "tests/test_stored_time.py",
-)
-
 #: COMPOSING THE WORK (`tests/test_compose.py`, docs/specs/floor/floor.md#composing-the-work): the helpers build the object a hand-written
 #: declaration is (floor.md's examples, the graph's tile as its file and its work function), and refuse as the schema does.
 py_test(
@@ -360,6 +350,43 @@ warpline_floor_bound(
     manifests = [":run_example.stamped.run.manifest.json", ":run_example.profiled.run.manifest.json"],
 ) for test, bound in [("run_manifest_floor_test", ":tile_floor_bound"), ("run_manifest_floor_function_test", ":tile_floor_function_bound")]]
 
+#: A KERNEL'S TIME AGAINST ITS FLOORS IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#a-kernels-time): a timing
+#: session's output (`tests/run_floor/timing/session.json`, a cut of fsla-devtools' `device_session`'s) judged against the tile's
+#: work function's floor (`warpline_floor_test`), and against the run's floor of the checker's usage fixture priced at the H100 with
+#: its issue rows (`warpline_run_floor_test`), within its factor and owed. Build outputs alone: no store, no GPU.
+warpline_floor_test(
+    name = "timed_floor_test",
+    size = "small",
+    factor = "1.3",
+    parameters = "tests/run_floor/tile.cell.json",
+    rates = "//tests/floor:tile.rates.json",
+    time = "tests/run_floor/timing/session.json",
+    work_function = "tile_work:work",
+    deps = [":tile_work"],
+)
+
+genrule(
+    name = "run_floor_example",
+    srcs = ["tests/checker/fixtures/usage/source.csv", "tests/checker/fixtures/usage/details.csv",
+            "tests/run_floor/h100-issue-rows.card.json"],
+    outs = ["run_floor_example.run.manifest.json"],
+    cmd = "$(execpath :cli) run-manifest --profile $(execpath tests/checker/fixtures/usage/source.csv) " +
+          "--profile $(execpath tests/checker/fixtures/usage/details.csv) --place 'sample::usage_kernel(Params)' " +
+          "--rates $(execpath tests/run_floor/h100-issue-rows.card.json) -o $@",
+    tools = [":cli"],
+)
+
+[warpline_run_floor_test(
+    name = name,
+    size = "small",
+    factor = factor,
+    owed = owed,
+    rates = "tests/run_floor/h100-issue-rows.card.json",
+    run = ":run_floor_example",
+    time = "tests/run_floor/timing/session.json",
+) for name, factor, owed in [("run_floor_test", "10", None),
+                             ("run_floor_owed_test", "1.15", "the time is 9x the run's floor, its stalls not yet removed")]]
+
 #: THE PROBES' FACTS LIST (`tests/test_probes.py`, docs/specs/floor/floor.md#the-probes): the list every descriptor answers
 #: (`probes/common/facts.cuh`) is the schema's facts, in its order, and sm_90a's `tensor` answer holds the value step's widths and the
 #: integer step. No GPU, no toolkit.
@@ -389,7 +416,8 @@ py_test(
 
 #: THE SESSION's tests (`tests/test_session.py`, docs/guides/run-layer.md#a-session): `warpline session` over the runner's stub task
 #: and stub profiler: each variant its own run and run manifest, the sampled pages exported, the variant set written and merged by
-#: the recorder, and the spec's refusals. No GPU, no profiler.
+#: the recorder, each session's summary (its build and conditions, its stamps' launch and phases, its sampled launch), and the
+#: spec's refusals. No GPU, no profiler.
 py_test(
     name = "test_session",
     size = "medium",
@@ -404,13 +432,15 @@ py_test(
 #: THE RUN'S FLOOR's tests (`tests/test_run_floor.py`, docs/specs/floor/floor.md#the-runs-floor): what a launch executed, from the
 #: checker's usage fixture (a source page, a line listing, marked sources, the counters), priced into a run manifest's `floor`
 #: part at a synthetic card's and the H100's rates (the shipped card and a test's card with the recording's issue rows), the
-#: time over it (`floor --run`) and a priced session's spec. No GPU.
+#: time over it (`floor --run`), a kernel's time from a timing session's output (`tests/run_floor/timing/`) against a real priced
+#: session's run's floor (`tests/run_floor/session/`), judged and owed, and a priced session's spec and summary. No GPU.
 py_test(
     name = "test_run_floor",
     size = "small",
     srcs = ["tests/test_run_floor.py", "tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py",
             "tests/recorder/helpers.py"],
-    data = glob(["tests/checker/fixtures/usage/**", "tests/run_floor/**"]),
+    data = ["tests/run_stub.py"] + glob(["tests/checker/fixtures/profile_rules/**", "tests/checker/fixtures/usage/**",
+                                         "tests/run_floor/**"]),
     imports = ["tests"],
     main = "tests/test_run_floor.py",
     deps = [":warpline"],

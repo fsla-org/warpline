@@ -1,0 +1,19 @@
+{
+ "error": null,
+ "extra": {},
+ "label": "@ws//k:time",
+ "output": "session.json",
+ "parts": [],
+ "provenance": {
+  "box": "GPU-7982c537-cf46-0fc8-086a-20096a2f165d",
+  "checkouts": {},
+  "host": "localhost",
+  "run": "20261207T000617Z-251307-afa4d8b1"
+ },
+ "run": "20261207T000617Z-251307-afa4d8b1",
+ "semantics": {
+  "session": "//k:time"
+ },
+ "timing": true,
+ "unless_stored": false
+}

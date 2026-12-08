@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import statistics
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 from .. import command
 from ..manifest import InputError, RunPart
 from ..run import Collected, Started, Takes
-from . import bound, check, merge, perfetto, query, rates, reader, sampling, summary, variants, window
+from . import bound, check, launch, merge, perfetto, query, rates, reader, sampling, segments, summary, variants, window
 from .record import RecordError, dump, load
 
 
@@ -383,6 +384,49 @@ def merge_session(manifest: Path, out: Path) -> list[str]:
         dump(res.merged, str(out / "merged.record.json"))
         said.append(f"wrote {out / 'merged.record.json'}")
     return said
+
+
+def session_sections(where: Path, doc: dict) -> list[tuple[str, list[str]]]:
+    """What the recorder gives A SESSION'S SUMMARY (`warpline session`, `session.summary`) from its directory `where` and its
+    record of itself `doc`: from its stamp records, the launch (its cycles, nanoseconds and clock, each the median over the
+    records whose launch edges are tied, `launch.launch_of`) and each role's phases at their place in a segment (the median
+    over the records, `segments.phases`: the overlay's); from its sampled exports, the launch's length (`variants.launch_us`:
+    the variant set's). A part the session has nothing for gives no section."""
+    out: list[tuple[str, list[str]]] = []
+    recs = [load(str(where / r)) for r in doc.get("records", [])]
+    if recs:
+        lines = []
+        tied = []
+        for rec in recs:
+            try:
+                tied.append(launch.launch_of(rec, need_windows=False))
+            except launch.LaunchError:
+                continue
+        cycles = statistics.median(lc.cycles for lc in tied) if tied else None
+        if tied:
+            ns = statistics.median(lc.length_ns for lc in tied)
+            lines.append(f"launch: {cycles:,.0f} cycles = {ns / 1000:.3f} us at {cycles / ns:.3f} GHz, the median of "
+                         f"{len(tied)} of {len(recs)} record(s)")
+        else:
+            lines.append(f"launch: none of {len(recs)} record(s) stamps tied launch edges (`launch.begin`, `launch.end`)")
+        seg = segments.segments(recs[0]) or segments.whole()
+        span = statistics.median(e - b for b, e in seg.spans)
+        lines.append(f"segments: {len(seg.spans)} a call, stamped on {seg.scope}" if seg.declared else
+                     "segments: none stamped: the whole call is one segment")
+        for p in segments.phases(recs):
+            at = f" (about {(p.end - p.begin) * span * cycles:,.0f} cycles)" if cycles else ""
+            lines.append(f"  {p.role} {p.name}: {100 * p.begin:.1f}% to {100 * p.end:.1f}% of a segment{at}, {p.count} placed")
+        out.append(("stamps (the median over the records)", lines))
+    if doc.get("samples"):
+        exports = [sampling.read_export(str(where / p)) for p in doc["samples"]]
+        us = variants.launch_us(exports)
+        out.append(("samples", [f"launch: {us:.3f} us from {len(exports)} launch(es) of samples" if us is not None else
+                                f"launch: no live sample in {len(exports)} launch(es) of samples"]))
+    return out
+
+
+#: what the recorder gives a session's summary (`warpline session`): the sections of its records and its sampled exports
+SESSION_SUMMARY = {"--stamps": session_sections}
 
 
 #: what the recorder does with an overlap (`warpline overlap`): it merges the overlap's variant set

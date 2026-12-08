@@ -1,0 +1,752 @@
+{
+ "format": "warpline-run-manifest/2",
+ "said": [
+  "note: floor: the session ran 3 rep(s); its counts are one launch's",
+  "note: floor: the counts are launch 0 of the profile's, on NVIDIA H100 80GB HBM3 (measured on NVIDIA H100 80GB HBM3 by the probe at 48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276)",
+  "note: floor: the launch's hbm/read, hbm/write, l2/bytes, shared/read, shared/write from its counters, the rest from its source page's instructions",
+  "note: floor: NVIDIA H100 80GB HBM3 has no issue row of its own for control, conversion_unit, global, other: each is held by the front end's cap (`issue`) alone",
+  "note: floor: FLO (integer_address, 694592 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 0.5155",
+  "note: floor: IADD3 (integer_address, 4148640 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 2.038",
+  "note: floor: LOP3 (integer_address, 2677040 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 2.038",
+  "note: floor: POPC (integer_address, 196608 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 0.5155",
+  "note: floor: SHF (integer_address, 1029568 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 2.038",
+  "note: floor: REDUX (shuffle, 196608 executed) is priced at its class's row issue.shuffle (1.03 a cycle an SM); its own kind measures 1.015"
+ ],
+ "places": [
+  {
+   "place": "sample::carry_kernel(Args)",
+   "kernel": true,
+   "figures": {
+    "floor": {
+     "clock_ghz": 1.979528,
+     "sms": 128,
+     "usage": {
+      "issue": {
+       "control": 16857255,
+       "conversion_unit": 74880,
+       "float": 16768,
+       "global": 2300128,
+       "integer_address": 36788816,
+       "other": 8878311,
+       "select_compare": 10344560,
+       "shared_load": 7889984,
+       "shared_store": 1409408,
+       "shuffle": 688128
+      },
+      "tensor": {},
+      "shared": {
+       "read": 549690624,
+       "write": 192814336
+      },
+      "l2": {
+       "bytes": 1637606112
+      },
+      "hbm": {
+       "read": 65759232,
+       "write": 24782592
+      }
+     },
+     "streams": {
+      "hbm.read": {
+       "cycles": 41611.545,
+       "ns": 21020.948
+      },
+      "hbm.write": {
+       "cycles": 15476.849,
+       "ns": 7818.456
+      },
+      "hbm": {
+       "cycles": 56543.81,
+       "ns": 28564.296
+      },
+      "l2.shared@131072": {
+       "cycles": 171386.12,
+       "ns": 86579.306
+      },
+      "shared.read": {
+       "cycles": 33552.026,
+       "ns": 16949.512
+      },
+      "shared.write": {
+       "cycles": 11768.913,
+       "ns": 5945.314
+      },
+      "issue": {
+       "cycles": 174868.353,
+       "ns": 88338.429
+      },
+      "issue.float": {
+       "cycles": 33.126,
+       "ns": 16.734
+      },
+      "issue.integer_address": {
+       "cycles": 139476.682,
+       "ns": 70459.582
+      },
+      "issue.select_compare": {
+       "cycles": 39681.863,
+       "ns": 20046.128
+      },
+      "issue.shuffle": {
+       "cycles": 5218.455,
+       "ns": 2636.212
+      },
+      "issue.shared_load": {
+       "cycles": 59775.504,
+       "ns": 30196.854
+      },
+      "issue.shared_store": {
+       "cycles": 10683.031,
+       "ns": 5396.758
+      }
+     },
+     "cycles": 174868.353,
+     "ns": 88338.429,
+     "binding": "issue",
+     "regions": {
+      "entry": {
+       "usage": {
+        "issue": {
+         "control": 170176,
+         "conversion_unit": 67584,
+         "float": 8448,
+         "global": 12288,
+         "integer_address": 975744,
+         "other": 89600,
+         "select_compare": 306176,
+         "shared_load": 8192,
+         "shared_store": 33664
+        },
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 17186816.0
+        },
+        "l2": {
+         "bytes": 24248320.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 2537.744,
+         "ns": 1281.995
+        },
+        "shared.write": {
+         "cycles": 1049.041,
+         "ns": 529.945
+        },
+        "issue": {
+         "cycles": 3429.484,
+         "ns": 1732.476
+        },
+        "issue.float": {
+         "cycles": 16.689,
+         "ns": 8.431
+        },
+        "issue.integer_address": {
+         "cycles": 3699.318,
+         "ns": 1868.788
+        },
+        "issue.select_compare": {
+         "cycles": 1174.495,
+         "ns": 593.321
+        },
+        "issue.shared_load": {
+         "cycles": 62.064,
+         "ns": 31.353
+        },
+        "issue.shared_store": {
+         "cycles": 255.166,
+         "ns": 128.903
+        }
+       },
+       "cycles": 3699.318,
+       "ns": 1868.788,
+       "binding": "issue.integer_address"
+      },
+      "supply.table": {
+       "usage": {
+        "issue": {
+         "control": 16384,
+         "conversion_unit": 7296,
+         "float": 128,
+         "integer_address": 848704,
+         "other": 1280,
+         "select_compare": 44544,
+         "shared_load": 1554560,
+         "shared_store": 9600
+        },
+        "tensor": {},
+        "shared": {
+         "read": 219713536.0,
+         "write": 1474560.0
+        },
+        "l2": {
+         "bytes": 65536.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 6.859,
+         "ns": 3.465
+        },
+        "shared.read": {
+         "cycles": 13410.879,
+         "ns": 6774.788
+        },
+        "shared.write": {
+         "cycles": 90.004,
+         "ns": 45.467
+        },
+        "issue": {
+         "cycles": 5092.305,
+         "ns": 2572.485
+        },
+        "issue.float": {
+         "cycles": 0.253,
+         "ns": 0.128
+        },
+        "issue.integer_address": {
+         "cycles": 3217.674,
+         "ns": 1625.476
+        },
+        "issue.select_compare": {
+         "cycles": 170.871,
+         "ns": 86.319
+        },
+        "issue.shared_load": {
+         "cycles": 11777.541,
+         "ns": 5949.673
+        },
+        "issue.shared_store": {
+         "cycles": 72.766,
+         "ns": 36.759
+        }
+       },
+       "cycles": 13410.879,
+       "ns": 6774.788,
+       "binding": "shared.read"
+      },
+      "supply.words": {
+       "usage": {
+        "issue": {
+         "control": 393216,
+         "global": 196608,
+         "integer_address": 1346560,
+         "other": 98304,
+         "select_compare": 164992,
+         "shared_load": 786432
+        },
+        "tensor": {},
+        "shared": {
+         "read": 25165824.0,
+         "write": 25165824.0
+        },
+        "l2": {
+         "bytes": 25165824.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 2633.767,
+         "ns": 1330.503
+        },
+        "shared.read": {
+         "cycles": 1536.072,
+         "ns": 775.979
+        },
+        "shared.write": {
+         "cycles": 1536.06,
+         "ns": 775.973
+        },
+        "issue": {
+         "cycles": 6125.364,
+         "ns": 3094.357
+        },
+        "issue.integer_address": {
+         "cycles": 5105.185,
+         "ns": 2578.992
+        },
+        "issue.select_compare": {
+         "cycles": 632.911,
+         "ns": 319.729
+        },
+        "issue.shared_load": {
+         "cycles": 5958.107,
+         "ns": 3009.863
+        }
+       },
+       "cycles": 6125.364,
+       "ns": 3094.357,
+       "binding": "issue"
+      },
+      "supply.list": {
+       "usage": {
+        "issue": {
+         "integer_address": 1900544,
+         "select_compare": 983040,
+         "shared_load": 196608,
+         "shuffle": 589824
+        },
+        "tensor": {},
+        "shared": {
+         "read": 25165824.0,
+         "write": 0.0
+        },
+        "l2": {
+         "bytes": 0.0
+        }
+       },
+       "streams": {
+        "shared.read": {
+         "cycles": 1536.072,
+         "ns": 775.979
+        },
+        "issue": {
+         "cycles": 7528.245,
+         "ns": 3803.052
+        },
+        "issue.integer_address": {
+         "cycles": 7205.493,
+         "ns": 3640.007
+        },
+        "issue.select_compare": {
+         "cycles": 3770.954,
+         "ns": 1904.977
+        },
+        "issue.shuffle": {
+         "cycles": 4472.961,
+         "ns": 2259.611
+        },
+        "issue.shared_load": {
+         "cycles": 1489.527,
+         "ns": 752.466
+        }
+       },
+       "cycles": 7528.245,
+       "ns": 3803.052,
+       "binding": "issue"
+      },
+      "supply.list.stores": {
+       "usage": {
+        "issue": {
+         "control": 271952,
+         "integer_address": 3993904,
+         "other": 792896,
+         "select_compare": 2355728,
+         "shared_store": 694592,
+         "shuffle": 98304
+        },
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 74834944.0
+        },
+        "l2": {
+         "bytes": 50331648.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 5267.534,
+         "ns": 2661.006
+        },
+        "shared.write": {
+         "cycles": 4567.741,
+         "ns": 2307.49
+        },
+        "issue": {
+         "cycles": 16835.66,
+         "ns": 8504.888
+        },
+        "issue.integer_address": {
+         "cycles": 15142.006,
+         "ns": 7649.303
+        },
+        "issue.select_compare": {
+         "cycles": 9036.602,
+         "ns": 4565.03
+        },
+        "issue.shuffle": {
+         "cycles": 745.494,
+         "ns": 376.602
+        },
+        "issue.shared_store": {
+         "cycles": 5264.869,
+         "ns": 2659.659
+        }
+       },
+       "cycles": 16835.66,
+       "ns": 8504.888,
+       "binding": "issue"
+      },
+      "supply.close": {
+       "usage": {
+        "issue": {
+         "control": 446208,
+         "integer_address": 1437312,
+         "other": 135456,
+         "select_compare": 471360
+        },
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 0.0
+        },
+        "l2": {
+         "bytes": 0.0
+        }
+       },
+       "streams": {
+        "issue": {
+         "cycles": 5108.387,
+         "ns": 2580.609
+        },
+        "issue.integer_address": {
+         "cycles": 5449.251,
+         "ns": 2752.804
+        },
+        "issue.select_compare": {
+         "cycles": 1808.143,
+         "ns": 913.421
+        }
+       },
+       "cycles": 5449.251,
+       "ns": 2752.804,
+       "binding": "issue.integer_address"
+      },
+      "supply.close.values": {
+       "usage": {
+        "issue": {
+         "control": 287168,
+         "global": 1148672,
+         "integer_address": 6980480,
+         "other": 91456,
+         "select_compare": 1112576,
+         "shared_load": 2010176
+        },
+        "tensor": {},
+        "shared": {
+         "read": 147030016.0,
+         "write": 2179981312.0
+        },
+        "l2": {
+         "bytes": 1099677696.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 115088.416,
+         "ns": 58139.336
+        },
+        "shared.read": {
+         "cycles": 8974.421,
+         "ns": 4533.617
+        },
+        "shared.write": {
+         "cycles": 133060.698,
+         "ns": 67218.412
+        },
+        "issue": {
+         "cycles": 23857.517,
+         "ns": 12052.127
+        },
+        "issue.integer_address": {
+         "cycles": 26464.95,
+         "ns": 13369.327
+        },
+        "issue.select_compare": {
+         "cycles": 4267.856,
+         "ns": 2155.997
+        },
+        "issue.shared_load": {
+         "cycles": 15229.344,
+         "ns": 7693.424
+        }
+       },
+       "cycles": 133060.698,
+       "ns": 67218.412,
+       "binding": "shared.write"
+      },
+      "supply.close.routing": {
+       "usage": {
+        "issue": {
+         "control": 615584,
+         "global": 628576,
+         "integer_address": 7885744,
+         "select_compare": 1437856,
+         "shared_load": 1612256
+        },
+        "tensor": {},
+        "shared": {
+         "read": 75800576.0,
+         "write": 2199615488.0
+        },
+        "l2": {
+         "bytes": 480758816.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 50314.534,
+         "ns": 25417.446
+        },
+        "shared.read": {
+         "cycles": 4626.717,
+         "ns": 2337.283
+        },
+        "shared.write": {
+         "cycles": 134259.119,
+         "ns": 67823.82
+        },
+        "issue": {
+         "cycles": 24984.673,
+         "ns": 12621.533
+        },
+        "issue.integer_address": {
+         "cycles": 29897.059,
+         "ns": 15103.129
+        },
+        "issue.select_compare": {
+         "cycles": 5515.634,
+         "ns": 2786.338
+        },
+        "issue.shared_load": {
+         "cycles": 12214.653,
+         "ns": 6170.489
+        }
+       },
+       "cycles": 134259.119,
+       "ns": 67823.82,
+       "binding": "shared.write"
+      },
+      "supply.close.scales": {
+       "usage": {
+        "issue": {
+         "control": 65536,
+         "global": 313984,
+         "integer_address": 1137616,
+         "select_compare": 180224,
+         "shared_load": 393216,
+         "shared_store": 91840
+        },
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 128933888.0
+        },
+        "l2": {
+         "bytes": 214369280.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 22435.138,
+         "ns": 11333.582
+        },
+        "shared.write": {
+         "cycles": 7869.807,
+         "ns": 3975.599
+        },
+        "issue": {
+         "cycles": 4476.755,
+         "ns": 2261.527
+        },
+        "issue.integer_address": {
+         "cycles": 4313.02,
+         "ns": 2178.813
+        },
+        "issue.select_compare": {
+         "cycles": 691.342,
+         "ns": 349.246
+        },
+        "issue.shared_load": {
+         "cycles": 2979.054,
+         "ns": 1504.932
+        },
+        "issue.shared_store": {
+         "cycles": 696.129,
+         "ns": 351.664
+        }
+       },
+       "cycles": 22435.138,
+       "ns": 11333.582,
+       "binding": "l2.shared@131072"
+      },
+      "supply.close.word": {
+       "usage": {
+        "issue": {
+         "control": 749184,
+         "integer_address": 831296,
+         "other": 274752,
+         "shared_load": 549504,
+         "shared_store": 412128
+        },
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 52752384.0
+        },
+        "l2": {
+         "bytes": 0.0
+        }
+       },
+       "streams": {
+        "shared.write": {
+         "cycles": 3219.876,
+         "ns": 1626.588
+        },
+        "issue": {
+         "cycles": 5778.188,
+         "ns": 2918.973
+        },
+        "issue.integer_address": {
+         "cycles": 3151.675,
+         "ns": 1592.135
+        },
+        "issue.shared_load": {
+         "cycles": 4163.111,
+         "ns": 2103.083
+        },
+        "issue.shared_store": {
+         "cycles": 3123.848,
+         "ns": 1578.078
+        }
+       },
+       "cycles": 5778.188,
+       "ns": 2918.973,
+       "binding": "issue"
+      },
+      "supply.loop": {
+       "usage": {
+        "issue": {
+         "control": 927216,
+         "float": 8192,
+         "integer_address": 6745056,
+         "other": 182736,
+         "select_compare": 2667040,
+         "shared_load": 641664,
+         "shared_store": 167584
+        },
+        "tensor": {},
+        "shared": {
+         "read": 39034880.0,
+         "write": 16449536.0
+        },
+        "l2": {
+         "bytes": 32768.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 3.429,
+         "ns": 1.732
+        },
+        "shared.read": {
+         "cycles": 2382.612,
+         "ns": 1203.626
+        },
+        "shared.write": {
+         "cycles": 1004.039,
+         "ns": 507.212
+        },
+        "issue": {
+         "cycles": 23260.511,
+         "ns": 11750.537
+        },
+        "issue.float": {
+         "cycles": 16.184,
+         "ns": 8.175
+        },
+        "issue.integer_address": {
+         "cycles": 25572.392,
+         "ns": 12918.432
+        },
+        "issue.select_compare": {
+         "cycles": 10230.799,
+         "ns": 5168.303
+        },
+        "issue.shared_load": {
+         "cycles": 4861.327,
+         "ns": 2455.801
+        },
+        "issue.shared_store": {
+         "cycles": 1270.253,
+         "ns": 641.695
+        }
+       },
+       "cycles": 25572.392,
+       "ns": 12918.432,
+       "binding": "issue.integer_address"
+      },
+      "consumers": {
+       "usage": {
+        "issue": {
+         "control": 12914631,
+         "integer_address": 2705856,
+         "other": 7211831,
+         "select_compare": 621024,
+         "shared_load": 137376
+        },
+        "tensor": {},
+        "shared": {
+         "read": 17584128.0,
+         "write": 0.0
+        },
+        "l2": {
+         "bytes": 11706368.0
+        }
+       },
+       "streams": {
+        "l2.shared@131072": {
+         "cycles": 1225.147,
+         "ns": 618.909
+        },
+        "shared.read": {
+         "cycles": 1073.3,
+         "ns": 542.2
+        },
+        "issue": {
+         "cycles": 48391.264,
+         "ns": 24445.866
+        },
+        "issue.integer_address": {
+         "cycles": 10258.656,
+         "ns": 5182.376
+        },
+        "issue.select_compare": {
+         "cycles": 2382.256,
+         "ns": 1203.447
+        },
+        "issue.shared_load": {
+         "cycles": 1040.778,
+         "ns": 525.771
+        }
+       },
+       "cycles": 48391.264,
+       "ns": 24445.866,
+       "binding": "issue"
+      },
+      "other": {
+       "usage": {
+        "issue": {},
+        "tensor": {},
+        "shared": {
+         "read": 0.0,
+         "write": 0.0
+        },
+        "l2": {
+         "bytes": 0.0
+        }
+       },
+       "streams": {},
+       "cycles": 0.0,
+       "ns": 0.0
+      }
+     }
+    }
+   },
+   "rules": {}
+  }
+ ]
+}

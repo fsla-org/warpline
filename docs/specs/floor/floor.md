@@ -449,17 +449,21 @@ run manifest's, [one launch](../run/run-manifest.md#one-launch)); a session's ma
     python -m warpline run-manifest --profile details.csv --profile source.0.csv --lines k.lines --place K --launch 0 \
         --rates h100-80gb-hbm3 [--clock GHZ] [--grid CTAS] [--unit window=64] -o run.manifest.json
     python -m warpline floor --run run.manifest.json|SESSION_DIR --rates h100-80gb-hbm3 \
-        [--time NS --clock GHZ | --stored TIME.json | --stamped stamped.run.manifest.json] [--factor F] [--json]
+        [--time NS --clock GHZ | --timing TIMING | --stamped stamped.run.manifest.json] [--factor F [--owed WHY]] [--json]
 
 THE COMPARISON is made by what reads both, never written into the manifest, which holds what its run measured: `floor --run`
-prices the run's usage again at the clock of the time it is compared with (a stored time's, a stamped run's `launch/clock_ghz`,
-`--clock`; the run's own where none is given) and prints each stream's usage, its rate there and its cycles, the binding row, the
-time over the floor, the instructions a unit of work by class and each region's floor (`--json`, the same as data for a gate;
-`--factor F`, exit 1 where the time is over F times the floor or under it). A region's own time is not read: the stamps name a
-role's phases, not the source's regions.
+prices the run's usage again at the clock of the time it is compared with (a timing session's, [a kernel's
+time](#a-kernels-time); a stamped run's `launch/clock_ghz`; `--clock`; the run's own where none is given) and prints each
+stream's usage, its rate there and its cycles, the binding row, the time over the floor, the instructions a unit of work by class
+and each region's floor (`--json`, the same as data for a gate). `--factor F` judges the time (`floor.judge_run_time`): within F
+of the run's floor and not under it, exit 1 where it is not; `--owed WHY` makes it an owed bound, as the work's floor's is
+([in the build graph](#in-the-build-graph)). A region's own time is not read: the stamps name a role's phases, not the source's
+regions.
 
 A SESSION PRICES ITS RUN where it names its card (the spec's `rates` and `unit`, `warpline_session`'s): its profile then also
-collects what the floor reads (`warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid).
+collects what the floor reads (`warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid), and its
+summary ([a session](../../guides/run-layer.md#a-session)) holds the run's floor at its own clock as a section, what `floor --run`
+prints with no time.
 
 ### The bound and the idle check
 
@@ -542,18 +546,36 @@ file, and its output group `floor` the floor's text. A project's gate is then th
 field of the run manifests be held by a bound or waived with its reason (the coverage check, [the manifest's
 checkers](../checker/manifest.md)). The bound holds the time and every counter; the project waives what it does not hold.
 
-A KERNEL'S STORED TIME is judged by `defs.bzl`'s `warpline_floor_test`, a test: `<name>.time` reads the newest sample of the
-kernel's `:time` record (`record`, `@<workspace>//<package>:time`) among the workspace's pinned data (`records`) with
-`bazel/stored_time.py`, on the workspace's environment (`venv`, fsla-devtools', whose store reader it calls), writing the session's
-one member's median GPU time and the clock it ran at; the test runs `warpline floor <work_function> --stored <name>.time.json
---factor F`, the time within F of the floor at that clock and not under it. `owed` (the reason the kernel is known to be over its
-bound) makes it an OWED BOUND, a strict expected failure (`--owed`, `floor.judge_owed`): it passes while the time is over the
-bound and FAILS once it is within, so the kernel that meets its bound has its mark removed; a time under the floor fails either
-way. No GPU: the test reads what the store holds.
+<a id="a-kernels-time"></a>
 
-    warpline_floor_test(name = "floor", work_function = "tile_work:work", deps = [":works"], record = "@my//kernels/tile:time",
-                        records = "@my_data//:records", venv = VENV, rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json",
-                        parameters = ":tile.cell.json", factor = "1.15", owed = "restored as it was, 7x its floor")
+A KERNEL'S TIME is a TIMING SESSION'S OUTPUT, a build output: the sample directory fsla-devtools' `device_session` writes as its
+action's output (or the `session.json` in it), read by `floor.timed`: the session's one member's median GPU time over its timed
+calls (its `pooled` `gpu_ms`) and the SM clock it ran at, the median of its calls' own clocks (`pooled` `sm_ghz`), or the mean of
+the session's clock readings before and after where its calls read none. A session of other than one member, a failed member, one
+that traced nothing (no GPU time) and one that read no clock are refused by name. `floor --timing TIMING` takes it, the time and
+its clock at once.
+
+A KERNEL'S TIME IS JUDGED BY TWO TESTS, each over build outputs alone; neither reads a store, which is a record of what was run,
+never a gate's input. `defs.bzl`'s `warpline_floor_test` judges it against its work function's floor: `<name>.time` is the timing
+session's output (`time`, the label of the session's device action, a split session's `<name>.measured`), and the test runs
+`warpline floor <work_function> --timing <name>.time --factor F`, the time within F of the floor at its clock and not under it.
+`warpline_run_floor_test` judges it against THE RUN'S FLOOR of a priced session (`run`: a `warpline_session` with `rates`, its
+kept directory `<name>.run`; or a run manifest with a `floor`): `warpline floor --run <name>.run --timing <name>.time --factor F`,
+which prints, pass or fail, the time, the run's floor at the time's clock, the ratio, the binding stream and each region's floor.
+`owed` (the reason the kernel is known to be over its bound) makes either an OWED BOUND, a strict expected failure (`--owed`,
+`floor.judge_owed`, `floor.judge_run_time`): it passes while the time is over the bound and FAILS once it is within, so the kernel
+that meets its bound has its mark removed; a time under the floor fails either way. A test that depends on a device action is
+incompatible where no platform serves the device, so a gate that serves none SKIPS it; where one is served it judges the tree as
+it is.
+
+    warpline_floor_test(name = "floor", work_function = "tile_work:work", deps = [":works"], time = ":time.measured",
+                        rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json", parameters = ":tile.cell.json",
+                        factor = "1.15", owed = "restored as it was, 7x its floor")
+    warpline_run_floor_test(name = "run_floor", time = ":time.measured", run = ":inspect.counters",
+                            rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json", factor = "1.15")
+
+`//:timed_floor_test`, `//:run_floor_test` and `//:run_floor_owed_test` are both tests in this repository, over a cut of a timing
+session's output (`tests/run_floor/timing/session.json`) and a run manifest the graph prices from the checker's usage fixture.
 
 `//:tile_floor_bound` and `//:tile_floor_function_bound` (the file and the function, `tests/tile_work.py`), judged by
 `//:run_manifest_floor_test` and `//:run_manifest_floor_function_test`, are that pair in this repository, over the graph's
@@ -765,5 +787,8 @@ run with its own `work.json`.
 Blake (2026-12-01): "Shouldn't warpline compute per clock floors ... The floor model just gives resource usage, and it knows how those scale in terms of time wrt clock. And then when you run a kernel, the manifest records the clock rate, and compared to warpline floor at that rate?"; "Ok that makes sense yeah, things should be stored in their canonical units and reconciled".
 
 Blake (2026-12-01): hardware and kernel only: "warpline holds the hardware facts, warpline.floor gives a kernel structure's floor for given cells, the real kernel is measured against it".
+
+Blake (2026-12-08), on what a kernel's time is judged from: "the store should just be a persistent record of what we have run.
+the graph in fsla should be valid, and what is valid is its business. so IMO it should gate on bazel, and not evne check storer".
 
 Blake (2026-12-08), on the run's floor: "in theory you could remove the static floor analysis, and have it consume the runtime counters that describe exactly what happened, and just price them based on hardware facts to their max throughput floor"; "Just have warpline compute the best case execution of the instructions of a kernel, and just compare the kernel to that. It gives you a signal into if the kernel is getting stalled or not sufficiently overlapping, even if it doesn't give you a signal of the global optimum"; and of its streams, "the warpline stuff today does pricing of like, whats the hbm traffic, l2, smem, which is also important".

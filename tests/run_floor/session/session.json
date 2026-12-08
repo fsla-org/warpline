@@ -1,0 +1,22 @@
+{
+ "format": "warpline-session-dir/2",
+ "kernel": "sample::carry_kernel",
+ "place": "sample::carry_kernel(Args)",
+ "name": "inspect.counters",
+ "plain": false,
+ "reps": 3,
+ "instruments": {
+  "stamps": false,
+  "profile": [
+   "SourceCounters,WarpStateStats,clock-control=none",
+   "dram__bytes_read.sum,dram__bytes_write.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum,launch__grid_size,lts__t_sectors_srcunit_tex.sum,sm__cycles_elapsed.avg.per_second,sm__inst_executed.sum,sm__inst_executed_pipe_tensor_op_hmma.sum,sm__inst_executed_pipe_tensor_op_imma.sum"
+  ]
+ },
+ "conditions": {
+  "warmup": 3,
+  "cache": "the profiler's own (all caches, each pass)",
+  "clock_mhz": null
+ },
+ "records": [],
+ "samples": []
+}
