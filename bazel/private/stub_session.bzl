@@ -5,8 +5,8 @@ def _stub_session_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name + ".dir")
     spec = ctx.actions.declare_file(ctx.label.name + ".spec.json")
     command = [ctx.executable.stub.path, "task", "--record", ctx.file.record.path, ctx.attr.label_name]
-    ctx.actions.write(spec, json.encode({"format": "warpline-session/2", "kernel": ctx.attr.kernel, "name": ctx.label.name,
-                                         "plain": ctx.attr.plain, "stamps": True, "command": command}))
+    ctx.actions.write(spec, json.encode({"format": "warpline-session/3", "kernel": ctx.attr.kernel, "place": ctx.attr.place,
+                                         "name": ctx.label.name, "plain": ctx.attr.plain, "stamps": True, "command": command}))
     ctx.actions.run(
         executable = ctx.attr._cli[DefaultInfo].files_to_run,
         arguments = ["session", spec.path, "-o", out.path],
@@ -20,7 +20,8 @@ def _stub_session_impl(ctx):
 stub_session = rule(
     implementation = _stub_session_impl,
     attrs = {
-        "kernel": attr.string(mandatory = True),
+        "kernel": attr.string(mandatory = True, doc = "the kernel: one name for every build of it an overlap composes"),
+        "place": attr.string(mandatory = True, doc = "this build's name as the profiler prints it"),
         "label_name": attr.string(mandatory = True, doc = "the record's name the stub copies it under"),
         "plain": attr.bool(),
         "record": attr.label(mandatory = True, allow_single_file = True),

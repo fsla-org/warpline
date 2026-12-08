@@ -1,6 +1,7 @@
 """THE SESSION AND THE OVERLAP (docs/guides/run-layer.md#a-session): `warpline session SPEC -o DIR` runs one build under one setting
 of the instruments into DIR with its run manifest and `session.json`; `warpline overlap SESSION... -o DIR` composes sessions of one
-kernel into the recorder's variant set and has the recorder merge it. The task and the profiler are `tests/run_stub.py`'s
+kernel -- one `kernel`, its builds at places that differ in how they are instrumented -- into the recorder's variant set and has
+the recorder merge it. The task and the profiler are `tests/run_stub.py`'s
 stand-ins (as `tests/test_run.py`'s), the sampled pages a synthetic series, so no test needs a GPU."""
 import json
 import unittest
@@ -15,6 +16,13 @@ from warpline import session
 #: a sampled launch's period, in samples
 P = 2.6
 
+#: THE KERNEL, one name for every build of it, and two of its builds' places as the profiler prints them: the plain build and the
+#: coarse-stamped one, which differ in one template argument (the stamp level), as a kernel whose stamp level is a template
+#: argument does
+KERNEL = "sample::carry_cta_kernel"
+PLAIN = "void sample::carry_cta_kernel<(int)2, (int)64, (int)1024, (int)1, (int)0>(Params)"
+COARSE = "void sample::carry_cta_kernel<(int)2, (int)64, (int)1024, (int)1, (int)1>(Params)"
+
 
 def samples(path, period, n=200):
     """A launch's sampled export: three stall series with a hump each."""
@@ -23,7 +31,7 @@ def samples(path, period, n=200):
 
 
 def spec(name, **fields):
-    return {"format": session.FORMAT, "kernel": PLACE, "name": name, **fields}
+    return {"format": session.FORMAT, "kernel": KERNEL, "place": PLACE, "name": name, **fields}
 
 
 class Written(Run):
@@ -53,7 +61,11 @@ class Spec(Written):
         self.refused(spec("a", command=task, stamps=True, lines="l.txt"), "`lines` groups a profile's samples")
         self.refused(spec("a b", command=task, stamps=True), "a directory name")
         self.refused(spec("a", command=task, stamps=True, conditions=[]), "`conditions` is an object")
-        self.refused({**spec("a", command=task, stamps=True), "format": "warpline-session/1"}, "warpline-session/2")
+        self.refused({**spec("a", command=task, stamps=True), "format": "warpline-session/2"}, "warpline-session/3")
+        no_place = spec("a", command=task, stamps=True)
+        del no_place["place"]
+        self.refused(no_place, "the spec names its build's place")
+        self.refused({**spec("a", command=task, stamps=True), "kernel": ""}, "the spec names its kernel")
 
 
 class Session(Written):
@@ -66,6 +78,10 @@ class Session(Written):
         self.assertTrue((self.out / "run.manifest.json").is_file())
         made = json.loads((self.out / session.SESSION_FILE).read_text())
         self.assertEqual((made["name"], made["plain"], made["reps"], made["conditions"]), ("coarse", False, 2, {"flush": "l2"}))
+        self.assertEqual((made["format"], made["kernel"], made["place"]), (session.DIR_FORMAT, KERNEL, PLACE))
+        #: the run manifest is of this build: its place, never the kernel's name every build shares
+        manifest = json.loads((self.out / "run.manifest.json").read_text())
+        self.assertEqual([p["place"] for p in manifest["places"] if p["kernel"]], [PLACE])
         self.assertEqual(made["records"], ["records/p0.record.json", "records/p1.record.json"])
         self.assertEqual(made["instruments"], {"stamps": True, "profile": []})
         self.assertIn("session.json", out)
@@ -90,7 +106,7 @@ class Overlap(Written):
         code, out, err = call(["overlap", str(plain), str(coarse), "-o", str(self.out)])
         self.assertEqual(code, 0, err)
         made = json.loads((self.out / session.SET_MANIFEST).read_text())
-        self.assertEqual(made["kernel"], PLACE)
+        self.assertEqual(made["kernel"], KERNEL)
         by = {v["name"]: v for v in made["variants"]}
         self.assertEqual((by["plain"]["plain"], by["plain"]["stamps"]), (True, None))
         self.assertEqual(by["coarse"]["stamps"], ["../sessions/coarse/records/coarse.record.json"])
@@ -99,6 +115,23 @@ class Overlap(Written):
         self.assertEqual({s["name"]: s["conditions"] for s in held["sessions"]}, {"plain": {}, "coarse": {"cache": "profiler"}})
         self.assertTrue((self.out / "set.txt").is_file())                          # the recorder merged the set
         self.assertIn("set.txt", out)
+
+    def test_builds_of_one_kernel_at_places_that_differ_in_their_stamp_level_compose(self):
+        os.environ["STUB_NCU_RAW0"] = os.environ["STUB_NCU_RAW1"] = samples(str(self.tmp / "raw.csv"), P)
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("STUB_NCU_RAW0", "STUB_NCU_RAW1")])
+        task = [sys.executable, str(STUB), "task"]
+        plain = self.session(spec("plain", command=task, plain=True, profile=["PmSampling"], place=PLAIN))
+        coarse = self.session(spec("coarse", command=[*task, "--record", self.record("coarse"), "coarse"], stamps=True,
+                                   profile=["PmSampling"], place=COARSE))
+        bare = self.session(spec("coarse_bare", command=[*task, "--record", self.record("bare"), "bare"], stamps=True,
+                                 place=COARSE))
+        code, _, err = call(["overlap", str(plain), str(coarse), str(bare), "-o", str(self.out)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads((self.out / session.SET_MANIFEST).read_text())["kernel"], KERNEL)
+        held = json.loads((self.out / session.SESSIONS_FILE).read_text())
+        self.assertEqual(held["kernel"], KERNEL)
+        self.assertEqual({s["name"]: s["place"] for s in held["sessions"]},
+                         {"plain": PLAIN, "coarse": COARSE, "coarse_bare": COARSE})
 
     def test_an_overlap_is_of_one_kernel_with_exactly_one_plain_session(self):
         task = [sys.executable, str(STUB), "task"]
@@ -112,6 +145,13 @@ class Overlap(Written):
         code, _, err = call(["overlap", str(a), str(other), "-o", str(self.out)])
         self.assertEqual(code, 2)
         self.assertIn("of one kernel", err)
+        #: two kernels are refused whatever their places: a place equal to another kernel's does not make them one
+        twin = self.session({**spec("d", command=[*task, "--record", self.record("d"), "d"], stamps=True, plain=True),
+                             "kernel": "sample::edge_kernel"})
+        code, _, err = call(["overlap", str(a), str(twin), "-o", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertIn(f"of one kernel (`kernel`, which every build of it shares), not ['{KERNEL}', 'sample::edge_kernel']", err)
+        self.assertFalse(self.out.exists())
 
 
 if __name__ == "__main__":

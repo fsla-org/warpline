@@ -1,36 +1,41 @@
 """THE SESSION AND THE OVERLAP (docs/guides/run-layer.md#a-session). A SESSION, `warpline session SPEC -o DIR`, runs ONE build of a
 kernel under ONE setting of the instruments -- plain or stamped, profiled or not -- its call `reps` times back to back, and
 collects all its instruments yield: its records (one a rep), its sampled pages (one a launch), its run manifest, and the
-CONDITIONS it ran under (`session.json`). An OVERLAP, `warpline overlap DIR... -o OUT`, composes sessions of one kernel into one
-view: the recorder's variant set built from them and merged (`SESSION_MERGE`: the promise between the builds checked, the
-stamped sessions merged, the samples laid under the stamps), with every session's conditions beside it.
+CONDITIONS it ran under (`session.json`). An OVERLAP, `warpline overlap DIR... -o OUT`, composes sessions of one kernel -- its
+builds, which differ only in how they are instrumented -- into one view: the recorder's variant set built from them and merged
+(`SESSION_MERGE`: the promise between the builds checked, the stamped sessions merged, the samples laid under the stamps), with
+every session's conditions beside it.
 
-THE SPEC, `warpline-session/2`:
+THE SPEC, `warpline-session/3`:
 
-    {"format": "warpline-session/2", "kernel": "<the kernel's name, as --place takes it>", "name": "plain_counters",
+    {"format": "warpline-session/3", "kernel": "k<@stamp@>", "place": "void k<0>(Args)", "name": "plain_counters",
      "plain": true, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "l.txt", "source_root": ".",
      "launch": 0, "reps": 30, "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64},
      "conditions": {"flush": "l2", "warmup": 3}}
 
-`name` (a directory name: the session in an overlap), `command` (run in the directory the session was started in, told its
-repetitions by `WARPLINE_REPS`), at least one instrument (`stamps`, `profile`: the specs `run --profile` takes), optionally
-`plain` (the build the others promise to be: exactly one session of an overlap), `lines` (with `profile`: the binary's line
-listing, by which the profile's samples are grouped into the kernel's regions -- the `@region` markers of its sources, read
-under `source_root`, the directory the session was started in by default -- in its run manifest), `launch` (the launch of the kernel its
-run manifest is of), `reps` (default 1), `rates` (with `profile`: the card the session runs on, a shipped card's name or a
-facts file -- its run manifest then holds THE RUN'S FLOOR, what the launch executed priced at the card's best rates, and the
-profile collects what that floor reads, `warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid),
-`unit` (with `rates`: the unit of work and how many the launch holds, the instructions counted a unit) and `conditions`
-(what the caller ran the reps under: a flush, a clock, a warm-up; recorded, never interpreted).
+`kernel` (THE KERNEL: one name for every build of it an overlap composes, whatever instruments are compiled into each; the
+caller's words, what an overlap compares and never read as a profiler's name), `place` (THIS BUILD: its name as the profiler
+prints it, as `run --place` takes it, the place its run manifest is of; builds of one kernel that differ in how they are
+instrumented -- a stamp level that is a template argument -- are one `kernel` at different places), `name` (a directory name:
+the session in an overlap), `command` (run in the directory the session was started in, told its repetitions by
+`WARPLINE_REPS`), at least one instrument (`stamps`, `profile`: the specs `run --profile` takes), optionally `plain` (the build
+the others promise to be: exactly one session of an overlap), `lines` (with `profile`: the binary's line listing, by which the
+profile's samples are grouped into the kernel's regions -- the `@region` markers of its sources, read under `source_root`, the
+directory the session was started in by default -- in its run manifest), `launch` (the launch of the kernel its run manifest is
+of), `reps` (default 1), `rates` (with `profile`: the card the session runs on, a shipped card's name or a facts file -- its run
+manifest then holds THE RUN'S FLOOR, what the launch executed priced at the card's best rates, and the profile collects what
+that floor reads, `warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid), `unit` (with `rates`: the
+unit of work and how many the launch holds, the instructions counted a unit) and `conditions` (what the caller ran the reps
+under: a flush, a clock, a warm-up; recorded, never interpreted).
 
 THE SESSION'S DIRECTORY `DIR`: the run (its records, the profiler's pages, `run.manifest.json`) and `session.json`
-(`warpline-session-dir/1`: the kernel, the name, `plain`, the reps, the instruments, the conditions, and the records and sampled
-pages by their paths in `DIR`). A failed run fails the session.
+(`warpline-session-dir/2`: the kernel, the place, the name, `plain`, the reps, the instruments, the conditions, and the records
+and sampled pages by their paths in `DIR`). A failed run fails the session.
 
 THE OVERLAP'S DIRECTORY `OUT`: `set.manifest.json` (the recorder's variant set, a variant a session, its paths relative to
-`OUT`), `sessions.json` (every session's name, instruments and conditions) and what the merge writes. Sessions of different
-kernels are refused; sessions whose conditions differ are kept side by side, the merge laying samples under phases only where the
-promise holds.
+`OUT`, under the sessions' one `kernel`), `sessions.json` (every session's name, place, instruments and conditions) and what the
+merge writes. Sessions of different kernels (their `kernel`s differ) are refused, whatever their places; sessions whose
+conditions differ are kept side by side, the merge laying samples under phases only where the promise holds.
 """
 from __future__ import annotations
 
@@ -42,16 +47,16 @@ from pathlib import Path
 
 from . import floor as floor_mod, run as run_mod
 
-FORMAT = "warpline-session/2"
+FORMAT = "warpline-session/3"
 #: a session's own record of itself in its directory
-DIR_FORMAT = "warpline-session-dir/1"
+DIR_FORMAT = "warpline-session-dir/2"
 SESSION_FILE = "session.json"
 #: where the overlap writes the variant set's manifest and the sessions' conditions
 SET_MANIFEST = "set.manifest.json"
 SESSIONS_FILE = "sessions.json"
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "lines", "source_root", "launch", "reps", "rates",
-           "unit", "conditions"}
+_FIELDS = {"format", "kernel", "place", "name", "command", "plain", "stamps", "profile", "lines", "source_root", "launch", "reps",
+           "rates", "unit", "conditions"}
 
 #: the variable a kernel's task reads its repetitions from: it runs its call that many times back to back in the profiler's
 #: region, and a stamped task writes a record a repetition
@@ -65,6 +70,7 @@ class SessionError(ValueError):
 @dataclass(frozen=True)
 class Spec:
     kernel: str
+    place: str
     name: str
     command: tuple[str, ...]
     plain: bool = False
@@ -96,9 +102,12 @@ def read_spec(text: str) -> Spec:
     unknown = set(doc) - _FIELDS
     if unknown:
         raise SessionError(f"the spec has unknown fields {sorted(unknown)}")
-    kernel, name = doc.get("kernel"), doc.get("name")
+    kernel, place, name = doc.get("kernel"), doc.get("place"), doc.get("name")
     if not isinstance(kernel, str) or not kernel:
-        raise SessionError("the spec names its kernel (`kernel`, as `run --place` takes it)")
+        raise SessionError("the spec names its kernel (`kernel`: the kernel's identity, one for every build an overlap composes)")
+    if not isinstance(place, str) or not place:
+        raise SessionError("the spec names its build's place (`place`: this build's name as the profiler prints it, as "
+                           "`run --place` takes it)")
     if not isinstance(name, str) or not _NAME.match(name):
         raise SessionError(f"the session's name is a directory name (letters, digits, `_.-`), not {name!r}")
     command = doc.get("command")
@@ -131,8 +140,8 @@ def read_spec(text: str) -> Spec:
                              or not isinstance(unit["name"], str) or not _NAME.match(unit["name"])
                              or not isinstance(unit["count"], (int, float)) or unit["count"] <= 0):
         raise SessionError("`unit` is {\"name\": a name, \"count\": how many the launch holds}, with `rates`")
-    return Spec(kernel, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), lines, source_root, launch,
-                reps, conditions, rates, (unit["name"], float(unit["count"])) if unit else None)
+    return Spec(kernel, place, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), lines, source_root,
+                launch, reps, conditions, rates, (unit["name"], float(unit["count"])) if unit else None)
 
 
 def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -> tuple[Path, dict]:
@@ -155,8 +164,9 @@ def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -
         raise SessionError(f"session {spec.name}: its run wrote no record; a stamped session writes one a rep")
     samples = sorted((p for p in (got["--profile"].beside if "--profile" in got else ()) if Path(p).name.startswith("raw.")),
                      key=lambda p: int(Path(p).name.split(".")[1]))
-    doc = {"format": DIR_FORMAT, "kernel": spec.kernel, "name": spec.name, "plain": spec.plain, "reps": spec.reps,
-           "instruments": {"stamps": spec.stamps, "profile": list(spec.profiled)}, "conditions": spec.conditions,
+    doc = {"format": DIR_FORMAT, "kernel": spec.kernel, "place": spec.place, "name": spec.name, "plain": spec.plain,
+           "reps": spec.reps, "instruments": {"stamps": spec.stamps, "profile": list(spec.profiled)},
+           "conditions": spec.conditions,
            "records": [os.path.relpath(r, where) for r in records], "samples": [os.path.relpath(p, where) for p in samples]}
     (where / SESSION_FILE).write_text(json.dumps(doc, indent=1) + "\n")
     return where, doc
@@ -176,14 +186,15 @@ def read_session(directory: str) -> dict:
 
 def overlap(directories: list[str], out: str) -> tuple[Path, dict]:
     """The sessions in `directories` composed into `out`: their variant set's manifest (a variant a session, its paths relative
-    to `out`) and every session's conditions. Sessions of more than one kernel are refused, as two of one name, and a set
-    without exactly one plain session. Returns the directory and the set's manifest."""
+    to `out`) and every session's conditions. Sessions of more than one kernel (`kernel`, the kernel's identity: builds of one
+    kernel at different places, instrumented differently, are one) are refused, as two of one name, and a set without exactly
+    one plain session. Returns the directory and the set's manifest."""
     if not directories:
         raise SessionError("an overlap composes at least one session's directory")
     sessions = [(Path(d).resolve(), read_session(d)) for d in directories]
     kernels = sorted({doc["kernel"] for _, doc in sessions})
     if len(kernels) != 1:
-        raise SessionError(f"an overlap's sessions are of one kernel, not {kernels}")
+        raise SessionError(f"an overlap's sessions are of one kernel (`kernel`, which every build of it shares), not {kernels}")
     names = [doc["name"] for _, doc in sessions]
     if len(set(names)) != len(names):
         raise SessionError(f"two sessions share a name: {sorted(n for n in set(names) if names.count(n) > 1)}")
@@ -200,7 +211,8 @@ def overlap(directories: list[str], out: str) -> tuple[Path, dict]:
                          "samples": [os.path.relpath(where / p, root) for p in doc["samples"]]})
     made = {"kernel": kernels[0], "variants": variants}
     (root / SET_MANIFEST).write_text(json.dumps(made, indent=1) + "\n")
-    conditions = [{"name": doc["name"], "plain": bool(doc["plain"]), "reps": doc["reps"], "instruments": doc["instruments"],
-                   "conditions": doc["conditions"], "directory": os.path.relpath(where, root)} for where, doc in sessions]
+    conditions = [{"name": doc["name"], "place": doc["place"], "plain": bool(doc["plain"]), "reps": doc["reps"],
+                   "instruments": doc["instruments"], "conditions": doc["conditions"], "directory": os.path.relpath(where, root)}
+                  for where, doc in sessions]
     (root / SESSIONS_FILE).write_text(json.dumps({"kernel": kernels[0], "sessions": conditions}, indent=1) + "\n")
     return root, made

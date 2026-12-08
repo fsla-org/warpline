@@ -1,12 +1,12 @@
 """A SESSION'S TOOL (`warpline_session`, bazel/private/session.bzl): run by fsla-devtools' instrument in its tree, the entry's
 runfiles laid out at their runfiles paths (the tree's root their runfiles directory). It writes the session's spec
-(`warpline-session/2`) whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
+(`warpline-session/3`) whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
 up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's region, the entry's collect), runs `warpline
 session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
 
-    session_tool.py --kernel K --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]] [--launch I]
-                    --reps R [--warmup W] [--flush] [--clock-mhz M] [--rates CARD [--unit NAME=COUNT]] --entry DESCRIPTION
-                    [--cell NAME] --dir DIR --json OUT
+    session_tool.py --kernel K --place P --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]]
+                    [--launch I] --reps R [--warmup W] [--flush] [--clock-mhz M] [--rates CARD [--unit NAME=COUNT]]
+                    --entry DESCRIPTION [--cell NAME] --dir DIR --json OUT
 """
 from __future__ import annotations
 
@@ -33,7 +33,8 @@ def profiler_home(tree: Path) -> str | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kernel", required=True)
+    ap.add_argument("--kernel", required=True, help="the kernel: one name for every build of it an overlap composes")
+    ap.add_argument("--place", required=True, help="this build's name as the profiler prints it (`run --place`)")
     ap.add_argument("--name", required=True)
     ap.add_argument("--plain", action="store_true")
     ap.add_argument("--stamps", action="store_true")
@@ -63,8 +64,8 @@ def main() -> int:
     conditions = {"warmup": a.warmup, "cache": "l2 flushed before each rep" if a.flush else
                   ("the profiler's own (all caches, each pass)" if a.profile else "as the previous rep left it"),
                   "clock_mhz": a.clock_mhz}
-    spec = {"format": "warpline-session/2", "kernel": a.kernel, "name": a.name, "plain": a.plain, "stamps": a.stamps,
-            "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
+    spec = {"format": "warpline-session/3", "kernel": a.kernel, "place": a.place, "name": a.name, "plain": a.plain,
+            "stamps": a.stamps, "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
     if a.lines:
         spec |= {"lines": a.lines} | ({"source_root": a.source_root} if a.source_root else {})
     if a.launch is not None:

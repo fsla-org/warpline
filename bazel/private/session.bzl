@@ -7,12 +7,17 @@ profiler's region) under `warpline session`. It is routed by its own needs (`gpu
 lock where it states a level), cached on its own inputs, and its kept directory is the session's (`<name>.dir`: the run, its run
 manifest, `session.json` with the conditions it ran under). A workspace that calls it has fsla-devtools' environment (`venv`);
 the pinned profiler (`ncu`, its files) where it profiles is warpline's own (`PROFILER`, its repository's `@nsight_compute`), which
-resolves from warpline's repository in any workspace, a workspace passing its own `ncu` to run another. With `rates` (a card's facts file) its run manifest holds THE
-RUN'S FLOOR (docs/specs/floor/floor.md#the-runs-floor): what the launch executed, priced at the card's best rates, `unit` the
-unit of work its instructions are counted a.
+resolves from warpline's repository in any workspace, a workspace passing its own `ncu` to run another. With `rates` (a card's
+facts file, of any repository: staged into the session's own package, `staged_file`) its run manifest holds THE RUN'S FLOOR
+(docs/specs/floor/floor.md#the-runs-floor): what the launch executed, priced at the card's best rates, `unit` the unit of work
+its instructions are counted a.
 
-`warpline_overlap`: sessions of one kernel composed into one view, a CPU action (`warpline overlap`): the variant set built from
-them and merged by the recorder, every session's conditions beside it.
+A session names THE KERNEL (`kernel`: one name for every build of it an overlap composes, whatever instruments are compiled into
+each) apart from THIS BUILD (`place`: its name as the profiler prints it, its run manifest's place): builds of one kernel that
+differ in how they are instrumented -- a stamp level that is a template argument -- are one `kernel` at different places.
+
+`warpline_overlap`: sessions of one kernel (one `kernel`) composed into one view, a CPU action (`warpline overlap`): the variant
+set built from them and merged by the recorder, every session's conditions beside it.
 """
 
 load("@fsla_devtools//bazel:defs.bzl", "instrument")
@@ -35,18 +40,21 @@ _WARPLINE_FILES = [
     Label("//:warpline/_pricing.so"),
 ]
 
-def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], library = None,
-                     toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
-                     affinity = None, cell = None, ncu = None, rates = None, unit = None, data = [], **kwargs):
-    """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
-    --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
-    (a session outside the profiler; the profiler flushes its own), `library` (a label: the built library the entry runs) the
-    profile's samples grouped into the kernel's regions by the library's line listing, which the session makes
-    (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers of its `sources`
-    (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route
-    it (fsla-devtools' `device_routing`); `ncu` the profiler's targets where it profiles, by default warpline's own pinned one (`PROFILER`). `rates` (a label: the facts file
-    of the card the session runs on, with `profile`) writes the run's floor into its run manifest, the profile collecting what
-    it reads; `unit` (`"window=64"`: a name and how many the launch holds, with `rates`) counts its instructions a unit."""
+def warpline_session(name, kernel, place, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [],
+                     library = None, toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None,
+                     timeout_s = 1800, affinity = None, cell = None, ncu = None, rates = None, unit = None, data = [], **kwargs):
+    """A session of the build `entry` (an fsla-devtools timing entry), the kernel `kernel` at `place`, runs: `stamps` and
+    `profile` (the specs `warpline run --profile` takes) its instruments, `plain` the build the overlap's others promise to be,
+    `flush` an L2 flush before each rep (a session outside the profiler; the profiler flushes its own), `library` (a label: the
+    built library the entry runs) the profile's samples grouped into the kernel's regions by the library's line listing, which
+    the session makes (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers
+    of its `sources` (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s`
+    and `affinity` route it (fsla-devtools' `device_routing`); `ncu` the profiler's targets where it profiles, by default
+    warpline's own pinned one (`PROFILER`). `rates` (a label of any repository: the facts file of the card the session runs on,
+    `@warpline//:warpline/facts/cards/<slug>.json` for a shipped card, with `profile`; staged into this package as
+    `<name>.rates`, so its argument names the file where the session's tree holds it) writes the run's floor into its run
+    manifest, the profile collecting what it reads; `unit` (`"window=64"`: a name and how many the launch holds, with `rates`)
+    counts its instructions a unit."""
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
     if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
@@ -59,7 +67,8 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
     ncu = PROFILER if ncu == None else ncu
     if (rates != None and not profile) or (unit != None and rates == None):
         fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
-    args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
+    args = ["--kernel", kernel, "--place", place, "--name", name, "--reps", str(reps), "--warmup", str(warmup),
+            "--entry", "$(entry)"]
     args += ["--plain"] if plain else []
     args += ["--stamps"] if stamps else []
     args += ["--flush"] if flush else []
@@ -74,6 +83,10 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
     if cell != None:
         args += ["--cell", cell]
     if rates != None:
+        #: THE CARD'S FILE STAGED HERE: the instrument lays another repository's file out at a path of its own in the tree,
+        #: never the `../<repository>/...` its `$(rootpath)` names, and a file of this package at the path its `$(rootpath)` names
+        staged_file(name = name + ".rates", src = rates, tags = kwargs.get("tags", []))
+        rates = ":%s.rates" % name
         args += ["--rates", "$(rootpath %s)" % rates]
     if unit != None:
         args += ["--unit", unit]
@@ -92,6 +105,17 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
         venv = venv,
         **kwargs
     )
+
+def _staged_impl(ctx):
+    out = ctx.actions.declare_file("%s/%s" % (ctx.label.name, ctx.file.src.basename))
+    ctx.actions.symlink(output = out, target_file = ctx.file.src)
+    return [DefaultInfo(files = depset([out]))]
+
+staged_file = rule(
+    implementation = _staged_impl,
+    doc = "a file of any repository staged into this package (`<name>/<its name>`), its `$(rootpath)` a path of this package",
+    attrs = {"src": attr.label(mandatory = True, allow_single_file = True, doc = "the file")},
+)
 
 def _overlap_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
@@ -117,7 +141,8 @@ def _overlap_impl(ctx):
 
 warpline_overlap = rule(
     implementation = _overlap_impl,
-    doc = "sessions of one kernel composed into one view (`warpline overlap`), a CPU action",
+    doc = "sessions of one kernel (one `kernel`, its builds at their places) composed into one view (`warpline overlap`), " +
+          "a CPU action",
     attrs = {
         "sessions": attr.label_list(mandatory = True, doc = "the sessions (`warpline_session`): exactly one plain"),
         "_cli": attr.label(default = Label("//:cli"), executable = True, cfg = "exec"),
