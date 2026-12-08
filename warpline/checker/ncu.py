@@ -25,7 +25,9 @@ are 0 because no instruction takes one. A stall reason is a column too: the reas
 (`SourceProfile.reasons`), so a reason it does not export is told apart from a reason that sampled nothing. THE L2 SECTORS
 (`L2_COLUMNS`: the sectors an instruction's global and local accesses ask of the L2, as their addresses make them) are read
 where the page exports them (`SourceProfile.sectors`, false where it does not: a row's `sectors` is then None, never 0); only
-the run's usage reads them (`usage.py`), and it says when a page has none.
+the run's usage reads them (`usage.py`), and it says when a page has none. THE LANES AND THE ACCESS SIZE (`COPY_COLUMNS`: the
+threads an instruction executed predicated on, and its access's bits) are what an asynchronous copy (`LDGSTS`) lands in
+shared memory, and are required where the page holds one executed.
 """
 from __future__ import annotations
 
@@ -68,6 +70,10 @@ class SourceRow:
     samples: int = 0
     #: the L2 sectors its global and local accesses asked for (`L2_COLUMNS`), executed; None where the page exports none
     sectors: int | None = None
+    #: the threads that executed it predicated on, over its executions, and its access's size in bits (`COPY_COLUMNS`); 0
+    #: where the page exports none or the instruction accesses no memory (`-`)
+    lanes: int = 0
+    size: int = 0
 
     @property
     def opcode(self) -> str:
@@ -131,6 +137,11 @@ SHARED_COLUMNS = ("L1 Wavefronts Shared", "L1 Wavefronts Shared Ideal", "L1 Wave
 #: the columns of the L2 sectors an instruction's global and local accesses ask for (theoretical: from their addresses, as if
 #: the L1 served none of them), read where the page exports both (Nsight Compute 2026.4's `SourceCounters` does)
 L2_COLUMNS = ("L2 Theoretical Sectors Global", "L2 Theoretical Sectors Local")
+#: the columns of what an asynchronous copy into shared memory (`LDGSTS`) lands: its threads predicated on and its access's
+#: bits; the page must have them where it holds such a copy executed (Nsight Compute 2026.4's `SourceCounters` exports both)
+COPY_COLUMNS = ("Predicated-On Thread Instructions Executed", "Access Size")
+#: the opcode (its base) of an asynchronous copy from global into shared memory, `cp.async`
+COPY_OPCODE = "LDGSTS"
 
 
 def _missing(head, need) -> list[str]:
@@ -238,6 +249,11 @@ def source_rows(text: str) -> SourceProfile:
                           f"without them is refused, never read as 0")
     reasons = {name[len("stall_"):]: i for name, i in head.items() if name.startswith("stall_") and "(" not in name}
     sectors = not _missing(head, L2_COLUMNS)
+    copies = any(_opcode_base(row[1]) == COPY_OPCODE and _count(row[head["Instructions Executed"]]) for row in table[2:])
+    if copies and (missing := _missing(head, COPY_COLUMNS)):
+        raise ReaderError(f"the source page has asynchronous copies into shared memory ({COPY_OPCODE}) and lacks the column(s) "
+                          f"{missing}: what a copy lands is its threads times its access's size, and a page without them is "
+                          f"refused, never read as 0")
     rows = []
     for row in table[2:]:
         try:
@@ -250,8 +266,20 @@ def source_rows(text: str) -> SourceProfile:
                               row[head["Address Space"]].strip(), *wave,
                               {r: _count(row[i]) for r, i in reasons.items() if _count(row[i])},
                               _count(row[head["Warp Stall Sampling (All Samples)"]]),
-                              sum(_count(row[head[name]]) for name in L2_COLUMNS) if sectors else None))
+                              sum(_count(row[head[name]]) for name in L2_COLUMNS) if sectors else None,
+                              *(_size(row[head[name]]) if name in head else 0 for name in COPY_COLUMNS)))
     return SourceProfile(table[0][1], tuple(rows), tuple(reasons), sectors)
+
+
+def _opcode_base(source: str) -> str:
+    """A source cell's opcode without its predicate or modifiers (`@!P0 LDGSTS.E.BYPASS.128 [R3], ...` -> `LDGSTS`)."""
+    words = [w for w in source.split() if not w.startswith("@")]
+    return words[0].split(".")[0] if words else ""
+
+
+def _size(value: str) -> int:
+    """A count where the cell holds one, 0 where it holds the page's `-` (an instruction that accesses no memory)."""
+    return 0 if value.strip() == "-" else _count(value)
 
 
 def details_results(text: str) -> list[tuple[str, str]]:

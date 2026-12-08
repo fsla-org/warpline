@@ -371,7 +371,7 @@ CTA at one level, or one pipe's instructions (`warpline.floor.COUNTERS`):
 |---|---|---|---|
 | `hbm.read`, `hbm.write` | `dram__bytes_read.sum`, `dram__bytes_write.sum` | 1 | `hbm` read, write bytes |
 | `l2` | `lts__t_sectors_srcunit_tex.sum` | 32 | every byte an SM moves past its L1: `hbm` read and write, `l2` own and shared, `reduce` |
-| `shared.read`, `shared.write` | `l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum`, `..._op_st.sum` | 128 | `shared` read, write bytes (a wavefront 128 bytes: a bank conflict counts more) |
+| `shared.read`, `shared.write` | `l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum`, `..._op_st.sum` | 128 | `shared` read, write bytes (a wavefront 128 bytes: a bank conflict counts more): the loads' (`LDS`, `LDSM`) and the stores' (`STS`, `STSM`), never an asynchronous copy's landing |
 | `tensor.hmma`, `tensor.imma` | `sm__inst_executed_pipe_tensor_op_hmma.sum`, `..._imma.sum` | 1 | the `tensor` MMAs of float, integer inputs |
 | `tensor.gmma`, `tensor.dmma` | `sm__inst_executed_pipe_tensor_op_gmma.sum`, `..._dmma.sum` | 1 | the warpgroup (`m64...`), double MMAs: Hopper's and the A100's, held where declared |
 | `issue` | `sm__inst_executed.sum` | 1 | every warp instruction: the `issue` classes and the MMAs |
@@ -393,9 +393,11 @@ profile with the metrics `floor` prints (`warpline.floor.metrics`), `warpline ru
 compiler's `HFMA2.MMA` moves too, a few a kernel, within the band.
 
 WHAT IT DOES NOT COUNT: the issue classes one by one (the profiler's pipes are not the checker's classes: `IMAD` runs on the
-FMA pipe), and, on Hopper, a warpgroup MMA's operand reads from shared memory and a bulk copy's writes into it, which are not
-the LSU's wavefronts the `shared` streams count (`..._op_gmma` counts the first): a Hopper kernel whose shared traffic is
-those is not yet held on it.
+FMA pipe); an asynchronous copy's landing in shared memory (`LDGSTS`, `cp.async`: the profiler's own definition of `..._op_st`
+is the stores alone, and `..._cmd_write`, every write pass of the data stage, counts the landings with them), which a work
+declares as `shared_port` bytes beside the load's `hbm` or `l2` ones; and, on Hopper, a warpgroup MMA's operand reads from
+shared memory and a bulk copy's writes into it, which are not the LSU's wavefronts the `shared` streams count (`..._op_gmma`
+counts the first): a Hopper kernel whose shared traffic is those is not yet held on it.
 
 <a id="the-runs-floor"></a>
 
@@ -414,21 +416,49 @@ THE USAGE (`warpline/checker/usage.py`, the checker's, one launch's) is read off
 instruction classed once by the checker's opcode table (`model.instruction_class`, the classes a static manifest counts a loop's
 instructions in, spelled `integer_address`, `shared_load`, ...):
 
-- `issue/<class>`: its warp instructions, every class but `tensor`;
+- `issue/<class>`: its warp instructions, every class but `tensor`, but a wait's RETRIES (below);
 - `tensor/<shape>.<dtype>`: an MMA's warp instructions (a warpgroup MMA one of each of its 4 warps'), its shape and types read
   off its opcode as the card's `tensor` rows key them (`HGMMA.64x64x16.F32.BF16`: `m64n64k16.bf16.f32`);
 - `shared/read`, `shared/write`: its shared-memory wavefronts' bytes (a wavefront 128, `COUNTERS`' own), written by a store
-  (`STS`, `STSM`) and an asynchronous copy's landing (`LDGSTS`), read by every other (an atomic counted once);
+  (`STS`, `STSM`: what `..._op_st` counts), read by every other (an atomic counted once), but an asynchronous copy's;
+- `shared_port/<op>`: AN ASYNCHRONOUS COPY'S LANDING (`LDGSTS`), NEITHER A SHARED READ NOR A WRITE: the bytes it lands at the
+  shared-memory port, its threads executed predicated on times its access's size (the page's `ncu.COPY_COLUMNS`), by the
+  card's `shared.port` op (`LDGSTS.BYPASS` is `cp.async.cg`, `LDGSTS` `cp.async.ca`), priced at that cost as a work's
+  `shared_port` is ([the work](#the-work-warpline-work1)). Its data-stage wavefronts, the page's L1 Wavefronts Shared, are many
+  more than its bytes over 128 (on an H100, about 19 a 512-byte copy where 4 are ideal): they are recorded (`page/copies`,
+  `wavefronts` and `ideal`), never priced;
 - `l2/bytes`: the L2 sectors its global and local accesses ask for, 32 bytes each: the page's THEORETICAL sectors, as the addresses
   ask, as if the L1 served none, so where the L1 hits they are more than the L2 moved.
 
+A WAIT'S RETRIES (`usage.retry_rows`) are the page's executions of a barrier try-wait's retry loop: a branch back over the
+page's every instruction to its target, a try-wait and nothing but the wait's own moves, yields, sleeps and branches. How
+often a waiting warp tries again is how long it waited, and the page's own per-instruction counting stretches that: on an H100
+session of a copy-heavy kernel the page counted 85,248,238 warp instructions, 18,711,486 of them its waits' retries, where the
+hardware's `sm__inst_executed.sum` read 66,404,989 (the page 28% over, 99.3% of it the retries). The usage counts them none,
+the least they can be, and keeps the page's own count of them (`page/retries`) and of every instruction it counted
+(`page/instructions`).
+
 THE LAUNCH'S STREAMS ARE THE COUNTERS' where the run collected them: THE ONE MAP, `warpline.floor.COUNTERS`
 ([the counters](#the-counters)), gives the HBM's bytes read and written (which exist there alone), the L2's bytes and the shared
-memory's wavefronts by operation, each in place of the page's (`launch_usage`). A MEASURED STREAM IS WHAT THAT RUN MOVED, its
-cache state included: a timing session flushes the L2 before each rep, and the profiler replays a launch a pass, restoring its
-memory between passes, so a stream's bytes are those of the launch as the profiler ran it. THE PER-REGION SPLIT exists for the
-instructions and for the source page's per-instruction sectors and wavefronts; the HBM's bytes are the launch's alone, never a
-region's.
+memory's wavefronts by operation, each in place of the page's (`launch_usage`, a part where the run collected all its
+metrics). A MEASURED STREAM IS WHAT THAT RUN MOVED, its cache state included: a timing session flushes the L2 before each rep,
+and the profiler replays a launch a pass, restoring its memory between passes, so a stream's bytes are those of the launch as
+the profiler ran it. THE LAUNCH'S ISSUE IS A MEASURED LOWER BOUND (`floor._launch_issue`): every instruction the hardware
+counted (`sm__inst_executed.sum`) is held at the front end's cap, and each class is the page's, its retries left out; where
+the classes and the MMAs still sum above the count, each class is lowered by that excess (none below 0), and the count's
+instructions no class holds are `issue/unclassed`, held by the cap alone. With no count the classes are the page's, its
+retries counted none. The part names what each of its usage's parts was read from (`sources/<part>`: the counter's metrics,
+or `page`), and `floor --run` and a session's summary print it: which numbers are the profiler's counters and which the page's.
+
+THE REGIONS SUM TO THE LAUNCH: a region's usage is the page's alone, its rows' (`issue`, `tensor`, `shared`, `shared_port`,
+`l2`; its own `page/retries` and `page/instructions`), so the regions are a decomposition of the page, and every stream the
+launch also prices from the page (`tensor`, `shared_port`) sums to the launch's. Where the launch reads a counter instead, the
+regions' page sum is set beside it: their shared reads and writes are the loads' and stores' wavefronts the counters count, at
+most the counters' (a store the page does not attribute counts in the counter alone); their L2 bytes are theoretical sectors
+and may exceed the counter's (16% over on the H100 session above, where the L1 served some); their instructions are the page's
+outside its retries, which may sum a little above the hardware's count (0.2% there). The HBM's bytes are the launch's alone,
+never a region's. `tests/test_run_floor.py`'s `RealCut` holds the sum on a real cut of that session's page
+(`tests/checker/fixtures/usage_real/`).
 
 THE PRICE (`warpline.floor.run_floor`, `price_run`) is taken at the run's SM clock (its profile's
 `sm__cycles_elapsed.avg.per_second`; else the clock asked, `--clock`, said) over the SMs its grid occupied (`launch__grid_size`,
@@ -441,9 +471,10 @@ SM shares). A usage no row prices (a tensor shape the card has no probe of) is l
 priced alone, the same way, at the launch's clock and SMs.
 
 THE PART is the run manifest's `figures/floor` ([the run manifest](../run/run-manifest.md)): `clock_ghz`, `sms`, `usage` (the
-paths above, and `hbm/read`, `hbm/write`), `streams/<row>/cycles` and `ns` (each row that prices some of it), `cycles`, `ns` and
-`binding` (the row's label, a note), `per/<unit>` (`count`, `instructions`, `issue/<class>`, `tensor/<key>`: the launch's counts
-divided once, there) and `regions/<region>` (its `usage`, `streams`, `cycles`, `ns`, `binding`). The counts are one launch's (the
+paths above, and `hbm/read`, `hbm/write`), `sources/<part>` (what each part was read from, a note), `page` (`instructions`,
+`retries`, `copies/wavefronts`, `copies/ideal`), `streams/<row>/cycles` and `ns` (each row that prices some of it), `cycles`,
+`ns` and `binding` (the row's label, a note), `per/<unit>` (`count`, `instructions`, `issue/<class>`, `tensor/<key>`: the
+launch's counts divided once, there) and `regions/<region>` (its `usage`, `page`, `streams`, `cycles`, `ns`, `binding`). The counts are one launch's (the
 run manifest's, [one launch](../run/run-manifest.md#one-launch)); a session's manifest says how many reps it ran.
 
     python -m warpline run-manifest --profile details.csv --profile source.0.csv --lines k.lines --place K --launch 0 \
@@ -461,7 +492,13 @@ of the run's floor and not under it, exit 1 where it is not; `--owed WHY` makes 
 regions.
 
 A SESSION PRICES ITS RUN where it names its card (the spec's `rates` and `unit`, `warpline_session`'s): its profile then also
-collects what the floor reads (`warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid), and its
+collects what the floor reads (`warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid) and two
+metrics the floor records in the run manifest's counters and does not price, for the reader of the run: every write pass of
+the shared memory's data stage (`l1tex__data_pipe_lsu_wavefronts_mem_shared_cmd_write.sum`: less `..._op_st`, the copies'
+landings' passes, to be read against the page's copies' wavefronts) and the branches the hardware executed
+(`smsp__inst_executed_op_branch.sum`, against the page's branches outside its retries: the hardware's own retries). Every chip
+Nsight Compute 2025.3 lists, Turing to Blackwell, offers each (`ncu --query-metrics --chip <chip>`), so neither stops a
+session's profile. Its
 summary ([a session](../../guides/run-layer.md#a-session)) holds the run's floor at its own clock as a section, what `floor --run`
 prints with no time.
 
@@ -792,3 +829,7 @@ Blake (2026-12-08), on what a kernel's time is judged from: "the store should ju
 the graph in fsla should be valid, and what is valid is its business. so IMO it should gate on bazel, and not evne check storer".
 
 Blake (2026-12-08), on the run's floor: "in theory you could remove the static floor analysis, and have it consume the runtime counters that describe exactly what happened, and just price them based on hardware facts to their max throughput floor"; "Just have warpline compute the best case execution of the instructions of a kernel, and just compare the kernel to that. It gives you a signal into if the kernel is getting stalled or not sufficiently overlapping, even if it doesn't give you a signal of the global optimum"; and of its streams, "the warpline stuff today does pricing of like, whats the hbm traffic, l2, smem, which is also important".
+
+Blake (2026-12-08), asked whether to apply the fix of the run's floor -- an asynchronous copy's landing priced as shared-port
+bytes on the launch and the regions alike, its data-stage wavefronts a figure; the regions summing to the launch; the launch's
+issue the hardware's count, its classes held under it: "Yes".

@@ -129,10 +129,12 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
     built with line info, and refuses, naming it, a profile or a binary without them. One launch's page.
   - `floor` (with `--rates CARD`: the checker's usage, the common part's price): THE RUN'S FLOOR ([the floor](../floor/floor.md#the-runs-floor)),
     what the launch executed by stream at the card's best rates: `clock_ghz` and `sms` (the clock and the SMs it is priced at),
-    `usage` (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read`, `shared/write`, `l2/bytes`, `hbm/read`, `hbm/write`),
-    `streams/<row>/cycles` and `ns`, `cycles`, `ns` and `binding` (the binding row's label: a note, never a field),
-    `per/<unit>` (`count`, `instructions` and each class's, with `--unit`) and, with `--lines`, `regions/<region>` (each its
-    own `usage`, `streams`, `cycles`, `ns`, `binding`). The manifest holds the floor of what its run measured; a time is
+    `usage` (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read`, `shared/write`, `shared_port/<op>`, `l2/bytes`,
+    `hbm/read`, `hbm/write`), `sources/<part>` (what each part of the usage was read from, a counter's metrics or `page`: a
+    note, never a field), `page` (the source page's own counts: `instructions`, a wait's `retries`, the asynchronous copies'
+    `copies/wavefronts` and `copies/ideal`), `streams/<row>/cycles` and `ns`, `cycles`, `ns` and `binding` (the binding
+    row's label: a note, never a field), `per/<unit>` (`count`, `instructions` and each class's, with `--unit`) and, with
+    `--lines`, `regions/<region>` (each its own `usage`, `page`, `streams`, `cycles`, `ns`, `binding`). The manifest holds the floor of what its run measured; a time is
     compared with it by what reads both (`floor --run`).
 
   Where `summary` gives a standard error it is kept beside its figure (`period_se`, `cycles_se`). Where `summary` gives null,
@@ -159,7 +161,7 @@ checker's `manifest.run_rules(profiles, place, profile_rules)`).
 
 A FIELD is a number of the figures or a rule's count, at its path: `health/lanes`, `window/period`,
 `roles/producer/phases/load/cycles`, `roles/producer/waits/by_barrier/ack/share`, `floor/streams/issue/cycles`,
-`rules/shared_wavefronts_excess`. Text (the window's `anchor`, a floor's `binding`) is a note, never a field. `--text` prints
+`rules/shared_wavefronts_excess`. Text (the window's `anchor`, a floor's `binding` and `sources`) is a note, never a field. `--text` prints
 each, `path = value`, and `warpline.manifest.fields(place)` returns them.
 
 ### <a id="one-launch"></a>One launch

@@ -2,7 +2,8 @@
 card's best rates as a run manifest's `floor` part (`run-manifest --rates`), and compared with a measured time (`floor --run`). The
 profile is the checker's usage fixture (`tests/checker/fixtures/usage/`: its source page, line listing, marked source and a details
 page of the counters), the rates a synthetic card's and the H100's (the shipped card, and `tests/run_floor/h100-issue-rows.card.json`,
-the shipped card with the issue rows its probes' recording measured). A KERNEL'S TIME against it is a timing session's output
+the shipped card with the issue rows its probes' recording measured), and a real cut of an H100 session's page
+(`tests/checker/fixtures/usage_real/`, placed in four neutral regions). A KERNEL'S TIME against it is a timing session's output
 (`tests/run_floor/timing/`: a cut of a real one, fsla-devtools' `device_session`'s sample directory, its kernel renamed) and the
 run's floor a real session's (`tests/run_floor/session/`: a priced session's run manifest, its floor part alone, on the H100);
 a priced session's summary is a stub run's (`tests/run_stub.py`). No GPU."""
@@ -18,6 +19,7 @@ from warpline import facts, floor, manifest, session
 
 HERE = Path(__file__).parent
 USAGE = HERE / "checker" / "fixtures" / "usage"
+REAL = HERE / "checker" / "fixtures" / "usage_real"
 ISSUE_ROWS = HERE / "run_floor" / "h100-issue-rows.card.json"
 #: a timing session's output (its sample directory) and a priced session's directory, cut from real ones
 TIMING = HERE / "run_floor" / "timing"
@@ -30,7 +32,8 @@ CARD = {"format": "warpline-rates/2", "device": "test card", "sms": 4, "source":
                  {"stream": "shared.read", "rate": 128}, {"stream": "shared.write", "rate": 128},
                  {"stream": "l2.shared", "footprint": 131072, "rate": 512}, {"stream": "hbm.read", "rate": 256},
                  {"stream": "hbm.write", "rate": 256},
-                 {"stream": "tensor", "shape": "m64n64k16", "dtype": "bf16.f32", "rate": 0.125}]}
+                 {"stream": "tensor", "shape": "m64n64k16", "dtype": "bf16.f32", "rate": 0.125}],
+        "costs": [{"cost": "shared.port", "op": "cp.async.cg", "cycles": 1.0}]}
 
 
 class Written(unittest.TestCase):
@@ -63,12 +66,23 @@ class Part(Written):
         #: the launch's counters in place of the page's: the HBM's bytes exist there alone
         self.assertEqual(part["usage"]["hbm"], {"read": 65536, "write": 8192})
         self.assertEqual(part["usage"]["l2"], {"bytes": 1600 * 32})
-        self.assertEqual(part["usage"]["shared"], {"read": 128 * 128, "write": 320 * 128})
+        #: the counter of shared writes counts the store's wavefronts, never the async copy's landing: its bytes are the
+        #: page's, its threads times its access, at the card's shared-memory port (32768 bytes, a cycle a 128, over 2 SMs)
+        self.assertEqual(part["usage"]["shared"], {"read": 128 * 128, "write": 64 * 128})
+        self.assertEqual(part["usage"]["shared_port"], {"cp.async.cg": 2048 * 16})
+        self.assertEqual(part["sources"], {"issue": "sm__inst_executed.sum", "tensor": "page",
+                                           "shared": "l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum, "
+                                                     "l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum",
+                                           "shared_port": "page", "l2": "lts__t_sectors_srcunit_tex.sum",
+                                           "hbm": "dram__bytes_read.sum, dram__bytes_write.sum"})
+        self.assertEqual(part["page"], {"instructions": 960, "retries": 0, "copies": {"wavefronts": 256, "ideal": 256}})
         streams = part["streams"]
-        #: every instruction at the cap (960 over 2 SMs at 4 a cycle), the integer class at its own row (128 over 2 at 1)
+        #: every instruction at the cap (the counter's 960 over 2 SMs at 4 a cycle), the integer class at its own row (128 over
+        #: 2 at 1)
         self.assertEqual(streams["issue"]["cycles"], 120)
         self.assertEqual(streams["issue.integer_address"]["cycles"], 64)
-        self.assertEqual(streams["shared.write"]["cycles"], 160)
+        self.assertEqual(streams["shared.write"]["cycles"], 32)
+        self.assertEqual(streams["shared.port cp.async.cg"]["cycles"], 128)
         #: HBM's read: 65536 bytes at 128 a nanosecond (2 SMs of 4), 768 cycles at 1.5 GHz; the tensor pipe binds: 256 MMAs over 2
         #: SMs at 0.125
         self.assertEqual(streams["hbm.read"]["cycles"], 768)
@@ -79,13 +93,16 @@ class Part(Written):
         self.assertEqual(part["regions"]["load"]["usage"]["issue"], {"global": 128})
         self.assertNotIn("kinds", part["usage"])
         said = "\n".join(made.said)
-        self.assertIn("the launch's hbm/read, hbm/write, l2/bytes, shared/read, shared/write from its counters", said)
+        self.assertIn("the launch's issue, shared, l2, hbm from its counters", said)
+        self.assertIn("the hardware's count, sm__inst_executed.sum 960; its source page counted 960 (+0.0%), 0 of them", said)
+        self.assertIn("landings are shared_port bytes (cp.async.cg 32768)", said)
         self.assertIn("no issue row of its own for control, float, global, other, shared_load, shared_store, shuffle", said)
         self.assertNotIn("asked", said)
         #: a field each number, the binding rows notes
         fields = manifest.fields(made.places[0])
         self.assertEqual(fields["floor/streams/issue/cycles"], 120)
         self.assertNotIn("floor/binding", fields)
+        self.assertNotIn("floor/sources/issue", fields)
 
     def test_what_the_profile_did_not_measure_is_asked_and_said(self):
         err = self.written(details=False, expect=2)
@@ -122,6 +139,75 @@ class Part(Written):
         doc["places"][0]["figures"]["floor"]["binding"] = 3
         with self.assertRaisesRegex(manifest.ManifestError, "floor/binding is a name"):
             manifest.loads(json.dumps(doc))
+
+
+class Issue(unittest.TestCase):
+    """THE LAUNCH'S ISSUE, a measured lower bound: the hardware's count of every instruction where the profile collected it, the
+    classes the page's with a wait's retries left out and held under that count."""
+
+    KERNEL = {"issue": {"integer_address": 600, "control": 300, "other": 100}, "tensor": {}, "shared": {"read": 0, "write": 0},
+              "page": {"instructions": 1400, "retries": 400, "copies": {"wavefronts": 0, "ideal": 0}}}
+    COUNTERS = {"sm__cycles_elapsed.avg.per_second": 1e9, "launch__grid_size": 4}
+
+    def floor(self, **counters):
+        return floor.run_floor(self.KERNEL, None, {**self.COUNTERS, **counters}, facts.load_rates(json.dumps(CARD)))
+
+    def test_the_hardwares_count_holds_the_cap_and_the_classes_stay_under_it(self):
+        #: the hardware ran 1100: the page's 1000 outside its retries, and 100 the classes do not hold (its own retries)
+        part, said = self.floor(**{"sm__inst_executed.sum": 1100})
+        self.assertEqual(part["usage"]["issue"], {"integer_address": 600, "control": 300, "other": 100, floor.UNCLASSED: 100})
+        self.assertEqual(part["sources"]["issue"], "sm__inst_executed.sum")
+        self.assertEqual(part["streams"]["issue"]["cycles"], 1100 / 4 / 4)
+        self.assertIn("its source page counted 1400 (+27.3%), 400 of them a wait's retries", "\n".join(said))
+        self.assertIn("the 100 of the hardware's count no class holds are held by the front end's cap alone", "\n".join(said))
+        self.assertNotIn("unclassed", "\n".join(s for s in said if "no issue row of its own" in s))
+        #: the hardware ran 900: the page's other instructions still count 100 over it, taken off each class
+        part, said = self.floor(**{"sm__inst_executed.sum": 900})
+        self.assertEqual(part["usage"]["issue"], {"integer_address": 500, "control": 200, "other": 0, floor.UNCLASSED: 200})
+        self.assertEqual(part["streams"]["issue.integer_address"]["cycles"], 500 / 4)
+        self.assertIn("less the 100 the rest still counts over the hardware's", "\n".join(said))
+
+    def test_with_no_count_the_page_s_classes_its_retries_counted_none(self):
+        part, said = self.floor()
+        self.assertEqual(part["usage"]["issue"], self.KERNEL["issue"])
+        self.assertEqual(part["sources"]["issue"], "page")
+        self.assertIn("its 400 waits' retries counted none", "\n".join(said))
+
+
+class RealCut(Written):
+    """A real cut of an H100 session (`tests/checker/fixtures/usage_real/`): the regions sum to the launch on every stream both
+    price from the page, and where the launch reads a counter instead no region claims more of it than the launch."""
+
+    def test_the_regions_sum_to_the_launch(self):
+        out = self.tmp / "real.run.manifest.json"
+        code, _, err = call(["run-manifest", "--profile", str(REAL / "source.csv"), "--profile", str(REAL / "details.csv"),
+                             "--place", "sample::carry_kernel(Args)", "--launch", "0", "--lines", str(REAL / "kernel.lines"),
+                             "--source-root", str(REAL), "--rates", "h100-80gb-hbm3", "-o", str(out)])
+        self.assertEqual(code, 0, err)
+        part = manifest.loads(out.read_text()).places[0].figures["floor"]
+        regions = [r["usage"] for r in part["regions"].values()]
+
+        def summed(path: str) -> float:
+            kind, _, key = path.partition("/")
+            return sum(r.get(kind, {}).get(key, 0) for r in regions)
+        paged = [k for k, v in part["sources"].items() if v == "page"]
+        self.assertEqual(sorted(paged), ["shared_port", "tensor"])
+        for kind in paged:
+            for key, amount in part["usage"][kind].items():
+                self.assertEqual(summed(f"{kind}/{key}"), amount, f"{kind}/{key}")
+        self.assertGreater(part["usage"]["shared_port"]["cp.async.cg"], 0)
+        #: the launch's shared memory is the counters' (the stores' wavefronts and the loads'): no region's, nor their sum, is
+        #: above it; the L2's is the counter's too, where a region's is the page's theoretical sectors, which may exceed it
+        for op in ("read", "write"):
+            self.assertLessEqual(summed(f"shared/{op}"), part["usage"]["shared"][op])
+            self.assertTrue(all(r["shared"][op] <= part["usage"]["shared"][op] for r in regions))
+        self.assertEqual(part["sources"]["l2"], "lts__t_sectors_srcunit_tex.sum")
+        self.assertEqual(part["regions"]["waits"]["page"]["retries"], part["page"]["retries"])
+        code, text, _ = call(["floor", "--run", str(out), "--rates", "h100-80gb-hbm3"])
+        self.assertEqual(code, 0)
+        for said in ("measured by the profiler's counters: issue (sm__inst_executed.sum)", "from the source page: tensor, shared_port",
+                     "18711486 of them a wait's retries", "[counted]", "[page]", "retries counted none"):
+            self.assertIn(said, text)
 
 
 class Judged(Written):
@@ -231,7 +317,7 @@ class Timed(unittest.TestCase):
         code, out, _ = call([*base, "--timing", str(carry)])
         self.assertEqual(code, 1)
         for said in ("the run's floor on NVIDIA H100 80GB HBM3 (128 SMs) at the SM clock 1.978 GHz", "BINDS",
-                     "the run's floor: ", "(issue binds)", "x the run's floor (stalls and missed overlap)", "by region",
+                     "the run's floor: ", "(l2.shared@131072 binds)", "x the run's floor (stalls and missed overlap)", "by region",
                      "supply.table", "the timed session: //k:time_entry, run 20261207T000617Z-251307-afa4d8b1",
                      "TIME OVER THE BOUND: 356740.0 ns = 4."):
             self.assertIn(said, out)
@@ -304,6 +390,9 @@ class Spec(unittest.TestCase):
         self.assertEqual(spec.profiled, ("SourceCounters", ",".join(floor.run_metrics())))
         self.assertIn("dram__bytes_read.sum", spec.profiled[1])
         self.assertIn("sm__cycles_elapsed.avg.per_second", spec.profiled[1])
+        #: recorded for the reader, never priced: every shared write pass (the copies' landings among them) and the branches
+        self.assertIn("l1tex__data_pipe_lsu_wavefronts_mem_shared_cmd_write.sum", spec.profiled[1])
+        self.assertIn("smsp__inst_executed_op_branch.sum", spec.profiled[1])
         with self.assertRaisesRegex(session.SessionError, "with `profile`"):
             session.read_spec(json.dumps({**doc, "profile": [], "stamps": True}))
         with self.assertRaisesRegex(session.SessionError, "`unit` is"):

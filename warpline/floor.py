@@ -1187,11 +1187,21 @@ def to_data(result: Result) -> dict:
 # ------------------------------------------------------------------------------------------------ the run's floor
 
 #: what a profiled run collects for ITS floor beside the counted streams' metrics (`metrics`): the SM clock it ran at (cycles a
-#: second, its SMs' mean) and its grid (the CTAs, so the SMs its work spread over)
-RUN_METRICS = ("sm__cycles_elapsed.avg.per_second", "launch__grid_size")
-#: the launch's streams the details page's counters give, each from its `COUNTERS` metric: (the usage's path, the metrics)
-_LAUNCH = (("hbm/read", ("hbm.read",)), ("hbm/write", ("hbm.write",)), ("l2/bytes", ("l2",)),
-           ("shared/read", ("shared.read",)), ("shared/write", ("shared.write",)))
+#: second, its SMs' mean) and its grid (the CTAs, so the SMs its work spread over); and two the floor records and does not
+#: price, for the reader of the next run: every shared-memory write pass of the data stage (`..._cmd_write`: the stores'
+#: and the asynchronous copies' landings, where `..._op_st` counts the stores alone) and the branches the hardware executed
+#: (`smsp__inst_executed_op_branch`, against the page's, whose waits' retries its own counting stretches). Every chip Nsight
+#: Compute 2025.3 lists, Turing to Blackwell, offers each.
+RUN_METRICS = ("sm__cycles_elapsed.avg.per_second", "launch__grid_size",
+               "l1tex__data_pipe_lsu_wavefronts_mem_shared_cmd_write.sum", "smsp__inst_executed_op_branch.sum")
+#: the launch's streams the details page's counters give, each from its `COUNTERS` metric: (the usage's part, its paths' keys
+#: and the streams whose metrics give them)
+_LAUNCH = (("hbm", (("read", "hbm.read"), ("write", "hbm.write"))), ("l2", (("bytes", "l2"),)),
+           ("shared", (("read", "shared.read"), ("write", "shared.write"))))
+#: the launch's every warp instruction, as the hardware counted it (`COUNTERS`' `issue`)
+ISSUE_METRIC = "sm__inst_executed.sum"
+#: the issue class of the instructions a measured count holds and the classes do not: held by the front end's cap alone
+UNCLASSED = "unclassed"
 
 
 def run_metrics() -> list[str]:
@@ -1199,22 +1209,34 @@ def run_metrics() -> list[str]:
     return sorted({*metrics(), *RUN_METRICS})
 
 
-def launch_usage(counters: dict[str, float]) -> dict[str, float]:
-    """The launch's usage its details page counted, by the usage's path (`hbm/read`, `l2/bytes`, ...), each a counted stream's
-    metric times its bytes a count (`COUNTERS`: THE ONE MAP from the profiler's metrics to the streams): only the streams
-    whose metric the run collected."""
+def launch_usage(counters: dict[str, float]) -> dict[str, dict[str, float]]:
+    """The launch's usage its details page counted, by part and key (`hbm/read`, `l2/bytes`, ...), each a counted stream's
+    metric times its bytes a count (`COUNTERS`: THE ONE MAP from the profiler's metrics to the streams): only the parts all
+    of whose metrics the run collected."""
     by = {c.stream: c for c in COUNTERS}
     out = {}
-    for path, streams in _LAUNCH:
-        found = [by[s] for s in streams if by[s].metric in counters]
-        if found:
-            out[path] = sum(counters[c.metric] * c.per for c in found)
+    for part, keys in _LAUNCH:
+        if all(by[s].metric in counters for _, s in keys):
+            out[part] = {key: counters[by[s].metric] * by[s].per for key, s in keys}
     return out
 
 
+def _launch_issue(issue: dict[str, float], tensor: float, counted: float) -> tuple[dict[str, float], float]:
+    """THE LAUNCH'S ISSUE, a measured lower bound: the classes (`issue`, the page's, a wait's retries left out) beside the
+    hardware's count of every instruction (`counted`, the MMAs in it): where the classes and the MMAs still sum above the
+    count, each class is lowered by that excess (none below 0), so no class is more than the count leaves it; the count's
+    instructions the classes do not hold are `UNCLASSED`, held by the front end's cap alone. Returns the classes and the
+    excess taken off each."""
+    over = max(0.0, sum(issue.values()) + tensor - counted)
+    classes = {k: max(0.0, n - over) for k, n in issue.items()}
+    rest = counted - tensor - sum(classes.values())
+    return classes | ({UNCLASSED: rest} if rest > 0 else {}), over
+
+
 def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
-    """A run's usage (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read|write`, `l2/bytes`, `hbm/read|write`) as the
-    pricing primitive's usages, each with its path. The L2's bytes are priced as a shared read of no footprint, so at the L2's
+    """A run's usage (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read|write`, `shared_port/<op>`, `l2/bytes`,
+    `hbm/read|write`) as the pricing primitive's usages, each with its path: an asynchronous copy's landing at the card's
+    `shared.port` cost of its op. The L2's bytes are priced as a shared read of no footprint, so at the L2's
     fastest row (the smallest footprint's, [the footprint rule](docs/specs/floor/floor.md#the-rates-warpline-rates2)): a counter
     tells no line an SM reads alone from one every SM shares."""
     out = []
@@ -1226,6 +1248,8 @@ def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
     for op in ("read", "write"):
         out.append((f"shared/{op}", pricing.Usage(f"shared.{op}", usage.get("shared", {}).get(op, 0))))
         out.append((f"hbm/{op}", pricing.Usage(f"hbm.{op}", usage.get("hbm", {}).get(op, 0))))
+    for op, n in usage.get("shared_port", {}).items():
+        out.append((f"shared_port/{op}", pricing.Usage("shared.port", n, (op,))))
     out.append(("l2/bytes", pricing.Usage("l2.shared", usage.get("l2", {}).get("bytes", 0), (0,))))
     return [(path, u) for path, u in out if u.amount > 0]
 
@@ -1277,7 +1301,7 @@ def _said_rows(usage: dict, kinds: dict, rates: Rates, clock_ghz: float) -> list
     each kind executed whose own measure (`issue.kind`) is slower than the row its class is priced at."""
     said = []
     rows = _class_rows(usage, rates)
-    alone = sorted(k for k, r in rows.items() if r is None)
+    alone = sorted(k for k, r in rows.items() if r is None and k != UNCLASSED)
     if alone:
         said.append(f"note: floor: {rates.device} has no issue row of its own for {', '.join(alone)}: each is held by the "
                     f"front end's cap (`issue`) alone")
@@ -1296,11 +1320,14 @@ def run_floor(kernel: dict, regions: dict | None, counters: dict | None, rates: 
               unit: tuple[str, float] | None = None, grid: int | None = None) -> tuple[dict, list[str]]:
     """THE RUN'S FLOOR, a run manifest's `floor` part (docs/specs/floor/floor.md#the-runs-floor): what one launch executed
     (`kernel`, the source page's usage; each region's, `regions`), the launch's streams its details page counted put in place of
-    the page's (`launch_usage`: the HBM's bytes exist only there), priced at the card's best rates at the run's SM clock (its
-    profile's `sm__cycles_elapsed.avg.per_second`, else `clock_ghz`, said) over the SMs its grid occupied (`launch__grid_size`,
-    else `grid`, else every SM of the card, said). `unit` (a name and its count in the launch) gives the instructions a unit of work. A
-    usage's `kinds` (its classes' opcodes' executions) are said where slower than their class's row, never written.
-    Returns the part's figures and the lines said."""
+    the page's (`launch_usage`: the HBM's bytes exist only there) and its issue held to the hardware's count of every
+    instruction (`_launch_issue`), priced at the card's best rates at the run's SM clock (its profile's
+    `sm__cycles_elapsed.avg.per_second`, else `clock_ghz`, said) over the SMs its grid occupied (`launch__grid_size`, else `grid`,
+    else every SM of the card, said). `sources` names what each part of the launch's usage was read from (a counter's metric,
+    or `page`); `page` holds the page's own counts beside it (every instruction it counted, a wait's retries, the copies'
+    data-stage wavefronts). `unit` (a name and its count in the launch) gives the instructions a unit of work. A usage's `kinds`
+    (its classes' opcodes' executions) are said where slower than their class's row, never written. Returns the part's figures
+    and the lines said."""
     counters = counters or {}
     said = []
     if counters.get("sm__cycles_elapsed.avg.per_second"):
@@ -1318,18 +1345,48 @@ def run_floor(kernel: dict, regions: dict | None, counters: dict | None, rates: 
         said.append(f"note: floor: the work spread over {sms} SMs of {rates.device}'s {rates.sms} " +
                     (f"(the grid asked, {grid} CTAs)" if grid else "(every SM)") + ": the profile counted no grid "
                     "(launch__grid_size)")
-    usage = {k: dict(v) for k, v in kernel.items() if k != "kinds"}
-    counted = launch_usage(counters)
-    for path, amount in counted.items():
-        part, _, key = path.partition("/")
-        usage.setdefault(part, {})[key] = amount
+    page = kernel.get("page", {})
+    usage = {k: dict(v) for k, v in kernel.items() if k not in ("kinds", "page")}
+    sources = {k: "page" for k in usage}
+    by = {c.stream: c for c in COUNTERS}
+    for part, amounts in launch_usage(counters).items():
+        usage[part] = amounts
+        sources[part] = ", ".join(by[s].metric for key, s in dict(_LAUNCH)[part])
+    retries = page.get("retries", 0)
+    issue_said = None
+    if counters.get(ISSUE_METRIC):
+        tensor = sum(usage.get("tensor", {}).values())
+        usage["issue"], over = _launch_issue(usage.get("issue", {}), tensor, counters[ISSUE_METRIC])
+        sources["issue"] = ISSUE_METRIC
+        listed = page.get("instructions", 0)
+        issue_said = (f"note: floor: the launch's warp instructions are the hardware's count, {ISSUE_METRIC} "
+                      f"{counters[ISSUE_METRIC]:.10g}; its source page counted {listed:.10g}"
+                      + (f" ({listed / counters[ISSUE_METRIC] - 1:+.1%})" if listed else "")
+                      + f", {retries:.10g} of them a wait's retries, which the page's own counting stretches: each class is the "
+                      f"page's, its retries left out" + (f", less the {over:.10g} the rest still counts over the hardware's"
+                                                         if over else "")
+                      + (f"; the {usage['issue'][UNCLASSED]:.10g} of the hardware's count no class holds are held by the front "
+                         f"end's cap alone (issue/{UNCLASSED})" if UNCLASSED in usage["issue"] else ""))
+    elif retries:
+        issue_said = (f"note: floor: the profile counted no instruction ({ISSUE_METRIC}): the launch's warp instructions are "
+                      f"its source page's, its {retries:.10g} waits' retries counted none (the least they can be)")
+    counted = [k for k, v in sources.items() if v != "page"]
     said.append("note: floor: " + (f"the launch's {', '.join(counted)} from its counters, the rest" if counted else "every stream") +
                 " from its source page's instructions" + ("" if "hbm" in usage else "; no HBM bytes (the profile did not "
                                                                                    "collect dram__bytes_*)"))
+    said += [issue_said] if issue_said else []
+    copies = page.get("copies", {})
+    if usage.get("shared_port"):
+        said.append(f"note: floor: the asynchronous copies' landings are shared_port bytes (" +
+                    ", ".join(f"{op} {n:.6g}" for op, n in usage["shared_port"].items()) +
+                    f"), from the page's threads and access sizes, never a shared write: their {copies.get('wavefronts', 0):.10g} "
+                    f"data-stage wavefronts ({copies.get('ideal', 0):.10g} ideal) are a figure, not priced")
     price = price_run(usage, rates, sms, clock)
     said += [f"note: floor: {path} is priced by no row of {rates.device}'s: left out of the floor" for path in price.unpriced]
     said += _said_rows(usage, kernel.get("kinds", {}), rates, clock)
-    out = {"clock_ghz": round(clock, 6), "sms": sms, "usage": usage, **_figures(price)}
+    out = {"clock_ghz": round(clock, 6), "sms": sms, "usage": usage, "sources": sources, **_figures(price)}
+    if page:
+        out["page"] = page
     if unit is not None:
         name, count = unit
         instructions = sum(usage.get("issue", {}).values()) + sum(usage.get("tensor", {}).values())
@@ -1337,8 +1394,9 @@ def run_floor(kernel: dict, regions: dict | None, counters: dict | None, rates: 
                              "issue": {k: round(v / count, 3) for k, v in usage.get("issue", {}).items()},
                              "tensor": {k: round(v / count, 3) for k, v in usage.get("tensor", {}).items()}}}
     if regions is not None:
-        mine = {name: {k: v for k, v in u.items() if k != "kinds"} for name, u in regions.items()}
-        out["regions"] = {name: {"usage": u, **_figures(price_run(u, rates, sms, clock))} for name, u in mine.items()}
+        mine = {name: {k: v for k, v in u.items() if k not in ("kinds", "page")} for name, u in regions.items()}
+        out["regions"] = {name: {"usage": u, **({"page": regions[name]["page"]} if "page" in regions[name] else {}),
+                                 **_figures(price_run(u, rates, sms, clock))} for name, u in mine.items()}
     return out, said
 
 
@@ -1357,19 +1415,31 @@ def judge_run(part: dict, rates: Rates, clock_ghz: float | None = None, ns: floa
 
     def amount(path: str) -> float:
         return paths[path].amount
+    sources = part.get("sources", {})
+
+    def source(r: Rate, on: tuple[str, ...]) -> str | None:
+        """What a row's usage was read from: `counted` (the profiler's counters), `page` (the source page) or None where the
+        part names none (a manifest written before it did); an issue class's row is the page's whatever the total's is."""
+        if not sources:
+            return None
+        got = {"page" if r.stream == "issue" and r.key else sources.get(p.split("/")[0]) for p in on}
+        got = {None if g is None else "page" if g == "page" else "counted" for g in got}
+        return got.pop() if len(got) == 1 else "counted and page"
     streams = [{"row": r.label, "scope": SCHEMA.streams[r.stream].scope if r.stream in SCHEMA.streams else "sm",
-                "usage": {p: amount(p) for p in on}, "rate": pricing.rate_at(rates, r, clock), "cycles": c, "ns": n}
+                "usage": {p: amount(p) for p in on}, "rate": pricing.rate_at(rates, r, clock), "cycles": c, "ns": n,
+                "source": source(r, on)}
                for r, on, c, n in price.rows]
     out = {"device": rates.device, "rates": rates.said, "clock_ghz": clock, "sms": sms, "streams": streams,
            "cycles": price.cycles, "ns": price.ns, "binding": price.binding.label if price.binding else None,
-           "unpriced": list(price.unpriced), "per": part.get("per", {}),
-           "issue_rows": {k: (r.label if r else "issue") for k, r in _class_rows(usage, rates).items()},
+           "unpriced": list(price.unpriced), "per": part.get("per", {}), "sources": sources, "page": part.get("page", {}),
+           "issue_rows": {k: (r.label if r else "issue") for k, r in _class_rows(usage, rates).items() if k != UNCLASSED},
            "regions": {}}
     for name, region in (part.get("regions") or {}).items():
         p = price_run(region["usage"], rates, sms, clock)
         out["regions"][name] = {"cycles": p.cycles, "ns": p.ns, "binding": p.binding.label if p.binding else None,
                                 "instructions": sum(region["usage"].get("issue", {}).values()) +
-                                sum(region["usage"].get("tensor", {}).values())}
+                                sum(region["usage"].get("tensor", {}).values()),
+                                "retries": region.get("page", {}).get("retries", 0)}
     if ns is not None:
         ratio = ns / price.ns if price.ns else None
         out["measured"] = {"ns": ns, "cycles": ns * clock, "over_floor": ratio}
@@ -1384,13 +1454,15 @@ def run_report(data: dict) -> str:
     time over the floor, the instructions a unit of work by class, and each region's floor."""
     out = [f"the run's floor on {data['device']} ({data['sms']} SMs) at the SM clock {data['clock_ghz']:.4g} GHz; the rates "
            f"{data['rates']}",
+           *_said_sources(data),
            "  what the launch executed, each stream at its best rate with nothing stalled:"]
     for s in sorted(data["streams"], key=lambda s: -s["cycles"]):
         unit = "a cycle an SM" if s["scope"] == "sm" else "a ns, every SM"
         used = ", ".join(f"{p} {v:.6g}" for p, v in s["usage"].items())
         mark = "  BINDS" if s["row"] == data["binding"] else ""
+        whence = f" [{s['source']}]" if s.get("source") else ""
         out.append(f"    {s['row']:<24} {s['cycles']:>12.6g} cycles {s['ns']:>12.6g} ns  at {s['rate']:.4g} {unit}  ({used})"
-                   f"{mark}")
+                   f"{whence}{mark}")
     for path in data["unpriced"]:
         out.append(f"    {path}: no row of the card prices it: left out")
     out.append(f"  the run's floor: {data['cycles']:.6g} cycles, {data['ns']:.6g} ns ({data['binding'] or 'no stream'} binds)")
@@ -1408,6 +1480,29 @@ def run_report(data: dict) -> str:
     if data["regions"]:
         out.append("  by region (each its own floor, the launch's SMs):")
         for name, r in sorted(data["regions"].items(), key=lambda kv: -kv[1]["cycles"]):
+            retries = f", {r['retries']:.6g} retries counted none" if r.get("retries") else ""
             out.append(f"    {name:<24} {r['cycles']:>12.6g} cycles  {r['instructions']:>12.6g} instructions  "
-                       f"({r['binding'] or 'no work'} binds)")
+                       f"({r['binding'] or 'no work'} binds{retries})")
     return "\n".join(out) + "\n"
+
+
+def _said_sources(data: dict) -> list[str]:
+    """What the run's floor was read from, in words a reader acts on: which parts of the launch's usage are the profiler's
+    counters and which the source page's, the page's own count of instructions and a wait's retries beside the hardware's,
+    and the asynchronous copies' landings and their data-stage wavefronts. None for a manifest written before it said them."""
+    sources, page = data.get("sources") or {}, data.get("page") or {}
+    if not sources:
+        return []
+    counted = [f"{k} ({v})" for k, v in sources.items() if v != "page"]
+    paged = [k for k, v in sources.items() if v == "page"]
+    out = [f"  measured by the profiler's counters: {'; '.join(counted) or 'none'}" +
+           ("; the issue classes are the page's, held under the count" if sources.get("issue", "page") != "page" else "")]
+    out.append(f"  from the source page: {', '.join(paged) or 'none'}")
+    if page.get("instructions"):
+        out.append(f"  the source page counted {page['instructions']:.10g} warp instructions, {page.get('retries', 0):.10g} of them "
+                   f"a wait's retries (counted none: the page's own counting stretches them)")
+    copies = page.get("copies") or {}
+    if copies.get("wavefronts"):
+        out.append(f"  the asynchronous copies' {copies['wavefronts']:.10g} data-stage wavefronts ({copies.get('ideal', 0):.10g} "
+                   f"ideal) are recorded, not priced: their landings are priced as shared_port bytes")
+    return out
