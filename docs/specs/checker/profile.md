@@ -63,13 +63,16 @@ that stops exporting a column is a refusal, not a silent zero.
   (`Hopper (sm_90)`) is a text, never instances. `narrowed_details(text, keep)` writes the page with only the results `keep`
   holds: the one launch `run-manifest --launch` selects ([the run manifest](../run/run-manifest.md#one-launch)).
 - `source_rows(text)` returns a `SourceProfile(kernel, rows, reasons, sectors)`, a `SourceRow(address, source, executed, space,
-  wavefronts, ideal, excess, stalls, samples, sectors)` for each instruction: Instructions Executed, its Address Space, the shared-memory
+  wavefronts, ideal, excess, stalls, samples, sectors, lanes, size)` for each instruction: Instructions Executed, its Address Space, the shared-memory
   wavefronts (L1 Wavefronts Shared, Ideal, Excessive), the stall samples by reason (`stall_long_sb` as `long_sb`, zero
   counts left out; `reasons` lists the reasons the page exports, so a reason it does not export is not read as one that
   sampled nothing), all the warp state samples taken at it (Warp Stall Sampling (All Samples)) and the L2 sectors its global
   and local accesses ask for (L2 Theoretical Sectors Global and Local, `L2_COLUMNS`: read where the page exports both, the
   profile's `sectors` true; a row's `sectors` None where it does not, never 0; the run's floor reads them,
-  [the floor](../floor/floor.md#the-runs-floor)); `.opcode` is the source's opcode, its predicate left off. The source page's columns
+  [the floor](../floor/floor.md#the-runs-floor)), and the threads it executed predicated on and its access's bits
+  (Predicated-On Thread Instructions Executed and Access Size, `COPY_COLUMNS`, 0 where the page exports none or the
+  instruction accesses no memory: what an asynchronous copy, `LDGSTS`, lands, the page refused where it holds one executed
+  without them); `.opcode` is the source's opcode, its predicate left off. The source page's columns
   are the metrics of the sections collected: Address Space, the instructions' counts and the samples are required (`SOURCE_COLUMNS`; a profile without `SourceCounters` has none, and the refusal names the section), and
   the three wavefront columns where an instruction's address space is shared. Nsight Compute exports no wavefront column for a
   kernel with no shared-memory instruction (seen with 2025.3 and the full set): there each instruction's wavefronts are 0,

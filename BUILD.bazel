@@ -430,7 +430,8 @@ py_test(
 )
 
 #: THE RUN'S FLOOR's tests (`tests/test_run_floor.py`, docs/specs/floor/floor.md#the-runs-floor): what a launch executed, from the
-#: checker's usage fixture (a source page, a line listing, marked sources, the counters), priced into a run manifest's `floor`
+#: checker's usage fixture (a source page, a line listing, marked sources, the counters) and its real cut of an H100 session's page
+#: (the regions summed to the launch), priced into a run manifest's `floor`
 #: part at a synthetic card's and the H100's rates (the shipped card and a test's card with the recording's issue rows), the
 #: time over it (`floor --run`), a kernel's time from a timing session's output (`tests/run_floor/timing/`) against a real priced
 #: session's run's floor (`tests/run_floor/session/`), judged and owed, and a priced session's spec and summary. No GPU.
@@ -440,7 +441,7 @@ py_test(
     srcs = ["tests/test_run_floor.py", "tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py",
             "tests/recorder/helpers.py"],
     data = ["tests/run_stub.py"] + glob(["tests/checker/fixtures/profile_rules/**", "tests/checker/fixtures/usage/**",
-                                         "tests/run_floor/**"]),
+                                         "tests/checker/fixtures/usage_real/**", "tests/run_floor/**"]),
     imports = ["tests"],
     main = "tests/test_run_floor.py",
     deps = [":warpline"],

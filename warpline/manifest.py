@@ -38,7 +38,7 @@ Neither holds a time, a path, a host or a run's identity, and both are written i
 same bytes. A FIELD is a number of a place's figures or the count of a rule, named by its path (`kernel/registers`,
 `loops/held_many.cu/1/live`, `window/period`, `roles/producer/phases/load/cycles`, `rules/stack_memory`): what a bound or a
 hash names and what coverage lists (`fields`). Text in the figures (a loop's `at`, the window's `anchor`, the run's floor's
-`binding` rows) is a note, never a field.
+`binding` rows and `sources`) is a note, never a field.
 """
 from __future__ import annotations
 
@@ -62,8 +62,9 @@ STRUCTURAL = ("health/lanes", "health/roles", "health/dropped", "launch/scopes")
 #: `samples`, `share`, `executed`, `wavefronts` and `stalls` by reason), then THE RUN'S FLOOR (`floor`: its usage by stream,
 #: each stream's cycles and nanoseconds at the card's best rates, the floor and its binding row, for the kernel and each region)
 RUN_PARTS = ("health", "launch", "window", "roles", "twin", "counters", "instances", "regions", "floor")
-#: the text a run's figures may hold, each a note and never a field: the window's anchor, a floor's binding row
-_RUN_TEXT = re.compile(r"^(?:window/anchor|floor/binding|floor/regions/[^/]+/binding)$")
+#: the text a run's figures may hold, each a note and never a field: the window's anchor, a floor's binding row, and what each
+#: part of a run's floor's usage was read from (`floor/sources/<part>`: a counter's metric, or `page`)
+_RUN_TEXT = re.compile(r"^(?:window/anchor|floor/binding|floor/regions/[^/]+/binding|floor/sources/[^/]+)$")
 #: the parts only a record gives: a run manifest that holds one is a STAMPED run's (`stamped`)
 RECORDED = ("health", "launch", "window", "roles")
 
@@ -181,8 +182,8 @@ def valid(figures, where: str) -> str | None:
 def valid_run(figures, where: str) -> str | None:
     """Why a run's figures read from a file are not figures (None where they are): an object of the parts `health`, `launch`,
     `window`, `roles`, `twin`, `counters` and `instances` (each absent where not measured), every figure a finite number, the
-    structural ones counts, the twin's times above 0 in pairs (`twins`), and the only text the window's `anchor` and the run's
-    floor's binding rows (`floor/binding`, `floor/regions/<region>/binding`)."""
+    structural ones counts, the twin's times above 0 in pairs (`twins`), and the only text the window's `anchor`, the run's
+    floor's binding rows (`floor/binding`, `floor/regions/<region>/binding`) and its sources (`floor/sources/<part>`)."""
     if not isinstance(figures, dict) or set(figures) - set(RUN_PARTS):
         return f"{where}: a run's figures are an object of {', '.join(RUN_PARTS)}"
     def walk(node, path):
@@ -195,7 +196,7 @@ def valid_run(figures, where: str) -> str | None:
                     return bad
             elif _RUN_TEXT.match(p):
                 if not isinstance(v, str):
-                    return f"{where}: {p} is a name (the anchor's, the binding row's)"
+                    return f"{where}: {p} is a name (the anchor's, the binding row's, a source's)"
             elif not _number(v) or (p in STRUCTURAL and not _count(v)):
                 return f"{where}: {p} must be {'a count, 0 or more' if p in STRUCTURAL else 'a number'}"
     for part, node in figures.items():

@@ -3,7 +3,9 @@
  "said": [
   "note: floor: the session ran 3 rep(s); its counts are one launch's",
   "note: floor: the counts are launch 0 of the profile's, on NVIDIA H100 80GB HBM3 (measured on NVIDIA H100 80GB HBM3 by the probe at 48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276)",
-  "note: floor: the launch's hbm/read, hbm/write, l2/bytes, shared/read, shared/write from its counters, the rest from its source page's instructions",
+  "note: floor: the launch's issue, shared, l2, hbm from its counters, the rest from its source page's instructions",
+  "note: floor: the launch's warp instructions are the hardware's count, sm__inst_executed.sum 66404989; its source page counted 85248238 (+28.4%), 18711486 of them a wait's retries, which the page's own counting stretches: each class is the page's, its retries left out, less the 131763 the rest still counts over the hardware's; the 1013989 of the hardware's count no class holds are held by the front end's cap alone (issue/unclassed)",
+  "note: floor: the asynchronous copies' landings are shared_port bytes (cp.async.ca 6.53558e+07, cp.async.cg 8.69745e+08), from the page's threads and access sizes, never a shared write: their 35340816 data-stage wavefronts (7769912 ideal) are a figure, not priced",
   "note: floor: NVIDIA H100 80GB HBM3 has no issue row of its own for control, conversion_unit, global, other: each is held by the front end's cap (`issue`) alone",
   "note: floor: FLO (integer_address, 694592 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 0.5155",
   "note: floor: IADD3 (integer_address, 4148640 executed) is priced at its class's row issue.integer_address (2.061 a cycle an SM); its own kind measures 2.038",
@@ -22,21 +24,26 @@
      "sms": 128,
      "usage": {
       "issue": {
-       "control": 16857255,
-       "conversion_unit": 74880,
-       "float": 16768,
-       "global": 2300128,
-       "integer_address": 36788816,
-       "other": 8878311,
-       "select_compare": 10344560,
-       "shared_load": 7889984,
-       "shared_store": 1409408,
-       "shuffle": 688128
+       "control": 4843245,
+       "conversion_unit": 0.0,
+       "float": 0.0,
+       "global": 2168365,
+       "integer_address": 36657053,
+       "other": 1917309,
+       "select_compare": 10212797,
+       "shared_load": 7758221,
+       "shared_store": 1277645,
+       "shuffle": 556365,
+       "unclassed": 1013989.0
       },
       "tensor": {},
       "shared": {
        "read": 549690624,
        "write": 192814336
+      },
+      "shared_port": {
+       "cp.async.ca": 65355776.0,
+       "cp.async.cg": 869744640.0
       },
       "l2": {
        "bytes": 1637606112
@@ -45,6 +52,14 @@
        "read": 65759232,
        "write": 24782592
       }
+     },
+     "sources": {
+      "issue": "sm__inst_executed.sum",
+      "tensor": "page",
+      "shared": "l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum, l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum",
+      "shared_port": "page",
+      "l2": "lts__t_sectors_srcunit_tex.sum",
+      "hbm": "dram__bytes_read.sum, dram__bytes_write.sum"
      },
      "streams": {
       "hbm.read": {
@@ -72,37 +87,49 @@
        "ns": 5945.314
       },
       "issue": {
-       "cycles": 174868.353,
-       "ns": 88338.429
-      },
-      "issue.float": {
-       "cycles": 33.126,
-       "ns": 16.734
+       "cycles": 136215.496,
+       "ns": 68812.125
       },
       "issue.integer_address": {
-       "cycles": 139476.682,
-       "ns": 70459.582
+       "cycles": 138977.132,
+       "ns": 70207.223
       },
       "issue.select_compare": {
-       "cycles": 39681.863,
-       "ns": 20046.128
+       "cycles": 39176.418,
+       "ns": 19790.792
       },
       "issue.shuffle": {
-       "cycles": 5218.455,
-       "ns": 2636.212
+       "cycles": 4219.223,
+       "ns": 2131.429
       },
       "issue.shared_load": {
-       "cycles": 59775.504,
-       "ns": 30196.854
+       "cycles": 58777.251,
+       "ns": 29692.566
       },
       "issue.shared_store": {
-       "cycles": 10683.031,
-       "ns": 5396.758
+       "cycles": 9684.294,
+       "ns": 4892.225
+      },
+      "shared.port cp.async.cg": {
+       "cycles": 15342.096,
+       "ns": 7750.383
+      },
+      "shared.port cp.async.ca": {
+       "cycles": 5335.128,
+       "ns": 2695.152
       }
      },
-     "cycles": 174868.353,
-     "ns": 88338.429,
-     "binding": "issue",
+     "cycles": 171386.12,
+     "ns": 86579.306,
+     "binding": "l2.shared@131072",
+     "page": {
+      "instructions": 85248238,
+      "retries": 18711486,
+      "copies": {
+       "wavefronts": 35340816,
+       "ideal": 7769912
+      }
+     },
      "regions": {
       "entry": {
        "usage": {
@@ -122,8 +149,17 @@
          "read": 0.0,
          "write": 17186816.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 24248320.0
+        }
+       },
+       "page": {
+        "instructions": 1671872,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -181,8 +217,17 @@
          "read": 219713536.0,
          "write": 1474560.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 65536.0
+        }
+       },
+       "page": {
+        "instructions": 2482496,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -240,10 +285,21 @@
         "tensor": {},
         "shared": {
          "read": 25165824.0,
-         "write": 25165824.0
+         "write": 0.0
+        },
+        "shared_port": {
+         "cp.async.ca": 25165824.0
         },
         "l2": {
          "bytes": 25165824.0
+        }
+       },
+       "page": {
+        "instructions": 2986112,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 196608,
+         "ideal": 196608
         }
        },
        "streams": {
@@ -254,10 +310,6 @@
         "shared.read": {
          "cycles": 1536.072,
          "ns": 775.979
-        },
-        "shared.write": {
-         "cycles": 1536.06,
-         "ns": 775.973
         },
         "issue": {
          "cycles": 6125.364,
@@ -274,6 +326,10 @@
         "issue.shared_load": {
          "cycles": 5958.107,
          "ns": 3009.863
+        },
+        "shared.port cp.async.ca": {
+         "cycles": 2054.339,
+         "ns": 1037.792
         }
        },
        "cycles": 6125.364,
@@ -293,8 +349,17 @@
          "read": 25165824.0,
          "write": 0.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 0.0
+        }
+       },
+       "page": {
+        "instructions": 3670016,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -342,8 +407,17 @@
          "read": 0.0,
          "write": 74834944.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 50331648.0
+        }
+       },
+       "page": {
+        "instructions": 8207376,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -393,8 +467,17 @@
          "read": 0.0,
          "write": 0.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 0.0
+        }
+       },
+       "page": {
+        "instructions": 2490336,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -428,10 +511,21 @@
         "tensor": {},
         "shared": {
          "read": 147030016.0,
-         "write": 2179981312.0
+         "write": 0.0
+        },
+        "shared_port": {
+         "cp.async.cg": 588120064.0
         },
         "l2": {
          "bytes": 1099677696.0
+        }
+       },
+       "page": {
+        "instructions": 11630528,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 17031104,
+         "ideal": 4692992
         }
        },
        "streams": {
@@ -442,10 +536,6 @@
         "shared.read": {
          "cycles": 8974.421,
          "ns": 4533.617
-        },
-        "shared.write": {
-         "cycles": 133060.698,
-         "ns": 67218.412
         },
         "issue": {
          "cycles": 23857.517,
@@ -462,11 +552,15 @@
         "issue.shared_load": {
          "cycles": 15229.344,
          "ns": 7693.424
+        },
+        "shared.port cp.async.cg": {
+         "cycles": 10374.303,
+         "ns": 5240.797
         }
        },
-       "cycles": 133060.698,
-       "ns": 67218.412,
-       "binding": "shared.write"
+       "cycles": 115088.416,
+       "ns": 58139.336,
+       "binding": "l2.shared@131072"
       },
       "supply.close.routing": {
        "usage": {
@@ -480,10 +574,21 @@
         "tensor": {},
         "shared": {
          "read": 75800576.0,
-         "write": 2199615488.0
+         "write": 0.0
+        },
+        "shared_port": {
+         "cp.async.cg": 281624576.0
         },
         "l2": {
          "bytes": 480758816.0
+        }
+       },
+       "page": {
+        "instructions": 12180016,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 17184496,
+         "ideal": 2566328
         }
        },
        "streams": {
@@ -494,10 +599,6 @@
         "shared.read": {
          "cycles": 4626.717,
          "ns": 2337.283
-        },
-        "shared.write": {
-         "cycles": 134259.119,
-         "ns": 67823.82
         },
         "issue": {
          "cycles": 24984.673,
@@ -514,11 +615,15 @@
         "issue.shared_load": {
          "cycles": 12214.653,
          "ns": 6170.489
+        },
+        "shared.port cp.async.cg": {
+         "cycles": 4967.793,
+         "ns": 2509.585
         }
        },
-       "cycles": 134259.119,
-       "ns": 67823.82,
-       "binding": "shared.write"
+       "cycles": 50314.534,
+       "ns": 25417.446,
+       "binding": "l2.shared@131072"
       },
       "supply.close.scales": {
        "usage": {
@@ -533,10 +638,21 @@
         "tensor": {},
         "shared": {
          "read": 0.0,
-         "write": 128933888.0
+         "write": 10072064.0
+        },
+        "shared_port": {
+         "cp.async.ca": 40189952.0
         },
         "l2": {
          "bytes": 214369280.0
+        }
+       },
+       "page": {
+        "instructions": 2182416,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 928608,
+         "ideal": 313984
         }
        },
        "streams": {
@@ -545,8 +661,8 @@
          "ns": 11333.582
         },
         "shared.write": {
-         "cycles": 7869.807,
-         "ns": 3975.599
+         "cycles": 614.774,
+         "ns": 310.566
         },
         "issue": {
          "cycles": 4476.755,
@@ -567,6 +683,10 @@
         "issue.shared_store": {
          "cycles": 696.129,
          "ns": 351.664
+        },
+        "shared.port cp.async.ca": {
+         "cycles": 3280.789,
+         "ns": 1657.36
         }
        },
        "cycles": 22435.138,
@@ -587,8 +707,17 @@
          "read": 0.0,
          "write": 52752384.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 0.0
+        }
+       },
+       "page": {
+        "instructions": 2816864,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -633,8 +762,17 @@
          "read": 39034880.0,
          "write": 16449536.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 32768.0
+        }
+       },
+       "page": {
+        "instructions": 11339488,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -682,9 +820,9 @@
       "consumers": {
        "usage": {
         "issue": {
-         "control": 12914631,
+         "control": 1032384,
          "integer_address": 2705856,
-         "other": 7211831,
+         "other": 382592,
          "select_compare": 621024,
          "shared_load": 137376
         },
@@ -693,8 +831,17 @@
          "read": 17584128.0,
          "write": 0.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 11706368.0
+        }
+       },
+       "page": {
+        "instructions": 23590718,
+        "retries": 18711486,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {
@@ -707,8 +854,8 @@
          "ns": 542.2
         },
         "issue": {
-         "cycles": 48391.264,
-         "ns": 24445.866
+         "cycles": 10008.691,
+         "ns": 5056.101
         },
         "issue.integer_address": {
          "cycles": 10258.656,
@@ -723,9 +870,9 @@
          "ns": 525.771
         }
        },
-       "cycles": 48391.264,
-       "ns": 24445.866,
-       "binding": "issue"
+       "cycles": 10258.656,
+       "ns": 5182.376,
+       "binding": "issue.integer_address"
       },
       "other": {
        "usage": {
@@ -735,8 +882,17 @@
          "read": 0.0,
          "write": 0.0
         },
+        "shared_port": {},
         "l2": {
          "bytes": 0.0
+        }
+       },
+       "page": {
+        "instructions": 0,
+        "retries": 0,
+        "copies": {
+         "wavefronts": 0,
+         "ideal": 0
         }
        },
        "streams": {},
