@@ -34,7 +34,7 @@ as often as it likes.
 | (coverage) | that every numeric field is judged by something | `"coverage": true`; `waive` entries |
 | (strict) | that every `violations` declaration that allows findings names a place that has one | `"strict": true` |
 
-    python -m warpline manifest <binary> -o build.manifest.json [--arch sm_90a] [--toolkit DIR] [--lines <listing>]
+    python -m warpline manifest <binary> -o build.manifest.json [--arch sm_90a] [--toolkit DIR] [--lines <listing> [--source-root DIR]]
         [--notices <build log>]... [--ledger <ledger.json>]
     python -m warpline manifest <binary> --text [--kernel REGEX] [--lines <listing>]    # every field, a line each, for a person
     python -m warpline compare build.manifest.json [run.manifest.json ...] --declare declarations.json [--notes notes.json]
@@ -280,7 +280,7 @@ fails the build and prints itself. The manifest is a side output, the output gro
     filegroup(name = "tile_manifest", srcs = [":tile_check"], output_group = "manifest")     # tile_check.manifest.json
 
 A rule of the project's own makes the same two actions with `warpline_check_actions(ctx, name, binary, declarations, arch=,
-toolkit=, notices=, ledger=, notes=, lines=, runs=)` (Files, not labels), its attributes extended by `WARPLINE_CHECK_ATTRS` (the
+toolkit=, notices=, ledger=, notes=, lines=, sources=, runs=)` (Files, not labels), its attributes extended by `WARPLINE_CHECK_ATTRS` (the
 checker's command): the rule that links a library calls it on the library, once an architecture, so the library's own build
 fails on a refusal, and returns the manifest's and the comparison's files (`struct(manifest, units, report)`) as its outputs.
 

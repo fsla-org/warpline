@@ -149,6 +149,16 @@ With `--lines LISTING` (the binary's `nvdisasm --print-line-info-inline` listing
 layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). `python -m warpline regions --profile CSV --lines
 LISTING [--source-root DIR] [--place NAME] [--launch I]` prints them as text, the most sampled region first; it belongs to the checker module.
 
+## The checker's `lines`
+
+`python -m warpline lines --profile CSV --lines LISTING [--source-root DIR] [--place NAME] [--launch I] [--region NAME]
+[--instructions] [--top N]` reads inside a region: its source lines by samples (each line's share of the region, its samples,
+instructions, executions and text), with `--instructions` its instructions in order (samples, executions, the stall reasons'
+split, the SASS and the line), and its summary by opcode (samples, sites, executions, samples a thousand executions); every region,
+the most sampled first, or the one `--region` names. It first holds the source page to the listing's function instruction for
+instruction (the count, each opcode, each offset) and refuses where they differ ([the run
+layer](run-layer.md#a-regions-lines-and-instructions-warpline-lines)). Plain text; exit 0, and 2 when refused.
+
 With `--rates CARD` (`--clock GHZ` and `--grid CTAS` where the profile counted no clock and no grid, `--unit NAME=COUNT`) the run
 manifest holds THE RUN'S FLOOR, `figures/floor`: what the launch executed (its source page's instructions by class, its MMAs, its
 shared wavefronts and L2 sectors, by region with `--lines`; its counters' HBM, L2 and shared bytes where the profile collected

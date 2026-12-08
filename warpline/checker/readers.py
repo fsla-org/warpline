@@ -8,6 +8,7 @@
     demangled(text, names)  `c++filt` output, a line a name   -> {name: demangled}
     source_lines(text)      `nvdisasm --print-line-info`      -> {function: {address: (file, line)}}   (optional)
     inline_frames(text)     `nvdisasm --print-line-info-inline` -> {function: {address: ((file, line), ...)}}, innermost first
+    listed_instructions(text) any `nvdisasm` listing          -> {function: [(address, opcode)]}, in the listing's order
     life_ranges(text)       `nvdisasm --print-life-ranges`    -> {function: {address: Marks}}   (the registers read and written)
 
 THE LINE GRAMMAR is here once, public, for a consumer that reads a listing these readers do not:
@@ -239,6 +240,35 @@ def inline_frames(text: str) -> dict[str, dict[int, tuple[tuple[str, int], ...]]
                 chain, pending = tuple(pending), []
             if chain:
                 current[int(m.group(1), 16)] = chain
+    return found
+
+
+def listed_instructions(text: str) -> dict[str, list[tuple[int, str]]]:
+    """Every function of a disassembly by `nvdisasm` (a `.text.<name>` section, with or without source-line marks): its
+    instructions in the listing's order, each `(address, opcode)`, the opcode with its modifiers and its predicate left off, as
+    a source page spells it (`ncu.SourceRow.opcode`). A function listed twice (the cubins of a library concatenated) is read once
+    where its two listings are the same, and refused where they differ."""
+    found: dict[str, list[tuple[int, str]]] = {}
+    name: str | None = None
+    current: list[tuple[int, str]] = []
+
+    def close() -> None:
+        if name is None:
+            return
+        if name in found and found[name] != current:
+            raise ReaderError(f"function {name} is listed twice with different instructions (one build's listing)")
+        found[name] = current
+
+    for line in text.splitlines():
+        if m := TEXT_SECTION.match(line):
+            close()
+            name, current = m.group(1), []
+        elif line.lstrip().startswith(".section"):
+            close()
+            name, current = None, []
+        elif name is not None and (m := INSTRUCTION.match(line)):
+            current.append((int(m.group(1), 16), m.group(3)))
+    close()
     return found
 
 

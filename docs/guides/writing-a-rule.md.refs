@@ -1,6 +1,7 @@
 {"python": "3.14"}
 {"pinned_at": "50819ec2bb07", "reviewed": true, "sha256": "6025ff40ee3d50de", "target": "docs/guides/checking.md#what-a-loop-holds"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "d2cb4eba772b1515", "target": "docs/guides/declaring.md#a-site"}
+{"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "c627aa0b0ac6fcbe", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "900d80e8820c791c", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
@@ -10,6 +11,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/collectives.cu"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/held_few.cu"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/mma.cu"}
+{"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "", "target": "examples/checker/regions/marked.cu"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/serialized.cu"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/stages.cu"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/stages.cu::loop_join"}

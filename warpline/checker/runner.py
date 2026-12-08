@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 from .. import facts
-from . import model, ncu, readers
+from . import model, ncu, readers, regions
 
 
 class ToolError(RuntimeError):
@@ -70,13 +70,17 @@ def _run(argv: list[str], cwd: str | None = None) -> str:
 
 
 def kernels_of(binary: str, arch: str | None = None, toolkit: str | None = None,
-               lines: str | None = None, life: bool = False, allow_empty: bool = False) -> dict[str, model.Kernel]:
+               lines: str | None = None, life: bool = False, allow_empty: bool = False,
+               sources: str | None = None) -> dict[str, model.Kernel]:
     """Every kernel of a binary (an executable, a shared library, a fatbin or a cubin), for one architecture when
     `arch` (`sm_90a`) is given. The binary must hold one image per function name: select an architecture otherwise.
     `lines`: the path of the disassembly with source-line marks (`nvdisasm --print-line-info` of the binary's cubin, built
     with `--generate-line-info`); none: the kernels know no source lines. `life`: each kernel's marks are its images' life
     ranges (`life_listing`), so its registers are the listing's, not its operands'. `allow_empty`: a binary with no kernel is no
-    kernels, not an error (a unit of a program that holds none)."""
+    kernels, not an error (a unit of a program that holds none). `sources`: the root the sources `lines` names are read under,
+    for each kernel's marked regions (`regions.with_sources`); none: the kernels know no regions."""
+    if sources is not None and not lines:
+        raise ToolError("the sources' markers are read at the lines the listing names: give the listing (--lines) with them")
     cuobjdump, nvdisasm, filt = tool("cuobjdump", toolkit), tool("nvdisasm", toolkit), demangler(toolkit)
     select = ["-arch", arch] if arch else []
     sass = _run([cuobjdump, "-sass", *select, binary])
@@ -97,7 +101,13 @@ def kernels_of(binary: str, arch: str | None = None, toolkit: str | None = None,
             return {}
         raise ToolError(f"{binary}: no kernel in the disassembly")
     pretty = subprocess.run([filt], input="\n".join(names) + "\n", capture_output=True, text=True, check=True).stdout
-    return model.kernels_from_text(sass, cfg, res, pretty, Path(lines).read_text() if lines else None, ranges)
+    return _with_sources(model.kernels_from_text(sass, cfg, res, pretty, Path(lines).read_text() if lines else None, ranges),
+                         sources)
+
+
+def _with_sources(kernels: dict[str, model.Kernel], sources: str | None) -> dict[str, model.Kernel]:
+    """The kernels with their marked regions, read under `sources` (`regions.with_sources`); as they are without."""
+    return regions.with_sources(kernels, Path(sources)) if sources is not None else kernels
 
 
 #: the extracted builds the cache keeps, the one just used among them, by last use
@@ -217,20 +227,25 @@ def fixture_stem(path: str) -> str:
     return path
 
 
-def kernels_of_files(stem: str, lines: str | None = None) -> dict[str, model.Kernel]:
+def kernels_of_files(stem: str, lines: str | None = None, sources: str | None = None) -> dict[str, model.Kernel]:
     """The kernels of tool outputs saved as `<stem>.sass` (`cuobjdump -sass`), `<stem>.cfg.dot` (`nvdisasm -bbcfg
     -poff`), `<stem>.res` (`cuobjdump -res-usage`) and, optionally, `<stem>.names` (`c++filt` over the functions in
     the listing's order), `<stem>.lines` (`nvdisasm --print-line-info`: the source lines; `lines` names another file for
-    them) and `<stem>.life` (`nvdisasm --print-life-ranges`: the registers' marks): no toolkit needed."""
+    them), `<stem>.life` (`nvdisasm --print-life-ranges`: the registers' marks) and `<stem>.sources/` (the sources the lines
+    name, read for their `@region` markers; `sources` names another root): no toolkit needed."""
     stem = fixture_stem(stem)
 
     def read(suffix: str) -> str:
         return Path(stem + suffix).read_text()
 
     names, marked, life = Path(stem + ".names"), Path(lines) if lines else Path(stem + ".lines"), Path(stem + ".life")
-    return model.kernels_from_text(read(".sass"), read(".cfg.dot"), read(".res"), names.read_text() if names.exists() else None,
-                                   marked.read_text() if marked.exists() or lines else None,
-                                   life.read_text() if life.exists() else None)
+    root = sources if sources is not None else (stem + ".sources" if Path(stem + ".sources").is_dir() else None)
+    if root is not None and not marked.exists():
+        raise ToolError("the sources' markers are read at the lines the listing names: give the listing (--lines) with them")
+    return _with_sources(model.kernels_from_text(read(".sass"), read(".cfg.dot"), read(".res"),
+                                                 names.read_text() if names.exists() else None,
+                                                 marked.read_text() if marked.exists() or lines else None,
+                                                 life.read_text() if life.exists() else None), root)
 
 
 #: the profiler's report in a run's directory, its version beside the exports; `ncu --export` adds the extension its version

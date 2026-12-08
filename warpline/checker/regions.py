@@ -27,6 +27,10 @@ first (the function's first instruction), the offset the listing (`nvdisasm --pr
 `--generate-line-info`) prints it at. A listing of several functions is read at the one named as the profiled kernel (`ncu.kernel_key`
 of its demangled name).
 
+THE SAME PLACING, STATICALLY: `with_sources` gives each kernel of the checker's model its marked regions (`Kernel.marked`), and the
+rule `region_marks` holds them to the code with `placing`, before anything runs: an instruction no region holds is refused, and so
+is a marker that holds none. `warpline lines` (`lines.py`) reads inside a region with the same placing.
+
 THE FIGURES, a run manifest's `regions` part, a region a key (the declared order, then `other`):
 
     {"fold": {"samples": 6789, "share": 0.55, "executed": 120000, "wavefronts": 4096, "stalls": {"long_sb": 3000, "math": 2000}}, ...}
@@ -38,13 +42,14 @@ out). A page without the section `SourceCounters` and a binary without line info
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
 from .. import manifest as formats
 from . import ncu, readers
 from .manifest import same_kernel
+from .model import Kernel
 from .readers import ReaderError
 
 OTHER = "other"
@@ -105,11 +110,9 @@ def find_source(listed: str, root: Path) -> Path | None:
     return None
 
 
-def marked_regions(listed: list[str], root: Path) -> tuple[dict[str, tuple[Span, ...]], list[str]]:
-    """THE KERNEL'S REGIONS, FOUND: the `@region` markers of the source files the binary's line info names (`listed`, each read
-    under `root`: `find_source`), by name in the order of their files and lines, and what is said (the files that are not under
-    `root`: a toolkit's own headers are none of the reader's, and their instructions are their caller's). Refused where no file
-    carries a marker."""
+def markers_of(listed: list[str], root: Path) -> tuple[dict[str, tuple[Span, ...]], list[str]]:
+    """The `@region` markers of the source files `listed` (each read under `root`: `find_source`), by name in the order of their
+    files and lines, and the files that are not under `root`; no region where no file carries a marker."""
     regions: dict[str, list[Span]] = {}
     absent = []
     for path in sorted(set(listed)):
@@ -119,13 +122,44 @@ def marked_regions(listed: list[str], root: Path) -> tuple[dict[str, tuple[Span,
             continue
         for name, a, b in marked(found.read_text(errors="replace"), str(found)):
             regions.setdefault(name, []).append(Span(path, (a, b)))
+    return {name: tuple(spans) for name, spans in regions.items()}, absent
+
+
+def placing(chain: tuple[tuple[str, int], ...], regions: dict[str, tuple[Span, ...]]) -> tuple[str, Span | None, tuple[str, int] | None]:
+    """AN INSTRUCTION'S REGION, from its inline chain (its source line, then each line it was inlined at, outward): the region of
+    the innermost line of the chain a region names, the span (a marker's lines) that names it and that line; `OTHER`, no span and
+    the instruction's own line (None where it has none) where no line of the chain is named. A line two regions name is refused."""
+    for where in chain:
+        names = [(n, s) for n, spans in regions.items() for s in spans if s.holds(*where)]
+        if len(names) > 1:
+            raise ReaderError(f"the line {where[0]}:{where[1]} is in {len(names)} regions ({', '.join(n for n, _ in names)}): a "
+                              f"line is in one region")
+        if names:
+            return names[0][0], names[0][1], where
+    return OTHER, None, chain[0] if chain else None
+
+
+def with_sources(kernels: dict[str, Kernel], root: Path) -> dict[str, Kernel]:
+    """Each kernel with its marked regions (`Kernel.marked`): the `@region` markers of the source files its inline chains
+    (`Kernel.frames`) name, read under `root` (`markers_of`); none where they mark none. What the static rule `region_marks`
+    reads."""
+    return {name: replace(k, marked=markers_of([file for chain in k.frames.values() for file, _ in chain], root)[0])
+            for name, k in kernels.items()}
+
+
+def marked_regions(listed: list[str], root: Path) -> tuple[dict[str, tuple[Span, ...]], list[str]]:
+    """THE KERNEL'S REGIONS, FOUND: the `@region` markers of the source files the binary's line info names (`listed`, each read
+    under `root`: `find_source`), by name in the order of their files and lines, and what is said (the files that are not under
+    `root`: a toolkit's own headers are none of the reader's, and their instructions are their caller's). Refused where no file
+    carries a marker."""
+    regions, absent = markers_of(listed, root)
     if not regions:
         raise ReaderError(f"no `@region NAME` marker in the kernel's sources under {root} ({len(set(listed)) - len(absent)} of the "
                           f"{len(set(listed))} files its line info names are there): mark the regions in the source (a comment "
                           f"line `@region NAME`, to the next marker or `@region {END}`)")
     said = [f"note: regions: {len(absent)} source file(s) the line info names are not under {root} (their instructions are "
             f"their caller's, or `{OTHER}`)"] if absent else []
-    return {name: tuple(spans) for name, spans in regions.items()}, said
+    return regions, said
 
 
 def _function(listing: str, kernel: str, demangle: Callable[[list[str]], dict[str, str]]
@@ -180,16 +214,8 @@ def placed(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]
     unplaced = 0
     for row in page.rows:
         chain = table.get(row.address - base, ())
-        names: list[str] = []
-        for where in chain:
-            names = [n for n, spans in regions.items() if any(s.holds(*where) for s in spans)]
-            if len(names) > 1:
-                raise ReaderError(f"the instruction {row.source!r} at {where[0]}:{where[1]} is in {len(names)} regions "
-                                  f"({', '.join(names)}): a line is in one region")
-            if names:
-                break
         unplaced += not chain
-        out.append((row, names[0] if names else OTHER))
+        out.append((row, placing(chain, regions)[0]))
     if unplaced == len(page.rows):
         raise ReaderError(f"no instruction of the source page of {page.kernel!r} is at an address of the listing's function "
                           f"({unplaced} instructions): the listing is of another build, or of a function the page is not")

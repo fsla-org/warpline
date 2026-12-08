@@ -247,6 +247,14 @@ class Kernel:
     #: the digest of its assembled instructions (`readers.sass_code`: its instruction and encoding lines); None where the
     #: kernel was not read from a listing. Not part of what makes two kernels equal.
     code: str | None = field(default=None, compare=False)
+    #: instruction address -> its inline chain, `(source file, line)` the innermost first and each line it was inlined at after
+    #: it (`readers.inline_frames` of the same disassembly as `lines`); empty where none was given. Not part of what makes two
+    #: kernels equal.
+    frames: Mapping[int, tuple[tuple[str, int], ...]] = field(default_factory=dict, compare=False)
+    #: THE KERNEL'S MARKED REGIONS: each `@region` name to its spans (`regions.Span`: a file the line info names and the lines its
+    #: marker holds), the markers of the sources its `frames` name, read under the sources' root (`runner.with_sources`); empty
+    #: where they mark none, None where no sources were given. Not part of what makes two kernels equal.
+    marked: Mapping[str, tuple] | None = field(default=None, compare=False)
 
     def registers_of(self, instruction: Instruction) -> tuple[frozenset[str], frozenset[str]]:
         """What an instruction reads and writes: its marks where the kernel has them (`marks`), else its operands'
@@ -618,14 +626,15 @@ def _regions(blocks: tuple[Block, ...], loops: tuple[Loop, ...], steps: tuple[Te
 def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, lines_text: str | None = None,
                       life_text: str | None = None) -> dict[str, Kernel]:
     """Every kernel of the tools' texts (`names`: `c++filt`'s answer, a line for each function of the listing in its
-    order; none: the mangled name stands for the demangled one; `lines_text`: the disassembly with source-line marks, none: the
-    kernels know no source lines; `life_text`: the life-range listing (`nvdisasm --print-life-ranges`), none: an instruction's
+    order; none: the mangled name stands for the demangled one; `lines_text`: the disassembly with source-line marks, read for
+    each instruction's line and its inline chain (`lines`, `frames`), none: the kernels know no source lines; `life_text`: the life-range listing (`nvdisasm --print-life-ranges`), none: an instruction's
     registers are its operands'). A function the listing holds and the graph or the resource report lacks is an error, and so is
     one the life-range listing lacks where one is given."""
     lines, graphs, usage = readers.sass_functions(sass), readers.cfg_functions(cfg), readers.res_usage(res)
     code = readers.sass_code(sass)
     pretty = readers.demangled(names, list(lines)) if names is not None else {}
     places = readers.source_lines(lines_text) if lines_text is not None else {}
+    chains = readers.inline_frames(lines_text) if lines_text is not None else {}
     ranges = readers.life_ranges(life_text) if life_text is not None else None
     kernels = {}
     for name, body in lines.items():
@@ -634,5 +643,6 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
         if ranges is not None and name not in ranges:
             raise ModelError(f"{name}: the listing has it, the life-range listing does not")
         kernels[name] = replace(build_kernel(name, body, graphs[name], usage[name], pretty.get(name), places.get(name),
-                                             ranges[name] if ranges is not None else None), code=code.get(name))
+                                             ranges[name] if ranges is not None else None), code=code.get(name),
+                                frames=dict(chains.get(name, {})))
     return kernels

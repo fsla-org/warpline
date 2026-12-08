@@ -1,5 +1,7 @@
 """The rule interface and the three rules: every registered rule on every one of its fixtures, found by the registry,
 so a rule added to `warpline/checker/rules/` is tested by writing its fixtures and nothing else."""
+import shutil
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -109,6 +111,49 @@ class Details(unittest.TestCase):
     def test_wait_after_issue_spares_the_example_wait_with_work_between(self):
         found = registry()["wait_after_issue"].check(kernel_of(FIXTURES / "example"))
         self.assertEqual([f.where for f in found], ["0x0450", "0x0700"])    # the two bare waits; not 0x0780 (loads and stores)
+
+
+class RegionMarks(unittest.TestCase):
+    """`region_marks` on `examples/checker/regions/gaps.cu` and `marked.cu`, their sources in the fixtures' `kernel.sources/`."""
+    GAPS = FIXTURES / "rules/region_marks/gaps"
+
+    def copied(self, d, keep=lambda f: True):
+        for f in self.GAPS.glob("kernel.*"):
+            if f.is_file() and keep(f):
+                shutil.copy(f, Path(d) / f.name)
+        return str(Path(d) / "kernel")
+
+    def test_the_lines_in_no_region_a_finding_a_line_and_the_empty_marker(self):
+        found = registry()["region_marks"].check(kernel_of(self.GAPS))
+        self.assertEqual([(f.where, f.count) for f in found],
+                         [("examples/checker/regions/gaps.cu:13", 1), ("examples/checker/regions/gaps.cu:14", 4),
+                          ("examples/checker/regions/gaps.cu:15", 8), ("examples/checker/regions/gaps.cu:16", 1),
+                          ("examples/checker/regions/gaps.cu:9", 1)])
+        self.assertIn("region unused", found[-1].what)
+        self.assertIn("first at 0x0050", found[2].what)
+
+    def test_without_sources_the_rule_reads_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            (k,) = runner.kernels_of_files(self.copied(d)).values()
+            self.assertIsNone(k.marked)
+            self.assertEqual(registry()["region_marks"].check(k), [])
+            (k,) = runner.kernels_of_files(self.copied(d), sources=str(self.GAPS / "kernel.sources")).values()
+            self.assertEqual(registry()["region_marks"].count(k), 15)
+
+    def test_sources_that_mark_no_region_are_one_finding_of_every_instruction(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "gaps.cu").write_text("\n".join(line for line in (self.GAPS / "kernel.sources/gaps.cu").read_text()
+                                                       .splitlines() if "@region" not in line) + "\n")
+            (k,) = runner.kernels_of_files(str(self.GAPS / "kernel"), sources=d).values()
+        (f,) = registry()["region_marks"].check(k)
+        self.assertEqual((f.where, f.count), ("kernel", len(k.instructions)))
+
+    def test_sources_need_the_listing(self):
+        with tempfile.TemporaryDirectory() as d:
+            stem = self.copied(d, keep=lambda f: f.suffix != ".lines")
+            with self.assertRaisesRegex(runner.ToolError, "give the listing"):
+                runner.kernels_of_files(stem, sources=str(self.GAPS / "kernel.sources"))
+
 
 if __name__ == "__main__":
     unittest.main()

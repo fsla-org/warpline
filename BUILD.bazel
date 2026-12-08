@@ -559,6 +559,10 @@ _HELD_KERNELS = {
     "held_none": "none",
 }
 
+#: the kernels the rule `region_marks` is shown on (`examples/checker/regions/<fixture>.cu`, compiled with line information), each
+#: with its fixture directory under `tests/checker/fixtures/rules/region_marks/` and a copy of its source in `kernel.sources/`
+_REGION_KERNELS = ["marked", "gaps"]
+
 #: the kernels the compiler-expansion rules (`expansion_*`) are shown on (`examples/checker/expansions/<kernel>.cu`, compiled with line
 #: information), each with the rules whose fixture directory (`tests/checker/fixtures/rules/<rule>/<kernel>/`) holds its saved outputs
 _EXPANSION_KERNELS = {
@@ -601,6 +605,13 @@ py_test(
         for kernel, fixture in _HELD_KERNELS.items()
         for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("lines", "lines")]
     ] + [
+        "%s:$(rootpath //examples/checker:regions_%s.%s):$(rootpath tests/checker/fixtures/rules/region_marks/%s/kernel.%s)" % (kind, kernel, ext, kernel, ext)
+        for kernel in _REGION_KERNELS
+        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("lines", "lines")]
+    ] + [
+        "source:$(rootpath //examples/checker:regions/%s.cu):$(rootpath tests/checker/fixtures/rules/region_marks/%s/kernel.sources/%s.cu)" % (kernel, kernel, kernel)
+        for kernel in _REGION_KERNELS
+    ] + [
         "%s:$(rootpath //examples/checker:%s.%s):$(rootpath tests/checker/fixtures/rules/load_behind_load/%s/kernel.%s)" % (kind, kernel, ext, fixture, ext)
         for kernel, fixture in _LOAD_KERNELS.items()
         for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names")]
@@ -636,6 +647,13 @@ py_test(
         for kernel in _LOAD_KERNELS
         for ext in ["sass", "cfg.dot", "res", "names"]
     ] + [
+        "//examples/checker:regions_%s.%s" % (kernel, ext)
+        for kernel in _REGION_KERNELS
+        for ext in ["sass", "cfg.dot", "res", "names", "lines"]
+    ] + [
+        "//examples/checker:regions/%s.cu" % kernel
+        for kernel in _REGION_KERNELS
+    ] + [
         "//examples/checker:expansion_%s.%s" % (kernel, ext)
         for kernel in _EXPANSION_KERNELS
         for ext in ["sass", "cfg.dot", "res", "names", "lines"]
@@ -645,7 +663,7 @@ py_test(
     ] + [
         "//examples/checker:bound.ptxas",
         "tests/checker/fixtures/notices/bound.log",
-    ] + glob(["tests/checker/fixtures/ranges/kernel.*"]) + glob(["tests/checker/fixtures/rules/load_behind_load/*/kernel.*"]) + glob(["tests/checker/fixtures/%s/kernel.*" % d for d in ["example", "stages", "collectives", "mma"]]) + glob(["tests/checker/fixtures/rules/loop_held/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/expansion_*/*/kernel.*"]) + [
+    ] + glob(["tests/checker/fixtures/ranges/kernel.*"]) + glob(["tests/checker/fixtures/rules/load_behind_load/*/kernel.*"]) + glob(["tests/checker/fixtures/%s/kernel.*" % d for d in ["example", "stages", "collectives", "mma"]]) + glob(["tests/checker/fixtures/rules/loop_held/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/expansion_*/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/region_marks/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/region_marks/*/kernel.sources/*"]) + [
         "tests/checker/fixtures/rules/%s/%s/kernel.%s" % (rule, kernel, ext)
         for kernel, rules in _STEP_RULE_KERNELS.items()
         for rule in rules

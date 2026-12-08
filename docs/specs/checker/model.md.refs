@@ -1,5 +1,6 @@
 {"python": "3.14"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "cf118b5e20541b7b", "target": "docs/guides/writing-a-rule.md#loop_held"}
+{"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "cabf1fa3b213f48a", "target": "docs/guides/writing-a-rule.md#region_marks"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "9c4d814fb361e2fc", "target": "docs/guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "6e81423660b8f890", "target": "docs/guides/writing-a-rule.md#the-step-pattern-rules"}
 {"pinned_at": "50819ec2bb07", "reviewed": true, "sha256": "049fd28584c19756", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}

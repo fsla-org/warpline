@@ -1,0 +1,208 @@
+	.target	sm_90a
+//--------------------- .text._ZN6sample13copies_kernelILi0EEEv6Params --------------------------
+	.section	.text._ZN6sample13copies_kernelILi0EEEv6Params,"ax",@progbits
+	//## File "/build/execroot/_main/sample/copies.cuh", line 28
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0000*/ BSSY B3, `(.L_x_185) ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 27
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0010*/ LOP3.LUT P0, RZ, R23, 0xff, RZ, 0xc0, !PT ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0020*/ LOP3.LUT R3, R3, 0x1, RZ, 0xc0, !PT ;
+	//## File "/build/execroot/_main/sample/sm_20_intrinsics.hpp", line 153
+	//## File "/build/execroot/_main/sample/address.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 5
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0030*/ LEA R25, R5, R4, 0x18 ;
+	//## File "/build/execroot/_main/sample/barrier.cuh", line 42
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0040*/ SHF.L.U32 R4, R3, 0x1f, RZ ;
+	//## File "/build/execroot/_main/sample/sm_20_intrinsics.hpp", line 153
+	//## File "/build/execroot/_main/sample/address.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 5
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0050*/ IMAD R5, R2, 0x8, R25 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 27
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0060*/ VIADD R2, R20, 0x1 ;
+	//## File "/build/execroot/_main/sample/barrier.cuh", line 42
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0070*/ SYNCS.PHASECHK.TRANS64.TRYWAIT P4, [R5+URZ], R4 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 27
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0080*/ @!P0 IMAD.MOV R2, RZ, RZ, R20 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 28
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0090*/ SHF.R.S32.HI R3, RZ, 0x1f, R2 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 29
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*00a0*/ ISETP.GE.AND P3, PT, R2, 0x4, PT ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 28
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*00b0*/ LEA.HI R3, R3, R2, RZ, 0x2 ;
+        /*00c0*/ LOP3.LUT R3, R3, 0xfffffffc, RZ, 0xc0, !PT ;
+        /*00d0*/ IMAD.IADD R27, R2, 0x1, -R3 ;
+	//## File "/build/execroot/_main/sample/barrier.cuh", line 42
+	//## File "/build/execroot/_main/sample/copies.cuh", line 26
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*00e0*/ @!P4 BRA `(.L_x_186) ;
+        /*00f0*/ BSYNC B3 ;
+        /*0100*/ BSSY B3, `(.L_x_187) ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 29
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0110*/ @!P3 BRA `(.L_x_188) ;
+	//## File "/build/execroot/_main/sample/sm_20_intrinsics.hpp", line 153
+	//## File "/build/execroot/_main/sample/address.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 6
+	//## File "/build/execroot/_main/sample/copies.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0120*/ SHF.R.U32.HI R3, RZ, 0x2, R2 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 7
+	//## File "/build/execroot/_main/sample/copies.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0130*/ IMAD R2, R16, 0x4, R27 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 31
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0140*/ LOP3.LUT R4, R3, 0x1, RZ, 0xc, !PT ;
+	//## File "/build/execroot/_main/sample/sm_20_intrinsics.hpp", line 153
+	//## File "/build/execroot/_main/sample/address.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 6
+	//## File "/build/execroot/_main/sample/copies.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0150*/ IMAD R3, R2, 0x10, R25 ;
+	//## File "/build/execroot/_main/sample/barrier.cuh", line 42
+	//## File "/build/execroot/_main/sample/copies.cuh", line 30
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0160*/ SHF.L.U32 R2, R4, 0x1f, RZ ;
+        /*0170*/ SYNCS.PHASECHK.TRANS64.TRYWAIT P0, [R3+URZ+0x448], R2 ;
+        /*0180*/ @!P0 BRA `(.L_x_189) ;
+        /*0190*/ BSYNC B3 ;
+        /*01a0*/ ULDC UR4, c[0x0][0x2a4] ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 33
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*01b0*/ IMAD R7, R7, R9, R8 ;
+        /*01c0*/ ISETP.LE.AND P0, PT, RZ, UR4, PT ;
+        /*01d0*/ ULDC UR4, c[0x0][0x2ac] ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 11
+	//## File "/build/execroot/_main/sample/copies.cuh", line 32
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*01e0*/ IMAD.MOV.U32 R25, RZ, RZ, R24 ;
+        /*01f0*/ ISETP.LE.AND P3, PT, RZ, UR4, PT ;
+	//## File "/build/execroot/_main/sample/warp.cuh", line 77
+	//## File "/build/execroot/_main/sample/copies.cuh", line 12
+	//## File "/build/execroot/_main/sample/copies.cuh", line 32
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0200*/ UMOV UR4, 0xffffffff ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 28
+	//## File "/build/execroot/_main/sample/copies.cuh", line 39
+        /*0210*/ IMAD R27, R27, R15, R14 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 17
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0220*/ IMAD R16, R49.reuse, 0x8, R24 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 21
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0230*/ IMAD R55, R49.reuse, 0x4, R20 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 19
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0240*/ IMAD R48, R49, 0x200, R27 ;
+	//## File "/build/execroot/_main/sample/memory.cuh", line 218
+	//## File "/build/execroot/_main/sample/copies.cuh", line 17
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0250*/ LDS.U16 R5, [R16+0x8] ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 21
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0260*/ VIADD R57, R55, 0x4 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 19
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0270*/ IMAD.IADD R51, R33, 0x1, R48 ;
+	//## File "/build/execroot/_main/sample/memory.cuh", line 218
+	//## File "/build/execroot/_main/sample/copies.cuh", line 17
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0280*/ LDS.U16 R6, [R16+0x10] ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 21
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0290*/ VIADD R59, R55, 0x8 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 16
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*02a0*/ VIADD R49, R49, 0x4 ;
+	//## File "/build/execroot/_main/sample/memory.cuh", line 218
+	//## File "/build/execroot/_main/sample/copies.cuh", line 17
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*02b0*/ LDS.U16 R7, [R16+0x18] ;
+        /*02c0*/ LDS.U16 R4, [R16] ;
+	//## File "/build/execroot/_main/sample/address.cuh", line 87
+	//## File "/build/execroot/_main/sample/copies.cuh", line 18
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*02d0*/ IMAD.WIDE.U32 R12, R5, R26, RZ ;
+        /*02e0*/ IMAD.WIDE.U32 R14, R6, R26, RZ ;
+        /*02f0*/ IADD3 R12, P4, R12, R47, RZ ;
+        /*0300*/ IMAD.WIDE.U32 R18, R7, R26, RZ ;
+        /*0310*/ IADD3 R14, P5, R14, R47, RZ ;
+        /*0320*/ IMAD.X R13, R13, 0x1, R25, P4 ;
+        /*0330*/ IADD3 R18, P4, R18, R47, RZ ;
+        /*0340*/ IMAD.WIDE.U32 R16, R4, R26, RZ ;
+        /*0350*/ IMAD.X R15, R15, 0x1, R25.reuse, P5 ;
+        /*0360*/ IADD3 R16, P5, R16, R47, RZ ;
+        /*0370*/ IMAD.X R19, R19, 0x1, R25.reuse, P4 ;
+        /*0380*/ ISETP.GE.OR P4, PT, R55.reuse, R42.reuse, P3 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 21
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0390*/ VIADD R55, R55, 0xc ;
+	//## File "/build/execroot/_main/sample/address.cuh", line 87
+	//## File "/build/execroot/_main/sample/copies.cuh", line 18
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*03a0*/ IMAD.X R17, R17, 0x1, R25, P5 ;
+	//## File "/build/execroot/_main/sample/address.cuh", line 48
+	//## File "/build/execroot/_main/sample/copies.cuh", line 20
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*03b0*/ LOP3.LUT R50, R19, R13, R15, 0xfe, !PT ;
+        /*03c0*/ ISETP.GE.OR P5, PT, R59, R42, P3 ;
+        /*03d0*/ LEA.HI R53, R50, R51, RZ, 0x1 ;
+        /*03e0*/ ISETP.GE.OR P6, PT, R55, R42.reuse, P3 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 19
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*03f0*/ IADD3 R55, R34, 0x200, R48 ;
+	//## File "/build/execroot/_main/sample/copy.cuh", line 29
+	//## File "/build/execroot/_main/sample/copies.cuh", line 20
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0400*/ @!PT LDS RZ, [RZ] ;
+        /*0410*/ @!PT LDS RZ, [RZ] ;
+        /*0420*/ @!PT LDS RZ, [RZ] ;
+        /*0430*/ LDGSTS.E.BYPASS.128 [R53], desc[UR48][R16.64], !P4 ;
+        /*0440*/ ISETP.GE.OR P4, PT, R57, R42, P3 ;
+        /*0450*/ LDGSTS.E.BYPASS.128 [R55], desc[UR48][R12.64], !P4 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 16
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0460*/ ISETP.GE.AND P4, PT, R49, R44, PT ;
+	//## File "/build/execroot/_main/sample/copy.cuh", line 29
+	//## File "/build/execroot/_main/sample/copies.cuh", line 20
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0470*/ LDGSTS.E.BYPASS.128 [R51+0x400], desc[UR48][R14.64], !P5 ;
+        /*0480*/ LDGSTS.E.BYPASS.128 [R55+0x400], desc[UR48][R18.64], !P6 ;
+	//## File "/build/execroot/_main/sample/copies.cuh", line 16
+	//## File "/build/execroot/_main/sample/copies.cuh", line 35
+	//## File "/build/execroot/_main/sample/copies.cuh", line 38
+        /*0490*/ @!P4 BRA `(.L_x_265) ;
