@@ -149,6 +149,14 @@ With `--lines LISTING` (the binary's `nvdisasm --print-line-info-inline` listing
 layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). `python -m warpline regions --profile CSV --lines
 LISTING [--source-root DIR] [--place NAME] [--launch I]` prints them as text, the most sampled region first; it belongs to the checker module.
 
+With `--rates CARD` (`--clock GHZ` and `--grid CTAS` where the profile counted no clock and no grid, `--unit NAME=COUNT`) the run
+manifest holds THE RUN'S FLOOR, `figures/floor`: what the launch executed (its source page's instructions by class, its MMAs, its
+shared wavefronts and L2 sectors, by region with `--lines`; its counters' HBM, L2 and shared bytes where the profile collected
+them) priced at the card's best rates, each stream's cycles and the binding one ([the floor](../specs/floor/floor.md#the-runs-floor)).
+`python -m warpline floor --run <run manifest | session directory> --rates CARD [--time NS --clock GHZ | --stored FILE | --stamped
+MANIFEST] [--factor F] [--json]` prices it again at the time's clock and prints each stream's usage, rate and cycles, the binding
+row, the time over the floor (stalls and missed overlap), the warp instructions a unit of work by class and each region's floor.
+
 `python -m warpline compare <manifest> [<manifest> ...] --declare FILE [--declare FILE ...]` judges manifests, a binary's and its
 kernels' runs, against the project's declarations (exit 1 on a refusal) ([the manifest](../specs/checker/manifest.md#the-checkers-in-the-declarations)).
 Several declarations files are READ AS ONE (`warpline.declare.joined`): their declarations in the order given, `coverage` and
@@ -181,6 +189,10 @@ floor's, `floor --bound`) is judged with the project's own `"coverage": true` an
                                                          a kernel's floor by phase, the stream that binds and the counters
                                                          it expects; the bounds; a time (measured, or stored) judged,
                                                          an owed bound passing only while the time is over it
+    python -m warpline floor    --run <run.manifest.json|session dir> --rates <rates.json|device>
+                                [--time NS --clock GHZ | --stored TIME.json | --stamped MANIFEST] [--factor F] [--json]
+                                                         THE RUN'S FLOOR: what a launch executed at the card's best
+                                                         rates, the binding stream, the time over it
 
 `check`, `rates`, `merge` and `set` print findings grouped by kind with a count and the worst case; `--all`
 prints every one (`--json` is unchanged). `rates` prints a line a role, not a line a lane, unless `--all`.

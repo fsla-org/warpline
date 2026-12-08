@@ -167,16 +167,17 @@ def _page(texts: list[str], place: str | None) -> ncu.SourceProfile:
     return mine[0]
 
 
-def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]], regions: dict[str, tuple[Span, ...]]
-          ) -> tuple[dict, list[str]]:
-    """A source page's rows summed by region (the module's figures), and the lines said. `table` is the function's inline chains
-    (`readers.inline_frames`); a row is placed by its offset from the page's first row, in the region of the innermost line of
-    its chain a region names."""
+def placed(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]], regions: dict[str, tuple[Span, ...]]
+          ) -> tuple[list[tuple[ncu.SourceRow, str]], int]:
+    """Each row of a source page with its region (`OTHER` where no line of its chain is named), and how many rows have no source
+    line. `table` is the function's inline chains (`readers.inline_frames`); a row is placed by its offset from the page's first
+    row, in the region of the innermost line of its chain a region names. Refused where no row is at an address of the
+    listing's function."""
     if not page.rows:
         raise ReaderError(f"the source page of {page.kernel!r} has no instruction")
     base = page.rows[0].address
-    acc = {name: {"samples": 0, "executed": 0, "wavefronts": 0, "stalls": {}} for name in (*regions, OTHER)}
-    placed = unplaced = 0
+    out: list[tuple[ncu.SourceRow, str]] = []
+    unplaced = 0
     for row in page.rows:
         chain = table.get(row.address - base, ())
         names: list[str] = []
@@ -187,19 +188,26 @@ def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]]
                                   f"({', '.join(names)}): a line is in one region")
             if names:
                 break
-        if chain:
-            placed += 1
-        else:
-            unplaced += 1
-        a = acc[names[0] if names else OTHER]
+        unplaced += not chain
+        out.append((row, names[0] if names else OTHER))
+    if unplaced == len(page.rows):
+        raise ReaderError(f"no instruction of the source page of {page.kernel!r} is at an address of the listing's function "
+                          f"({unplaced} instructions): the listing is of another build, or of a function the page is not")
+    return out, unplaced
+
+
+def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]], regions: dict[str, tuple[Span, ...]]
+          ) -> tuple[dict, list[str]]:
+    """A source page's rows summed by region (the module's figures), and the lines said; each row in its region (`placed`)."""
+    rows, unplaced = placed(page, table, regions)
+    acc = {name: {"samples": 0, "executed": 0, "wavefronts": 0, "stalls": {}} for name in (*regions, OTHER)}
+    for row, name in rows:
+        a = acc[name]
         a["samples"] += row.samples
         a["executed"] += row.executed
         a["wavefronts"] += row.wavefronts
         for reason, n in row.stalls.items():
             a["stalls"][reason] = a["stalls"].get(reason, 0) + n
-    if not placed:
-        raise ReaderError(f"no instruction of the source page of {page.kernel!r} is at an address of the listing's function "
-                          f"({unplaced} instructions): the listing is of another build, or of a function the page is not")
     total = sum(a["samples"] for a in acc.values())
     if not total:
         raise ReaderError(f"the source page of {page.kernel!r} holds no samples (the section {ncu.SOURCE_SECTION} of a run long "
@@ -216,7 +224,7 @@ def group(page: ncu.SourceProfile, table: dict[int, tuple[tuple[str, int], ...]]
 
 def regions_part(texts: list[str], listing: str, root: Path, place: str | None,
                  demangle: Callable[[list[str]], dict[str, str]]) -> formats.RunPart:
-    """The run manifest's `regions` part (`warpline-run-manifest/1`) from the profile's exports and the binary's line listing, of
+    """The run manifest's `regions` part from the profile's exports and the binary's line listing, of
     the kernel `place` (None: the exports' lone kernel): the regions are the markers of the sources the listing names, read under
     `root`."""
     page = _page(texts, place)

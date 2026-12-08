@@ -1,0 +1,39 @@
+	.target	sm_90a
+//--------------------- .text._ZN6sample12usage_kernelE6Params --------------------------
+	.section	.text._ZN6sample12usage_kernelE6Params,"ax",@progbits
+        //## File "/build/execroot/_main/sample/kernel.cu", line 10
+        /*0000*/ IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]    ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 20
+        /*0010*/ LDGSTS.E.BYPASS.128 [R3], desc[UR4][R4.64] ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 21
+        /*0020*/ LDG.E R4, desc[UR4][R2.64]               ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 30
+        /*0030*/ LDS R5, [R0]                             ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 31
+        /*0040*/ HGMMA.64x64x16.F32.BF16 R24, gdesc[UR8], R24, gsb0 ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 32
+        /*0050*/ FFMA R6, R4, R5, R6                      ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 33
+        /*0060*/ POPC R7, R6                              ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 34
+        /*0070*/ SHFL.BFLY PT, R8, R7, 0x1, 0x1f          ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 40
+        /*0080*/ STS [R0], R6                             ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 41
+        /*0090*/ STL [R1], R8                             ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 42
+        /*00a0*/ STG.E desc[UR4][R2.64], R6               ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */
+        //## File "/build/execroot/_main/sample/kernel.cu", line 50
+        /*00b0*/ EXIT                                     ; /* 0x0000000000000000 */
+                                                                       /* 0x000fe20000000000 */

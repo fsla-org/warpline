@@ -1,0 +1,202 @@
+"""THE RUN'S FLOOR (docs/specs/floor/floor.md#the-runs-floor): what one launch executed (its source page, its counters), priced at a
+card's best rates as a run manifest's `floor` part (`run-manifest --rates`), and compared with a measured time (`floor --run`). The
+profile is the checker's usage fixture (`tests/checker/fixtures/usage/`: its source page, line listing, marked source and a details
+page of the counters), the rates a synthetic card's and the H100's (the shipped card, and `tests/run_floor/h100-issue-rows.card.json`,
+the shipped card with the issue rows its probes' recording measured). No GPU."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.test_run import call
+from warpline import facts, floor, manifest, session
+
+HERE = Path(__file__).parent
+USAGE = HERE / "checker" / "fixtures" / "usage"
+ISSUE_ROWS = HERE / "run_floor" / "h100-issue-rows.card.json"
+PLACE = "sample::usage_kernel(Params)"
+#: the tests' card: an SM's own streams a cycle an SM, the device's a nanosecond (its 4 SMs at once: a launch on 2 of them
+#: reads at half the rate, the pricing primitive's)
+CARD = {"format": "warpline-rates/2", "device": "test card", "sms": 4, "source": {"kind": "spec", "from": "the tests' card"},
+        "rows": [{"stream": "issue", "rate": 4}, {"stream": "issue.integer_address", "rate": 1},
+                 {"stream": "shared.read", "rate": 128}, {"stream": "shared.write", "rate": 128},
+                 {"stream": "l2.shared", "footprint": 131072, "rate": 512}, {"stream": "hbm.read", "rate": 256},
+                 {"stream": "hbm.write", "rate": 256},
+                 {"stream": "tensor", "shape": "m64n64k16", "dtype": "bf16.f32", "rate": 0.125}]}
+
+
+class Written(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def card(self, rows=None) -> str:
+        path = self.tmp / "card.json"
+        path.write_text(json.dumps(CARD if rows is None else {**CARD, "rows": rows}))
+        return str(path)
+
+    def written(self, *extra, details=True, lines=True, rates=None, expect=0):
+        out = self.tmp / "run.manifest.json"
+        argv = ["run-manifest", "--profile", str(USAGE / "source.csv"), "--place", PLACE, "-o", str(out),
+                "--rates", rates or self.card(), *extra]
+        argv += ["--profile", str(USAGE / "details.csv")] if details else []
+        argv += ["--lines", str(USAGE / "kernel.lines"), "--source-root", str(USAGE)] if lines else []
+        code, _, err = call(argv)
+        self.assertEqual(code, expect, err)
+        return (manifest.loads(out.read_text()), out) if code == 0 else err
+
+
+class Part(Written):
+    def test_the_launch_is_priced_at_the_runs_clock_over_its_grids_sms(self):
+        made, path = self.written("--unit", "window=2")
+        self.assertEqual(json.loads(path.read_text())["format"], "warpline-run-manifest/2")
+        part = made.places[0].figures["floor"]
+        #: the profile's clock (1.5e9 cycles a second) and grid (2 CTAs: 2 SMs of the card's 4)
+        self.assertEqual((part["clock_ghz"], part["sms"]), (1.5, 2))
+        #: the launch's counters in place of the page's: the HBM's bytes exist there alone
+        self.assertEqual(part["usage"]["hbm"], {"read": 65536, "write": 8192})
+        self.assertEqual(part["usage"]["l2"], {"bytes": 1600 * 32})
+        self.assertEqual(part["usage"]["shared"], {"read": 128 * 128, "write": 320 * 128})
+        streams = part["streams"]
+        #: every instruction at the cap (960 over 2 SMs at 4 a cycle), the integer class at its own row (128 over 2 at 1)
+        self.assertEqual(streams["issue"]["cycles"], 120)
+        self.assertEqual(streams["issue.integer_address"]["cycles"], 64)
+        self.assertEqual(streams["shared.write"]["cycles"], 160)
+        #: HBM's read: 65536 bytes at 128 a nanosecond (2 SMs of 4), 768 cycles at 1.5 GHz; the tensor pipe binds: 256 MMAs over 2
+        #: SMs at 0.125
+        self.assertEqual(streams["hbm.read"]["cycles"], 768)
+        self.assertEqual((part["cycles"], part["binding"]), (1024, "tensor m64n64k16 bf16.f32"))
+        self.assertEqual(part["per"]["window"]["instructions"], 480)
+        self.assertEqual(part["per"]["window"]["issue"]["global"], 96)
+        self.assertEqual(part["regions"]["fold"]["binding"], "tensor m64n64k16 bf16.f32")
+        self.assertEqual(part["regions"]["load"]["usage"]["issue"], {"global": 128})
+        self.assertNotIn("kinds", part["usage"])
+        said = "\n".join(made.said)
+        self.assertIn("the launch's hbm/read, hbm/write, l2/bytes, shared/read, shared/write from its counters", said)
+        self.assertIn("no issue row of its own for control, float, global, other, shared_load, shared_store, shuffle", said)
+        self.assertNotIn("asked", said)
+        #: a field each number, the binding rows notes
+        fields = manifest.fields(made.places[0])
+        self.assertEqual(fields["floor/streams/issue/cycles"], 120)
+        self.assertNotIn("floor/binding", fields)
+
+    def test_what_the_profile_did_not_measure_is_asked_and_said(self):
+        err = self.written(details=False, expect=2)
+        self.assertIn("priced at the run's SM clock", err)
+        made, _ = self.written("--clock", "2.0", "--grid", "8", details=False, lines=False)
+        part = made.places[0].figures["floor"]
+        self.assertEqual((part["clock_ghz"], part["sms"]), (2.0, 4))
+        self.assertNotIn("hbm", part["usage"])
+        self.assertNotIn("regions", part)
+        said = "\n".join(made.said)
+        self.assertIn("priced at the SM clock asked, 2 GHz", said)
+        self.assertIn("4 SMs of test card's 4 (the grid asked, 8 CTAs)", said)
+        self.assertIn("every stream from its source page's instructions; no HBM bytes", said)
+        code, _, err = call(["run-manifest", "--profile", str(USAGE / "source.csv"), "--place", PLACE, "--unit", "w=1"])
+        self.assertEqual(code, 2)
+        self.assertIn("give --rates", err)
+
+    def test_a_kind_no_row_prices_is_left_out_and_said(self):
+        rows = [r for r in CARD["rows"] if r["stream"] != "tensor"]
+        made, _ = self.written(rates=self.card(rows))
+        part = made.places[0].figures["floor"]
+        self.assertNotIn("tensor m64n64k16 bf16.f32", part["streams"])
+        self.assertEqual(part["binding"], "hbm.read")
+        self.assertIn("tensor/m64n64k16.bf16.f32 is priced by no row of test card's", "\n".join(made.said))
+
+    def test_an_earlier_run_manifest_is_read_as_its_equal_and_holds_no_floor(self):
+        made, path = self.written()
+        doc = json.loads(path.read_text())
+        old = json.loads(json.dumps({**doc, "format": "warpline-run-manifest/1"}))
+        with self.assertRaisesRegex(manifest.ManifestError, "has no run's floor"):
+            manifest.loads(json.dumps(old))
+        del old["places"][0]["figures"]["floor"]
+        self.assertEqual(manifest.loads(json.dumps(old)).format, manifest.RUN_FORMAT)
+        doc["places"][0]["figures"]["floor"]["binding"] = 3
+        with self.assertRaisesRegex(manifest.ManifestError, "floor/binding is a name"):
+            manifest.loads(json.dumps(doc))
+
+
+class Judged(Written):
+    def test_the_time_over_the_runs_floor_at_the_times_clock(self):
+        _, path = self.written("--unit", "window=2")
+        code, out, err = call(["floor", "--run", str(path), "--rates", self.card(), "--time", "2048", "--clock", "1.0",
+                               "--json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        #: at 1 GHz HBM's read is 512 cycles; the tensor pipe's 1024 cycles bind still: 2048 ns is twice the floor
+        self.assertEqual((data["clock_ghz"], data["binding"], data["cycles"]), (1.0, "tensor m64n64k16 bf16.f32", 1024))
+        self.assertEqual(data["measured"]["over_floor"], 2.0)
+        row = next(s for s in data["streams"] if s["row"] == "issue.integer_address")
+        self.assertEqual((row["usage"], row["rate"]), ({"issue/integer_address": 128}, 1.0))
+        self.assertEqual(data["regions"]["fold"]["instructions"], 512)
+        self.assertEqual(data["issue_rows"]["integer_address"], "issue.integer_address")
+        code, out, _ = call(["floor", "--run", str(path), "--rates", self.card(), "--time", "2048", "--clock", "1.0"])
+        self.assertIn("2 x the run's floor", out)
+        self.assertIn("a window (2 in the launch): 480 warp instructions", out)
+        self.assertEqual(call(["floor", "--run", str(path), "--rates", self.card(), "--time", "2048", "--clock", "1.0",
+                               "--factor", "2.5"])[0], 0)
+        self.assertEqual(call(["floor", "--run", str(path), "--rates", self.card(), "--time", "2048", "--clock", "1.0",
+                               "--factor", "1.5"])[0], 1)
+        #: no time: the run's floor at the run's own clock
+        code, out, _ = call(["floor", "--run", str(path), "--rates", self.card(), "--json"])
+        self.assertEqual((code, json.loads(out)["clock_ghz"]), (0, 1.5))
+
+    def test_a_stamped_runs_time_and_its_clock(self):
+        _, path = self.written()
+        stamped = self.tmp / "stamped.json"
+        stamped.write_text(json.dumps({"format": manifest.RUN_FORMAT, "said": [], "places": [{
+            "place": PLACE, "kernel": True, "rules": {},
+            "figures": {"launch": {"cycles": 4096, "ns": 2048, "clock_ghz": 2.0, "grid_ns": 2048, "scopes": 2}}}]}))
+        code, out, err = call(["floor", "--run", str(path), "--rates", self.card(), "--stamped", str(stamped), "--json"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual((data["clock_ghz"], data["measured"]["cycles"]), (2.0, 4096))
+
+    def test_a_run_manifest_without_its_floor_is_refused(self):
+        bare = self.tmp / "bare.json"
+        code, _, _ = call(["run-manifest", "--profile", str(USAGE / "details.csv"), "--place", PLACE, "-o", str(bare)])
+        self.assertEqual(code, 0)
+        code, _, err = call(["floor", "--run", str(bare), "--rates", self.card()])
+        self.assertEqual(code, 2)
+        self.assertIn("has no `floor` part", err)
+        code, _, err = call(["floor", "--rates", self.card(), "--clock", "1.0"])
+        self.assertEqual(code, 2)
+        self.assertIn("give the kernel's work (or --run)", err)
+
+
+class Cards(unittest.TestCase):
+    """The H100's issue rows: the shipped card holds the cap and the float pipe's alone; the recording's class rows (the test's
+    card) price a class at its own pipe, and the kinds slower than their class's row are said."""
+
+    def test_integer_code_binds_at_its_row_where_the_card_has_one(self):
+        usage = {"issue": {"integer_address": 2.06e6}}
+        shipped, rows = facts.rates_of("h100-80gb-hbm3"), facts.rates_of(str(ISSUE_ROWS))
+        alone = floor.price_run(usage, shipped, 1, 1.98)
+        self.assertEqual(alone.binding.label, "issue")
+        own = floor.price_run(usage, rows, 1, 1.98)
+        self.assertEqual(own.binding.label, "issue.integer_address")
+        self.assertAlmostEqual(own.cycles, 1e6, delta=1)
+        said = floor._said_rows(usage, {"integer_address": {"POPC": 10, "IADD3": 10}}, rows, 1.98)
+        self.assertEqual(len(said), 1)
+        self.assertIn("POPC (integer_address, 10 executed) is priced at its class's row issue.integer_address", said[0])
+
+
+class Spec(unittest.TestCase):
+    def test_a_priced_session_collects_what_its_floor_reads(self):
+        doc = {"format": session.FORMAT, "kernel": PLACE, "name": "counters", "command": ["true"],
+               "profile": ["SourceCounters"], "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64}}
+        spec = session.read_spec(json.dumps(doc))
+        self.assertEqual(spec.unit, ("window", 64.0))
+        self.assertEqual(spec.profiled, ("SourceCounters", ",".join(floor.run_metrics())))
+        self.assertIn("dram__bytes_read.sum", spec.profiled[1])
+        self.assertIn("sm__cycles_elapsed.avg.per_second", spec.profiled[1])
+        with self.assertRaisesRegex(session.SessionError, "with `profile`"):
+            session.read_spec(json.dumps({**doc, "profile": [], "stamps": True}))
+        with self.assertRaisesRegex(session.SessionError, "`unit` is"):
+            session.read_spec(json.dumps({**doc, "rates": None}))
+        self.assertEqual(session.read_spec(json.dumps({k: v for k, v in doc.items() if k not in ("rates", "unit")})).profiled,
+                         ("SourceCounters",))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -74,7 +74,7 @@ class Files(unittest.TestCase):
 class Writing(Files):
     def test_a_stamped_only_run_gives_the_records_figures(self):
         m, text = self.run_manifest("--record", self.record())
-        self.assertEqual(json.loads(text)["format"], "warpline-run-manifest/1")
+        self.assertEqual(json.loads(text)["format"], "warpline-run-manifest/2")
         self.assertEqual(m.format, manifest.RUN_FORMAT)
         (place,) = m.places
         self.assertEqual((place.place, place.kernel, place.rules), (PLACE, True, {}))

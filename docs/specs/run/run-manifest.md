@@ -19,7 +19,8 @@ one JSON file a run of a kernel that holds them, in the same family as the stati
 from a run, whether the run was stamped, profiled or both.
 
     python -m warpline run --stamps --profile SourceCounters --place NAME -o DIR -- ./task   # a run made and written: DIR/run.manifest.json
-    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]] -o run.manifest.json
+    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]]
+        [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] -o run.manifest.json
     python -m warpline run-manifest ... --place NAME --text          # every field, a line each, then the lines said
     python -m warpline compare run.manifest.json --declare declarations.json
     python -m warpline check <binary> --declare declarations.json --run run.manifest.json   # the binary and its run, judged as one
@@ -40,6 +41,9 @@ other way.
 - `--lines LISTING`, `--source-root DIR` (the checker's, with `--profile`): the binary's line listing and where the sources it
   names are read; the profile's samples are grouped into the kernel's regions, the `@region` markers of those sources
   (`figures/regions`, below).
+- `--rates CARD` (with `--profile`): THE RUN'S FLOOR (`figures/floor`, below): what the launch executed, priced at the card's
+  best rates (a shipped card's name, a card's facts file or a rates table); `--clock GHZ` and `--grid CTAS`, the SM clock and
+  the launch's CTAs where the profile counted none; `--unit NAME=COUNT`, the unit of work its instructions are counted a.
 
 At least one input is given. A stamped-only run gives records alone, a profiled-only run exports alone, a run with both gives
 both. `run-manifest` exits 0, and 2 when an input is not usable or not given. The command is assembled from the modules present
@@ -49,7 +53,7 @@ only the checker, of its profile rules.
 
 ### The file
 
-    {"format": "warpline-run-manifest/1",
+    {"format": "warpline-run-manifest/2",
      "said": ["note: waits not stamped for role consumer (it arrives at req): no waits, no work"],
      "places": [
       {"place": "sample::tile()", "kernel": true,
@@ -123,6 +127,13 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
     (`regions/fold/samples`, `regions/fold/stalls/long_sb`). The breakdown of the kernel's time ([the run
     layer](../../guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)): it needs the section `SourceCounters` and a binary
     built with line info, and refuses, naming it, a profile or a binary without them. One launch's page.
+  - `floor` (with `--rates CARD`: the checker's usage, the common part's price): THE RUN'S FLOOR ([the floor](../floor/floor.md#the-runs-floor)),
+    what the launch executed by stream at the card's best rates: `clock_ghz` and `sms` (the clock and the SMs it is priced at),
+    `usage` (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read`, `shared/write`, `l2/bytes`, `hbm/read`, `hbm/write`),
+    `streams/<row>/cycles` and `ns`, `cycles`, `ns` and `binding` (the binding row's label: a note, never a field),
+    `per/<unit>` (`count`, `instructions` and each class's, with `--unit`) and, with `--lines`, `regions/<region>` (each its
+    own `usage`, `streams`, `cycles`, `ns`, `binding`). The manifest holds the floor of what its run measured; a time is
+    compared with it by what reads both (`floor --run`).
 
   Where `summary` gives a standard error it is kept beside its figure (`period_se`, `cycles_se`). Where `summary` gives null,
   the figure is ABSENT and a line of `said` says why, never 0 in place of not measured: a role whose waits the record does not
@@ -139,15 +150,17 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
 The file has no time, path, host or run identity (a record of several is named by its place among them), and its keys are in a
 fixed order: the same input files write the same bytes. The profiler's version, which `warpline run` says, is the tool's that
 made the exports, not the run's identity. Which commit, card and moment a run was is the storing project's to
-record beside the file, never warpline's. `warpline.manifest.loads(text)` reads and validates either format (`ManifestError`:
+record beside the file, never warpline's. THE FORMAT is `warpline-run-manifest/2`; a `warpline-run-manifest/1` file, written before
+the run's floor, holds every part but `floor` and is read as its `/2` equal (one with a `floor` is refused). `warpline.manifest.loads(text)` reads and validates either format (`ManifestError`:
 the format, the shape, a figure that is not a number, a structural figure that is not a count, a part no run has, a count that
 is not its sites' sum, a kernel with no figures); `warpline.manifest.dumps(m)` writes it; `warpline.manifest.run_manifest(place,
 parts)` assembles one from what the modules give (`manifest.RunPart`: the recorder's `summary.run_figures(digest)`, the
 checker's `manifest.run_rules(profiles, place, profile_rules)`).
 
 A FIELD is a number of the figures or a rule's count, at its path: `health/lanes`, `window/period`,
-`roles/producer/phases/load/cycles`, `roles/producer/waits/by_barrier/ack/share`, `rules/shared_wavefronts_excess`. `--text`
-prints each, `path = value`, and `warpline.manifest.fields(place)` returns them.
+`roles/producer/phases/load/cycles`, `roles/producer/waits/by_barrier/ack/share`, `floor/streams/issue/cycles`,
+`rules/shared_wavefronts_excess`. Text (the window's `anchor`, a floor's `binding`) is a note, never a field. `--text` prints
+each, `path = value`, and `warpline.manifest.fields(place)` returns them.
 
 ### <a id="one-launch"></a>One launch
 

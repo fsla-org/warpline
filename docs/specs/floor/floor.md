@@ -1,8 +1,10 @@
 ---
 id: floor/floor
-spec: A kernel's floor is its work over a card's rates, computed as a function of the SM clock, and the bounds written from it judge every run of the kernel.
+spec: A kernel's floor is its work, declared or what a run executed, over a card's rates, computed as a function of the SM clock, and the bounds written from it judge every run of the kernel.
 applies-to:
   - "warpline/floor.py"
+  - "warpline/checker/usage.py"
+  - "tests/run_floor/**"
   - "warpline/pricing.py"
   - "warpline/pricing.cc"
   - "include/warpline/pricing.hpp"
@@ -395,6 +397,70 @@ FMA pipe), and, on Hopper, a warpgroup MMA's operand reads from shared memory an
 the LSU's wavefronts the `shared` streams count (`..._op_gmma` counts the first): a Hopper kernel whose shared traffic is
 those is not yet held on it.
 
+<a id="the-runs-floor"></a>
+
+### The run's floor
+
+THE RUN'S FLOOR IS WHAT ONE LAUNCH EXECUTED, AT THE CARD'S BEST RATES: no work function and no model of the design, but a profiled
+run's own counts, each stream's usage priced through the pricing primitive at the card's rows, with nothing stalled and every
+stream overlapped; the stream that takes longest BINDS. A measured time over it is the STALL-AND-OVERLAP RATIO: how far the launch
+is from its own instructions at their best, a signal that it stalls or fails to overlap, never of the design's optimum. It is
+NOT the least a design needs: an instruction the kernel need not execute (a loop's bookkeeping, a waiting warp's spins) is in it
+as surely as one it needs, so a kernel that executes too much has a high floor and a ratio near 1. That bloat is read from the
+two plain counts beside it: the warp instructions a unit of work (`--unit`: a token, a window) and their split by class. A kernel
+is gated by its run's usage and its time alone; no declaration of its ideal is asked for.
+
+THE USAGE (`warpline/checker/usage.py`, the checker's, one launch's) is read off the profiler's source page, each executed
+instruction classed once by the checker's opcode table (`model.instruction_class`, the classes a static manifest counts a loop's
+instructions in, spelled `integer_address`, `shared_load`, ...):
+
+- `issue/<class>`: its warp instructions, every class but `tensor`;
+- `tensor/<shape>.<dtype>`: an MMA's warp instructions (a warpgroup MMA one of each of its 4 warps'), its shape and types read
+  off its opcode as the card's `tensor` rows key them (`HGMMA.64x64x16.F32.BF16`: `m64n64k16.bf16.f32`);
+- `shared/read`, `shared/write`: its shared-memory wavefronts' bytes (a wavefront 128, `COUNTERS`' own), written by a store
+  (`STS`, `STSM`) and an asynchronous copy's landing (`LDGSTS`), read by every other (an atomic counted once);
+- `l2/bytes`: the L2 sectors its global and local accesses ask for, 32 bytes each: the page's THEORETICAL sectors, as the addresses
+  ask, as if the L1 served none, so where the L1 hits they are more than the L2 moved.
+
+THE LAUNCH'S STREAMS ARE THE COUNTERS' where the run collected them: THE ONE MAP, `warpline.floor.COUNTERS`
+([the counters](#the-counters)), gives the HBM's bytes read and written (which exist there alone), the L2's bytes and the shared
+memory's wavefronts by operation, each in place of the page's (`launch_usage`). A MEASURED STREAM IS WHAT THAT RUN MOVED, its
+cache state included: a timing session flushes the L2 before each rep, and the profiler replays a launch a pass, restoring its
+memory between passes, so a stream's bytes are those of the launch as the profiler ran it. THE PER-REGION SPLIT exists for the
+instructions and for the source page's per-instruction sectors and wavefronts; the HBM's bytes are the launch's alone, never a
+region's.
+
+THE PRICE (`warpline.floor.run_floor`, `price_run`) is taken at the run's SM clock (its profile's
+`sm__cycles_elapsed.avg.per_second`; else the clock asked, `--clock`, said) over the SMs its grid occupied (`launch__grid_size`,
+at most the card's; else the grid asked, `--grid`, else every SM, said): an issue class at its own row (`issue.<class>`) where the
+card has one, and every instruction and MMA at the front end's cap (`issue`); a class with no row of its own is held by the cap
+alone, and the run's manifest says which; a kind whose own measure (`issue.kind`) is slower than its class's row is priced at the
+row and said (a lower bound still, and a loose one). An MMA at its tensor row's fastest situation (a run's counters state none);
+the L2's bytes at its fastest row, the smallest footprint's shared read (a counter tells no line an SM reads alone from one every
+SM shares). A usage no row prices (a tensor shape the card has no probe of) is left out of the floor and named. Each region is
+priced alone, the same way, at the launch's clock and SMs.
+
+THE PART is the run manifest's `figures/floor` ([the run manifest](../run/run-manifest.md)): `clock_ghz`, `sms`, `usage` (the
+paths above, and `hbm/read`, `hbm/write`), `streams/<row>/cycles` and `ns` (each row that prices some of it), `cycles`, `ns` and
+`binding` (the row's label, a note), `per/<unit>` (`count`, `instructions`, `issue/<class>`, `tensor/<key>`: the launch's counts
+divided once, there) and `regions/<region>` (its `usage`, `streams`, `cycles`, `ns`, `binding`). The counts are one launch's (the
+run manifest's, [one launch](../run/run-manifest.md#one-launch)); a session's manifest says how many reps it ran.
+
+    python -m warpline run-manifest --profile details.csv --profile source.0.csv --lines k.lines --place K --launch 0 \
+        --rates h100-80gb-hbm3 [--clock GHZ] [--grid CTAS] [--unit window=64] -o run.manifest.json
+    python -m warpline floor --run run.manifest.json|SESSION_DIR --rates h100-80gb-hbm3 \
+        [--time NS --clock GHZ | --stored TIME.json | --stamped stamped.run.manifest.json] [--factor F] [--json]
+
+THE COMPARISON is made by what reads both, never written into the manifest, which holds what its run measured: `floor --run`
+prices the run's usage again at the clock of the time it is compared with (a stored time's, a stamped run's `launch/clock_ghz`,
+`--clock`; the run's own where none is given) and prints each stream's usage, its rate there and its cycles, the binding row, the
+time over the floor, the instructions a unit of work by class and each region's floor (`--json`, the same as data for a gate;
+`--factor F`, exit 1 where the time is over F times the floor or under it). A region's own time is not read: the stamps name a
+role's phases, not the source's regions.
+
+A SESSION PRICES ITS RUN where it names its card (the spec's `rates` and `unit`, `warpline_session`'s): its profile then also
+collects what the floor reads (`warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid).
+
 ### The bound and the idle check
 
 `--bound FILE --factor F` writes the declarations ([the manifest's checkers](../checker/manifest.md)) a run's manifests are
@@ -691,3 +757,5 @@ run with its own `work.json`.
 Blake (2026-12-01): "Shouldn't warpline compute per clock floors ... The floor model just gives resource usage, and it knows how those scale in terms of time wrt clock. And then when you run a kernel, the manifest records the clock rate, and compared to warpline floor at that rate?"; "Ok that makes sense yeah, things should be stored in their canonical units and reconciled".
 
 Blake (2026-12-01): hardware and kernel only: "warpline holds the hardware facts, warpline.floor gives a kernel structure's floor for given cells, the real kernel is measured against it".
+
+Blake (2026-12-08), on the run's floor: "in theory you could remove the static floor analysis, and have it consume the runtime counters that describe exactly what happened, and just price them based on hardware facts to their max throughput floor"; "Just have warpline compute the best case execution of the instructions of a kernel, and just compare the kernel to that. It gives you a signal into if the kernel is getting stalled or not sufficiently overlapping, even if it doesn't give you a signal of the global optimum"; and of its streams, "the warpline stuff today does pricing of like, whats the hbm traffic, l2, smem, which is also important".

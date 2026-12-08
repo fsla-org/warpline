@@ -1,0 +1,730 @@
+{
+ "format": "warpline-facts/1",
+ "card": "NVIDIA H100 80GB HBM3",
+ "architecture": "sm_90",
+ "facts": {
+  "sm_count": {
+   "value": 132,
+   "measured_by": "probes/sm90a.cu at e6b937de205e3233ef308d5bf09a601fd99c4a71: cudaDevAttrMultiProcessorCount on the card"
+  },
+  "l2_bytes": {
+   "value": 52428800,
+   "measured_by": "probes/sm90a.cu at e6b937de205e3233ef308d5bf09a601fd99c4a71: cudaDevAttrL2CacheSize on the card"
+  }
+ },
+ "rates": {
+  "format": "warpline-rates/2",
+  "device": "NVIDIA H100 80GB HBM3",
+  "sms": 132,
+  "source": {
+   "kind": "measured",
+   "card": "NVIDIA H100 80GB HBM3",
+   "probe": "e6b937de205e3233ef308d5bf09a601fd99c4a71"
+  },
+  "about": "a TEST's card: the shipped H100 card with the issue rows its probes' recording at 1980 MHz measured, the class rows and the bit unit's kinds, warp instructions a cycle an SM (integer_address 2.06, select_compare 2.04, shuffle 1.03, shared_load 1.03, shared_store 1.03; POPC, FLO, BREV 0.516); the run's floor is priced with it beside the shipped card. probes/sm90a.cu at e6b937de205e, recorded at 8 locked SM clocks (900, 1050, 1200, 1350, 1500, 1650, 1800, 1980 MHz): a row a list of points (each its situation: the SM clock its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), the costs the 1980 MHz recording's",
+  "costs": [
+   {
+    "cost": "shared.port",
+    "op": "ld.global.cg",
+    "cycles": 1.18123
+   },
+   {
+    "cost": "shared.port",
+    "op": "cp.async.cg",
+    "cycles": 0.289709
+   },
+   {
+    "cost": "shared.port",
+    "op": "cp.async.ca",
+    "cycles": 1.33535
+   },
+   {
+    "cost": "global.reduce",
+    "op": "red.global.add.f32",
+    "rows": "own",
+    "cycles": 10.7329
+   },
+   {
+    "cost": "global.reduce",
+    "op": "red.global.add.f32",
+    "rows": "spread",
+    "cycles": 11.3572
+   },
+   {
+    "cost": "global.reduce",
+    "op": "red.global.add.v2.f32",
+    "rows": "own",
+    "cycles": 10.7893
+   },
+   {
+    "cost": "global.reduce",
+    "op": "red.global.add.v2.f32",
+    "rows": "spread",
+    "cycles": 11.4463
+   }
+  ],
+  "rows": [
+   {
+    "stream": "hbm.read",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8942,
+      "rate": 2396.63
+     },
+     {
+      "clock_ghz": 1.0424,
+      "rate": 2843.71
+     },
+     {
+      "clock_ghz": 1.1915,
+      "rate": 3214.27
+     },
+     {
+      "clock_ghz": 1.3553,
+      "rate": 3220.76
+     },
+     {
+      "clock_ghz": 1.49,
+      "rate": 3221.69
+     },
+     {
+      "clock_ghz": 1.6377,
+      "rate": 3227.27
+     },
+     {
+      "clock_ghz": 1.8032,
+      "rate": 3227.58
+     },
+     {
+      "clock_ghz": 1.8184,
+      "rate": 3229.45
+     }
+    ]
+   },
+   {
+    "stream": "hbm.write",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8999,
+      "rate": 2326.92
+     },
+     {
+      "clock_ghz": 1.0492,
+      "rate": 2763.76
+     },
+     {
+      "clock_ghz": 1.1991,
+      "rate": 3151.12
+     },
+     {
+      "clock_ghz": 1.3635,
+      "rate": 3225.1
+     },
+     {
+      "clock_ghz": 1.4982,
+      "rate": 3251.37
+     },
+     {
+      "clock_ghz": 1.6489,
+      "rate": 3254.85
+     },
+     {
+      "clock_ghz": 1.8133,
+      "rate": 3257.06
+     },
+     {
+      "clock_ghz": 1.8291,
+      "rate": 3255.16
+     }
+    ]
+   },
+   {
+    "stream": "hbm",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9,
+      "rate": 2090.53
+     },
+     {
+      "clock_ghz": 1.0481,
+      "rate": 2524.98
+     },
+     {
+      "clock_ghz": 1.1992,
+      "rate": 2883.58
+     },
+     {
+      "clock_ghz": 1.3642,
+      "rate": 2903.06
+     },
+     {
+      "clock_ghz": 1.4984,
+      "rate": 2908.1
+     },
+     {
+      "clock_ghz": 1.6489,
+      "rate": 2897.79
+     },
+     {
+      "clock_ghz": 1.8142,
+      "rate": 2904.32
+     },
+     {
+      "clock_ghz": 1.8292,
+      "rate": 2903.82
+     }
+    ]
+   },
+   {
+    "stream": "l2.own",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8944,
+      "rate": 4543.46
+     },
+     {
+      "clock_ghz": 1.0426,
+      "rate": 5295.84
+     },
+     {
+      "clock_ghz": 1.1913,
+      "rate": 6094.22
+     },
+     {
+      "clock_ghz": 1.3557,
+      "rate": 6834.49
+     },
+     {
+      "clock_ghz": 1.49,
+      "rate": 7595.04
+     },
+     {
+      "clock_ghz": 1.6387,
+      "rate": 7711.84
+     },
+     {
+      "clock_ghz": 1.8011,
+      "rate": 7755.04
+     },
+     {
+      "clock_ghz": 1.8181,
+      "rate": 7739.43
+     }
+    ]
+   },
+   {
+    "stream": "l2.shared",
+    "footprint": 131072,
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8916,
+      "rate": 10044.4
+     },
+     {
+      "clock_ghz": 1.0355,
+      "rate": 11694.2
+     },
+     {
+      "clock_ghz": 1.1857,
+      "rate": 13375.7
+     },
+     {
+      "clock_ghz": 1.3467,
+      "rate": 15097.3
+     },
+     {
+      "clock_ghz": 1.4717,
+      "rate": 16540.6
+     },
+     {
+      "clock_ghz": 1.6195,
+      "rate": 17845.8
+     },
+     {
+      "clock_ghz": 1.7711,
+      "rate": 19527.7
+     },
+     {
+      "clock_ghz": 1.7862,
+      "rate": 19483.7
+     }
+    ]
+   },
+   {
+    "stream": "l2.shared",
+    "footprint": 1048576,
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8874,
+      "rate": 6926.14
+     },
+     {
+      "clock_ghz": 1.0345,
+      "rate": 8180.38
+     },
+     {
+      "clock_ghz": 1.1815,
+      "rate": 9254.62
+     },
+     {
+      "clock_ghz": 1.3483,
+      "rate": 10663.5
+     },
+     {
+      "clock_ghz": 1.4784,
+      "rate": 11773.7
+     },
+     {
+      "clock_ghz": 1.6082,
+      "rate": 12014.9
+     },
+     {
+      "clock_ghz": 1.7865,
+      "rate": 12288
+     },
+     {
+      "clock_ghz": 1.788,
+      "rate": 12420.3
+     }
+    ]
+   },
+   {
+    "stream": "l2.shared",
+    "footprint": 4194304,
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8892,
+      "rate": 6327.12
+     },
+     {
+      "clock_ghz": 1.032,
+      "rate": 7601.72
+     },
+     {
+      "clock_ghz": 1.1829,
+      "rate": 8731.52
+     },
+     {
+      "clock_ghz": 1.3488,
+      "rate": 9920.59
+     },
+     {
+      "clock_ghz": 1.4811,
+      "rate": 10943.4
+     },
+     {
+      "clock_ghz": 1.6234,
+      "rate": 10854.1
+     },
+     {
+      "clock_ghz": 1.7835,
+      "rate": 11297.1
+     },
+     {
+      "clock_ghz": 1.7943,
+      "rate": 11080.1
+     }
+    ]
+   },
+   {
+    "stream": "l2.shared",
+    "footprint": 16777216,
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8889,
+      "rate": 6982.04
+     },
+     {
+      "clock_ghz": 1.0351,
+      "rate": 8377.44
+     },
+     {
+      "clock_ghz": 1.1852,
+      "rate": 9243.49
+     },
+     {
+      "clock_ghz": 1.3483,
+      "rate": 10632.4
+     },
+     {
+      "clock_ghz": 1.4795,
+      "rate": 11815.9
+     },
+     {
+      "clock_ghz": 1.625,
+      "rate": 12073.6
+     },
+     {
+      "clock_ghz": 1.7759,
+      "rate": 12387
+     },
+     {
+      "clock_ghz": 1.8036,
+      "rate": 12373.7
+     }
+    ]
+   },
+   {
+    "stream": "shared.read",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9001,
+      "rate": 127.981
+     },
+     {
+      "clock_ghz": 1.05,
+      "rate": 127.993
+     },
+     {
+      "clock_ghz": 1.1999,
+      "rate": 127.996
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 127.996
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 127.995
+     },
+     {
+      "clock_ghz": 1.6499,
+      "rate": 127.975
+     },
+     {
+      "clock_ghz": 1.8145,
+      "rate": 127.842
+     },
+     {
+      "clock_ghz": 1.8299,
+      "rate": 127.994
+     }
+    ]
+   },
+   {
+    "stream": "shared.write",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9002,
+      "rate": 127.964
+     },
+     {
+      "clock_ghz": 1.0499,
+      "rate": 127.994
+     },
+     {
+      "clock_ghz": 1.1999,
+      "rate": 127.995
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 127.995
+     },
+     {
+      "clock_ghz": 1.4989,
+      "rate": 127.653
+     },
+     {
+      "clock_ghz": 1.6499,
+      "rate": 127.972
+     },
+     {
+      "clock_ghz": 1.8146,
+      "rate": 127.872
+     },
+     {
+      "clock_ghz": 1.8299,
+      "rate": 127.995
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m16n8k16",
+    "dtype": "f16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 0.9,
+      "rate": 0.664456
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.664503
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.664525
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.664514
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.4989,
+      "rate": 0.662066
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.6497,
+      "rate": 0.66417
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.8142,
+      "rate": 0.663226
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.8298,
+      "rate": 0.664504
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n64k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 0.9001,
+      "rate": 0.124988
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.5,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.6498,
+      "rate": 0.12493
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.8145,
+      "rate": 0.124795
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "rate": 0.12500156251953148
+     }
+    ]
+   },
+   {
+    "stream": "issue",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9002,
+      "rate": 3.80702
+     },
+     {
+      "clock_ghz": 1.0495,
+      "rate": 3.8014
+     },
+     {
+      "clock_ghz": 1.1997,
+      "rate": 3.80867
+     },
+     {
+      "clock_ghz": 1.3647,
+      "rate": 3.80864
+     },
+     {
+      "clock_ghz": 1.4992,
+      "rate": 3.79947
+     },
+     {
+      "clock_ghz": 1.6488,
+      "rate": 3.79646
+     },
+     {
+      "clock_ghz": 1.8145,
+      "rate": 3.80778
+     },
+     {
+      "clock_ghz": 1.8296,
+      "rate": 3.80863
+     }
+    ]
+   },
+   {
+    "stream": "issue.float",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9003,
+      "rate": 3.95369
+     },
+     {
+      "clock_ghz": 1.0499,
+      "rate": 3.95428
+     },
+     {
+      "clock_ghz": 1.1999,
+      "rate": 3.95453
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 3.95426
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 3.95421
+     },
+     {
+      "clock_ghz": 1.6498,
+      "rate": 3.95395
+     },
+     {
+      "clock_ghz": 1.8147,
+      "rate": 3.9543
+     },
+     {
+      "clock_ghz": 1.8298,
+      "rate": 3.9549
+     }
+    ]
+   },
+   {
+    "stream": "issue.integer_address",
+    "sms": 132,
+    "rate": 2.06
+   },
+   {
+    "stream": "issue.select_compare",
+    "sms": 132,
+    "rate": 2.04
+   },
+   {
+    "stream": "issue.shuffle",
+    "sms": 132,
+    "rate": 1.03
+   },
+   {
+    "stream": "issue.shared_load",
+    "sms": 132,
+    "rate": 1.03
+   },
+   {
+    "stream": "issue.shared_store",
+    "sms": 132,
+    "rate": 1.03
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n8k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "rate": 0.2222222222222222
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n16k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "rate": 0.2
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n32k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "rate": 0.1666694444907415
+     }
+    ]
+   }
+  ],
+  "measures": [
+   {
+    "measure": "issue.kind",
+    "op": "POPC",
+    "sms": 132,
+    "rate": 0.516
+   },
+   {
+    "measure": "issue.kind",
+    "op": "FLO",
+    "sms": 132,
+    "rate": 0.516
+   },
+   {
+    "measure": "issue.kind",
+    "op": "BREV",
+    "sms": 132,
+    "rate": 0.516
+   }
+  ]
+ }
+}

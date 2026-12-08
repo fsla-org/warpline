@@ -9,15 +9,19 @@ THE SPEC, `warpline-session/2`:
 
     {"format": "warpline-session/2", "kernel": "<the kernel's name, as --place takes it>", "name": "plain_counters",
      "plain": true, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "l.txt", "source_root": ".",
-     "launch": 0, "reps": 30, "conditions": {"flush": "l2", "warmup": 3}}
+     "launch": 0, "reps": 30, "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64},
+     "conditions": {"flush": "l2", "warmup": 3}}
 
 `name` (a directory name: the session in an overlap), `command` (run in the directory the session was started in, told its
 repetitions by `WARPLINE_REPS`), at least one instrument (`stamps`, `profile`: the specs `run --profile` takes), optionally
 `plain` (the build the others promise to be: exactly one session of an overlap), `lines` (with `profile`: the binary's line
 listing, by which the profile's samples are grouped into the kernel's regions -- the `@region` markers of its sources, read
 under `source_root`, the directory the session was started in by default -- in its run manifest), `launch` (the launch of the kernel its
-run manifest is of), `reps` (default 1) and `conditions` (what the caller ran the reps under: a flush, a clock, a warm-up;
-recorded, never interpreted).
+run manifest is of), `reps` (default 1), `rates` (with `profile`: the card the session runs on, a shipped card's name or a
+facts file -- its run manifest then holds THE RUN'S FLOOR, what the launch executed priced at the card's best rates, and the
+profile collects what that floor reads, `warpline.floor.run_metrics`: the counted streams' metrics, the SM clock, the grid),
+`unit` (with `rates`: the unit of work and how many the launch holds, the instructions counted a unit) and `conditions`
+(what the caller ran the reps under: a flush, a clock, a warm-up; recorded, never interpreted).
 
 THE SESSION'S DIRECTORY `DIR`: the run (its records, the profiler's pages, `run.manifest.json`) and `session.json`
 (`warpline-session-dir/1`: the kernel, the name, `plain`, the reps, the instruments, the conditions, and the records and sampled
@@ -36,7 +40,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import run as run_mod
+from . import floor as floor_mod, run as run_mod
 
 FORMAT = "warpline-session/2"
 #: a session's own record of itself in its directory
@@ -46,7 +50,8 @@ SESSION_FILE = "session.json"
 SET_MANIFEST = "set.manifest.json"
 SESSIONS_FILE = "sessions.json"
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
-_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "lines", "source_root", "launch", "reps", "conditions"}
+_FIELDS = {"format", "kernel", "name", "command", "plain", "stamps", "profile", "lines", "source_root", "launch", "reps", "rates",
+           "unit", "conditions"}
 
 #: the variable a kernel's task reads its repetitions from: it runs its call that many times back to back in the profiler's
 #: region, and a stamped task writes a record a repetition
@@ -70,6 +75,14 @@ class Spec:
     launch: int | None = None
     reps: int = 1
     conditions: dict = field(default_factory=dict)
+    rates: str | None = None
+    unit: tuple[str, float] | None = None
+
+    @property
+    def profiled(self) -> tuple[str, ...]:
+        """The profile's specs as the run collects them: the spec's, and, where the session prices its run's floor (`rates`),
+        what that floor reads (`warpline.floor.run_metrics`)."""
+        return (*self.profile, ",".join(floor_mod.run_metrics())) if self.profile and self.rates else self.profile
 
 
 def read_spec(text: str) -> Spec:
@@ -110,8 +123,16 @@ def read_spec(text: str) -> Spec:
     conditions = doc.get("conditions", {})
     if not isinstance(conditions, dict):
         raise SessionError("its `conditions` is an object (what the caller ran the reps under)")
+    rates, unit = doc.get("rates"), doc.get("unit")
+    if rates is not None and (not isinstance(rates, str) or not rates or not profile):
+        raise SessionError("`rates` names the card the run's floor is priced at (a shipped card's name or a facts file), with "
+                           "`profile` (its source page is what the launch executed)")
+    if unit is not None and (rates is None or not isinstance(unit, dict) or set(unit) != {"name", "count"}
+                             or not isinstance(unit["name"], str) or not _NAME.match(unit["name"])
+                             or not isinstance(unit["count"], (int, float)) or unit["count"] <= 0):
+        raise SessionError("`unit` is {\"name\": a name, \"count\": how many the launch holds}, with `rates`")
     return Spec(kernel, name, tuple(command), bool(doc.get("plain", False)), stamps, tuple(profile), lines, source_root, launch,
-                reps, conditions)
+                reps, conditions, rates, (unit["name"], float(unit["count"])) if unit else None)
 
 
 def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -> tuple[Path, dict]:
@@ -119,7 +140,7 @@ def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -
     written by `write_manifest(spec, run directory, collected)`, then its `session.json`. Returns the directory and that
     record."""
     asked = [(flag, values) for flag, values in (("--stamps", [] if spec.stamps else None),
-                                                 ("--profile", list(spec.profile) if spec.profile else None)) if values is not None]
+                                                 ("--profile", list(spec.profiled) if spec.profile else None)) if values is not None]
     missing = [flag for flag, _ in asked if flag not in takes]
     if missing:
         raise SessionError(f"session {spec.name}: {', '.join(missing)} needs a module this installation has not got")
@@ -135,7 +156,7 @@ def run(spec: Spec, out: str, takes: dict[str, run_mod.Takes], write_manifest) -
     samples = sorted((p for p in (got["--profile"].beside if "--profile" in got else ()) if Path(p).name.startswith("raw.")),
                      key=lambda p: int(Path(p).name.split(".")[1]))
     doc = {"format": DIR_FORMAT, "kernel": spec.kernel, "name": spec.name, "plain": spec.plain, "reps": spec.reps,
-           "instruments": {"stamps": spec.stamps, "profile": list(spec.profile)}, "conditions": spec.conditions,
+           "instruments": {"stamps": spec.stamps, "profile": list(spec.profiled)}, "conditions": spec.conditions,
            "records": [os.path.relpath(r, where) for r in records], "samples": [os.path.relpath(p, where) for p in samples]}
     (where / SESSION_FILE).write_text(json.dumps(doc, indent=1) + "\n")
     return where, doc

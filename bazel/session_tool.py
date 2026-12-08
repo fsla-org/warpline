@@ -5,7 +5,8 @@ up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's 
 session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
 
     session_tool.py --kernel K --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]] [--launch I]
-                    --reps R [--warmup W] [--flush] [--clock-mhz M] --entry DESCRIPTION [--cell NAME] --dir DIR --json OUT
+                    --reps R [--warmup W] [--flush] [--clock-mhz M] [--rates CARD [--unit NAME=COUNT]] --entry DESCRIPTION
+                    [--cell NAME] --dir DIR --json OUT
 """
 from __future__ import annotations
 
@@ -44,6 +45,8 @@ def main() -> int:
     ap.add_argument("--warmup", type=int, default=3)
     ap.add_argument("--flush", action="store_true")
     ap.add_argument("--clock-mhz", type=int)
+    ap.add_argument("--rates", help="the card's facts file, at its runfiles path in the tree: the run's floor is priced at it")
+    ap.add_argument("--unit", help="NAME=COUNT: the unit of work the run's instructions are counted a")
     ap.add_argument("--entry", required=True, help="the entry's description, at its runfiles path in the tree")
     ap.add_argument("--cell")
     ap.add_argument("--dir", required=True, type=Path)
@@ -66,6 +69,11 @@ def main() -> int:
         spec |= {"lines": a.lines} | ({"source_root": a.source_root} if a.source_root else {})
     if a.launch is not None:
         spec["launch"] = a.launch
+    if a.rates:
+        spec["rates"] = str((tree / a.rates).absolute())
+    if a.unit:
+        unit, _, count = a.unit.partition("=")
+        spec["unit"] = {"name": unit, "count": float(count)}
     spec_path = scratch / "session.spec.json"
     spec_path.write_text(json.dumps(spec, indent=1) + "\n")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep))

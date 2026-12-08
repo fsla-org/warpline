@@ -75,7 +75,7 @@ file is not usable. `check <binary> --declare FILE` is the two in one command, `
   what was not run (given by the caller of `collect`; the command writes none).
 
 The file has no time, path or run identity and is written in a fixed order: the same binary and the same inputs write the same
-bytes. Its format is `warpline-manifest/1`; the reader takes it and `warpline-run-manifest/1` and refuses any other. The form
+bytes. Its format is `warpline-manifest/1`; the reader takes it and `warpline-run-manifest/2` (and its earlier `/1`, [the run manifest](../run/run-manifest.md)) and refuses any other. The form
 of both, their reading, writing and validation are the common module's (`warpline/manifest.py`): `warpline.manifest.loads(text)`
 reads and validates (`ManifestError`: the format, the shape, a count that is not its sites' sum, a kernel with no figures);
 `warpline.manifest.dumps(m)` writes. The checker makes it: `warpline.checker.manifest.collect(kernels, rules, notices=, ledger=)`,

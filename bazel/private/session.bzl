@@ -6,7 +6,9 @@ harness (`fsla_devtools.timing.reps`: set up, warmed, each rep's reset, prepare 
 profiler's region) under `warpline session`. It is routed by its own needs (`gpu_counters` only where it profiles, the clock
 lock where it states a level), cached on its own inputs, and its kept directory is the session's (`<name>.dir`: the run, its run
 manifest, `session.json` with the conditions it ran under). A workspace that calls it has fsla-devtools' environment (`venv`)
-and the pinned profiler (`ncu`, its files) where it profiles.
+and the pinned profiler (`ncu`, its files) where it profiles. With `rates` (a card's facts file) its run manifest holds THE
+RUN'S FLOOR (docs/specs/floor/floor.md#the-runs-floor): what the launch executed, priced at the card's best rates, `unit` the
+unit of work its instructions are counted a.
 
 `warpline_overlap`: sessions of one kernel composed into one view, a CPU action (`warpline overlap`): the variant set built from
 them and merged by the recorder, every session's conditions beside it.
@@ -27,14 +29,16 @@ _WARPLINE_FILES = [
 
 def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [], library = None,
                      toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None, timeout_s = 1800,
-                     affinity = None, cell = None, ncu = [], data = [], **kwargs):
+                     affinity = None, cell = None, ncu = [], rates = None, unit = None, data = [], **kwargs):
     """A session of the build `entry` (an fsla-devtools timing entry) runs: `stamps` and `profile` (the specs `warpline run
     --profile` takes) its instruments, `plain` the build the overlap's others promise to be, `flush` an L2 flush before each rep
     (a session outside the profiler; the profiler flushes its own), `library` (a label: the built library the entry runs) the
     profile's samples grouped into the kernel's regions by the library's line listing, which the session makes
     (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers of its `sources`
     (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s` and `affinity` route
-    it (fsla-devtools' `device_routing`); `ncu` the pinned profiler's targets, where it profiles."""
+    it (fsla-devtools' `device_routing`); `ncu` the pinned profiler's targets, where it profiles. `rates` (a label: the facts file
+    of the card the session runs on, with `profile`) writes the run's floor into its run manifest, the profile collecting what
+    it reads; `unit` (`"window=64"`: a name and how many the launch holds, with `rates`) counts its instructions a unit."""
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
     if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
@@ -46,6 +50,8 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
         warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = kwargs.get("tags", []))
     if profile and not ncu:
         fail("%s: a profiled session names the pinned profiler (`ncu`)" % name)
+    if (rates != None and not profile) or (unit != None and rates == None):
+        fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
     args = ["--kernel", kernel, "--name", name, "--reps", str(reps), "--warmup", str(warmup), "--entry", "$(entry)"]
     args += ["--plain"] if plain else []
     args += ["--stamps"] if stamps else []
@@ -60,12 +66,17 @@ def warpline_session(name, kernel, entry, venv, needs, reps = 1, plain = False, 
         args += ["--clock-mhz", str(clock_mhz)]
     if cell != None:
         args += ["--cell", cell]
+    if rates != None:
+        args += ["--rates", "$(rootpath %s)" % rates]
+    if unit != None:
+        args += ["--unit", unit]
     instrument(
         name = name,
         arguments = args,
         affinity = affinity,
         clock_mhz = clock_mhz,
-        data = _WARPLINE_FILES + ([lines] + sources if lines != None else []) + (ncu if profile else []) + data,
+        data = _WARPLINE_FILES + ([lines] + sources if lines != None else []) + (ncu if profile else []) +
+               ([rates] if rates != None else []) + data,
         entry = entry,
         keep_dir = True,
         needs = needs,

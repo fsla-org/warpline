@@ -736,9 +736,9 @@ class Verb(unittest.TestCase):
             self.assertIn("the rates measured on NVIDIA H100 80GB HBM3 by the probe at", out)
             self.assertIn("profile with: --profile ", out)
             self.assertIn("at any SM clock f, its piece's floor is max(chain cycles / f, device ns)", out)
-            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()) as err:
-                command.main(["floor", str(work), "--rates", str(rates), "--param", "n=1000"], [])
-            self.assertIn("--clock", err.getvalue())             # the floor is asked at a clock: none given is refused
+            code, _, err = self.call("floor", str(work), "--rates", str(rates), "--param", "n=1000")
+            self.assertEqual(code, 2)
+            self.assertIn("--clock", err)                        # the floor is asked at a clock: none given is refused
 
     def test_a_measured_time_is_judged_against_the_floor_at_its_clock(self):
         with tempfile.TemporaryDirectory() as d:
