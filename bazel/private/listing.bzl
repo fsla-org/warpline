@@ -1,6 +1,7 @@
 """`warpline_listing`: a built library's LISTINGS as a build action -- its line listing (`<name>.lines`, the default output: every
 cubin of one architecture the library embeds, extracted by `cuobjdump -xelf all` and listed by `nvdisasm -gi -c`, each
-instruction under its `//## File` source line and the lines it was inlined at, concatenated in the cubins' name order), what a
+instruction under its `//## File` source line and the lines it was inlined at, concatenated in the cubins' name order, under
+a first line that names the library's BUILD, the sha256 of its bytes and its name: `warpline.manifest.LISTING_MARK`), what a
 session groups a profile's samples by into the kernel's regions (`warpline_session(library = ...)`), and its SASS
 (`<name>.sass`, the output group `sass`: `cuobjdump -sass` of the library, the toolkit's `nvdisasm` first on the search path),
 a SASS diff's text. The library is built with `--generate-line-info` (`-lineinfo`) for its lines to name sources; the tools are
@@ -17,7 +18,8 @@ if [ -z "$found" ]; then
   echo "warpline_listing: $3 embeds no $arch cubin to list" >&2
   exit 1
 fi
-: > "$lines"
+digest=$(sha256sum "$library")
+printf '// warpline-listing: sha256 %s %s\n' "${digest%% *}" "$(basename "$library")" > "$lines"
 for cubin in $found; do
   "$nvdisasm" -gi -c "$work/$cubin" >> "$lines"
 done

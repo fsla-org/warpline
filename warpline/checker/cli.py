@@ -66,10 +66,12 @@ def kernels(a) -> dict[str, model.Kernel]:
 
 def collect_manifest(a, ledger: list[notices.Row]) -> formats.Manifest:
     """The static manifest of the binary (or fixture) `a.record`, with its notices when given (every log of `--notices`, each
-    ended by a blank line, so no message runs on into the next log's)."""
+    ended by a blank line, so no message runs on into the next log's), of the binary's build (`build`, the sha256 of its bytes;
+    a fixture's none)."""
     found = kernels(a)
     read = notices.read_notices("".join(Path(p).read_text() + "\n" for p in a.notices)) if a.notices else None
-    return manifest_mod.collect(list(found.values()), registry(), notices=read, ledger=ledger, arch=getattr(a, "arch", None))
+    made = manifest_mod.collect(list(found.values()), registry(), notices=read, ledger=ledger, arch=getattr(a, "arch", None))
+    return made if a.fixture else dataclasses.replace(made, build=formats.digest_of(a.record))
 
 
 def rule_names(ledger: str | None) -> list[str]:
@@ -144,9 +146,20 @@ def give_usage(profile: list[str], place: str | None, launch: int | None = None,
 RUN_USAGE = {"--profile": give_usage}
 
 
+def one_build(profile: list[str], listing: str) -> None:
+    """A profile and a listing read together are ONE BUILD (`formats.one_build`): the build the profile's run recorded beside
+    it (`formats.profile_build`) and the one the listing names (`formats.listing_build`); refused where they differ, a file
+    that names none said on the standard error."""
+    for line in formats.one_build([(f"the profile ({', '.join(profile)})", formats.profile_build(profile)),
+                                   (f"the listing ({listing})", formats.listing_build(listing))], "the profile and the listing"):
+        print(line, file=sys.stderr)
+
+
 def regions_binary(a) -> int:
-    """`regions`: the profile's samples grouped into the kernel's regions, as text (`regions.report`)."""
+    """`regions`: the profile's samples grouped into the kernel's regions, as text (`regions.report`), the profile and the
+    listing one build (`one_build`)."""
     try:
+        one_build(a.profile, a.lines)
         part = give_regions(a.profile, a.lines, a.source_root, a.place, a.launch)
         sys.stdout.write(regions.report(part.figures["regions"]))
         for line in part.said:
@@ -159,8 +172,9 @@ def regions_binary(a) -> int:
 
 def lines_binary(a) -> int:
     """`lines`: a region's source lines and instructions with their samples (`lines.report`), the source page and the listing
-    checked to correspond first."""
+    checked to be of one build (`one_build`) and to correspond first."""
     try:
+        one_build(a.profile, a.lines)
         texts = [Path(p).read_text() for p in a.profile]
         if a.launch is not None:
             texts = manifest_mod.one_launch(texts, a.place, a.launch)
@@ -221,7 +235,7 @@ def check_binary(a) -> int:
         runs = _runs(a)
         if getattr(a, "manifest", None):
             Path(a.manifest).write_text(formats.dumps(manifest))
-        return common.judge(a, [manifest, *runs])
+        return common.judge(a, [manifest, *runs], [a.record, *(a.run or ())])
     except _USER_ERRORS as e:
         print(f"warpline: {e}", file=sys.stderr)
         return 2

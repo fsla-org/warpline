@@ -136,9 +136,11 @@ the plain kernel's, from a run without `--profile`, and the breakdown from the p
 
 A SESSION is ONE build of a kernel run under ONE setting of the instruments -- plain or stamped, profiled or not -- its call
 `reps` times back to back, everything its instruments yield collected with the CONDITIONS it ran under. The spec
-(`warpline-session/3`, `warpline/session.py`) names THE KERNEL (`kernel`: one name for every build of it an overlap composes,
+(`warpline-session/4`, `warpline/session.py`) names THE KERNEL (`kernel`: one name for every build of it an overlap composes,
 whatever instruments are compiled into each: the caller's words, never read as a profiler's name) apart from THIS BUILD (`place`:
-its name as the profiler prints it, as `--place` takes it, the place its run manifest is of), the session's `name`, its `command`
+its name as the profiler prints it, as `--place` takes it, the place its run manifest is of) and THE BINARY it runs the kernel from
+(`binary`: the library, program or cubin whose instructions the profiler's pages list; the session records THE BUILD, the sha256
+of its bytes, in every file it writes, and refuses a `lines` listing of another build before it runs), the session's `name`, its `command`
 (the user's, running the build; told its repetitions by `WARPLINE_REPS`), its instruments (`stamps`, `profile` with the specs `run
 --profile` takes), `plain` where it is the build the others promise to be, with `profile` the kernel's `regions` and the binary's
 `lines`, with `profile` the card it runs on (`rates`: its run manifest then holds THE RUN'S FLOOR, what the launch executed at the
@@ -146,17 +148,20 @@ card's best rates, [the floor](../specs/floor/floor.md#the-runs-floor), and its 
 `warpline.floor.run_metrics`) and the unit of work its instructions are counted a (`unit`, `{"name": "window", "count": 64}`), and
 `conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
 
-    {"format": "warpline-session/3", "kernel": "k", "place": "void k<0>(Args)", "name": "plain_counters", "plain": true,
-     "reps": 30, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "k.lines", "source_root": ".",
+    {"format": "warpline-session/4", "kernel": "k", "place": "void k<0>(Args)", "binary": "lib/k.so", "name": "plain_counters",
+     "plain": true, "reps": 30, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "k.lines", "source_root": ".",
      "launch": 0, "conditions": {"cache": "the profiler's own"}}
 
 The session is one run (the runner above) into `DIR`, with its run manifest (of the launch `launch` names, where the profile holds
-several); a profile that collected a sampling section (`PmSampling`) also exports each launch's raw page there (`raw.<I>.csv`),
-and a stamped task writes a record a rep. `DIR/session.json` (`warpline-session-dir/2`) is the session's record of itself: its
-kernel, place, name, reps, instruments, conditions, and its records and raw pages by their paths. A failed run fails the session.
+several, and of the build: `build`, [the run manifest](../specs/run/run-manifest.md)); a profile that collected a sampling section
+(`PmSampling`) also exports each launch's raw page there (`raw.<I>.csv`), and a stamped task writes a record a rep.
+`DIR/session.json` (`warpline-session-dir/3`) is the session's record of itself: its kernel, place, build, name, reps,
+instruments, conditions, and its records and raw pages by their paths. A failed run fails the session. A `warpline-session-dir/2`
+directory, written before sessions named their build, is read as one of none: a reader says `no build digest recorded`.
 
 A SESSION PRINTS ITS SUMMARY when it finishes, whatever its instruments, and writes it as `DIR/summary.txt` (`session.summary`):
-its kernel, its build's place, its reps and instruments and the conditions it ran under (the SM clock, locked or the card's own;
+its kernel, its binary's build on the second line (`binary: sha256 <its first 12 hex digits>`, so a copied directory says what it
+is of), its build's place, its reps and instruments and the conditions it ran under (the SM clock, locked or the card's own;
 the cache; what else the caller recorded); then a section for each thing it has, each computed by the code that computes it
 elsewhere, and none for what it has not got. From its stamp records (the recorder's, `SESSION_SUMMARY`): the launch's cycles,
 nanoseconds and clock, the median over its records (`launch_of`), its segments, and each role's phases at their place in a
@@ -172,14 +177,20 @@ keep it merged where their records merge, and the segment overlay -- every kept 
 beside every record's phases (`set.txt`, `set.json`) -- with every session's conditions and place beside it (`DIR/sessions.json`).
 Builds of one kernel that differ in how they are instrumented are one `kernel` at different places (a kernel whose stamp level is
 a template argument: `k<0>` plain, `k<1>` coarse-stamped), and compose; sessions of more than one `kernel` are refused, whatever
-their places. A session outside the profiler (stamps alone) keeps no promise the recorder can check: it is shown beside the
+their places. An overlap's sessions are ONE BUILD: its plain and stamped sessions are ARMS of one binary (the stamp level a
+template argument of one library), so one build is the binary's digest, never the arm's place, and sessions of different builds are
+refused, naming each session's (`an overlap's sessions (arms of one binary) are of different builds, refused: session plain is of
+build sha256 ...; session coarse is of build sha256 ...`); a session that names none is said and composed. A session outside the profiler (stamps alone) keeps no promise the recorder can check: it is shown beside the
 overlay, the timeline of a real run.
 
 In the build graph a session is a device action of its own (`warpline_session`, `bazel/private/session.bzl`): fsla-devtools'
 instrument over the build's TIMING ENTRY, its reps run by fsla-devtools' harness (`fsla_devtools.timing.reps`: set up, warmed,
 each rep's reset, prepare and, with `flush`, an L2 flush, the reps inside the profiler's region, the entry's collect), so an
 inspected rep is run as a timed rep is. It names its kernel and its build as the spec does (`kernel`, `place`: a kernel whose
-stamp level is a template argument gives every session one `kernel` and each its build's place). It is routed by its own needs
+stamp level is a template argument gives every session one `kernel` and each its build's place). Its BINARY is found, never
+named: the session's tool reads the timing entry's description and takes the one compiled module among the modules the entry
+binds its worker to load from inside its bundle (`binds`), at its path under the bundle's root (`warpline.session.entry_binary`):
+the file the worker imports and runs the kernel from. An entry that binds none or several is refused. It is routed by its own needs
 (`gpu_counters` only where it profiles, the clock lock where it states `clock_mhz`; `affinity` the key that keeps an overlap's
 sessions on one box), cached on its own inputs, and its kept directory (`<name>.dir`) is the session's. A profiled session given
 the built LIBRARY its entry runs (`library`, with the workspace's `toolkit`) groups its samples into the kernel's regions (the
@@ -225,7 +236,8 @@ and is said; no file with a marker is refused, naming the marker.
 
 THE LISTING IN THE BUILD GRAPH is `defs.bzl`'s `warpline_listing(name, library, toolkit, arch = "sm_90a")`: a build action over a
 built library, its default output `<name>.lines` (every cubin of `arch` the library embeds, extracted by `cuobjdump -xelf all` and
-listed by `nvdisasm -gi -c`, concatenated in the cubins' name order) and its output group `sass` `<name>.sass` (`cuobjdump -sass` of
+listed by `nvdisasm -gi -c`, concatenated in the cubins' name order, under a first line naming the library's build and name,
+`// warpline-listing: sha256 <hex> <name>`, `warpline.manifest.LISTING_MARK`) and its output group `sass` `<name>.sass` (`cuobjdump -sass` of
 the library, a SASS diff's text), on the workspace's toolkit (`toolkit`: its files, whose `bin/` holds `cuobjdump` and
 `nvdisasm`). A workspace lists its library by it and never by a tool of its own.
 
@@ -246,8 +258,11 @@ left out). `warpline regions` prints them, the most sampled first, with each reg
 every field.
 
 IT REFUSES, naming what is missing: a profile without the section `SourceCounters` (it has no source page), a binary with no line
-info (`--generate-line-info`), a listing that is not the profiled kernel's build (no instruction of the profile is at an address of
-its function), a listing of several functions where none or several are the profiled kernel, a profile of several launches
+info (`--generate-line-info`), A PROFILE AND A LISTING OF DIFFERENT BUILDS (the profile's build is the one its run recorded beside
+it, the run manifest in its directory; the listing's, its first line; both digests named: `the profile and the listing are of
+different builds, refused: the profile (DIR/source.0.csv) is of build sha256 ...; the listing (k.lines) is of build sha256 ...`; a
+file that names none is said, `no build digest recorded`, and read as before), a listing that is not the profiled kernel's build
+(no instruction of the profile is at an address of its function), a listing of several functions where none or several are the profiled kernel, a profile of several launches
 without `--launch`, sources none of which carries a marker, and a marker whose name is not one.
 
 THE REGIONS COVER THE KERNEL, statically: the checker's rule [`region_marks`](writing-a-rule.md#region_marks), given the same listing

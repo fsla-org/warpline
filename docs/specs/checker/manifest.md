@@ -77,6 +77,10 @@ bound rule with no declaration, its figure alone), then each bound declared on i
 - `notices` is the number of notices read from the build's messages (null where none were given); `said` are the lines about
   what was not run (given by the caller of `collect`; the command writes none).
 
+`build` is THE BUILD it was read from, the sha256 of the binary's bytes (absent where it was read from a fixture's saved
+outputs; a program's merged manifest has its units' one build where they name one, else none): `compare` and `check --run` refuse
+it beside a run manifest of another build ([the run manifest](../run/run-manifest.md)).
+
 The file has no time, path or run identity and is written in a fixed order: the same binary and the same inputs write the same
 bytes. Its format is `warpline-manifest/1`; the reader takes it and `warpline-run-manifest/2` (and its earlier `/1`, [the run manifest](../run/run-manifest.md)) and refuses any other. The form
 of both, their reading, writing and validation are the common module's (`warpline/manifest.py`): `warpline.manifest.loads(text)`

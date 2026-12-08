@@ -1,0 +1,15 @@
+{
+ "format": "warpline-run-manifest/2",
+ "said": [
+  "note: no record given: the run's figures are not measured",
+  "note: profiled with Nsight Compute 2026.4.0.0 (build 39012641) (public-release)"
+ ],
+ "places": [
+  {
+   "place": "void sample::carry::detail::carry_cta_kernel<sample::arch::BuildTag<sample::arch::Build{(int)900}>, (int)2, (int)64, (int)1024, (int)1, (int)0>(sample::carry::detail::Args)",
+   "kernel": true,
+   "figures": {},
+   "rules": {}
+  }
+ ]
+}

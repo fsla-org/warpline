@@ -175,7 +175,7 @@ class Commands(unittest.TestCase):
 
     def test_the_verb_prints_the_regions(self):
         code, out, err = call(["regions", "--profile", SOURCE, "--lines", LINES, "--source-root", ROOT, "--place", PLACE])
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, [ln for ln in err.splitlines() if not ln.endswith(manifest.NO_BUILD)]), (0, []))
         lines = out.splitlines()
         self.assertEqual(lines[0], "126 samples in 4 region(s)")
         self.assertEqual([ln.split()[0] for ln in lines[1:]], ["fold", "load", "store", "other"])
@@ -193,7 +193,7 @@ class Commands(unittest.TestCase):
         out = Path(self.dir.name) / "run.json"
         code, _, err = call(["run-manifest", "--profile", SOURCE, "--place", PLACE, "--lines", LINES, "--source-root", ROOT,
                              "-o", str(out)])
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, [ln for ln in err.splitlines() if not ln.endswith(manifest.NO_BUILD)]), (0, []))
         loaded = manifest.loads(out.read_text())
         self.assertEqual(loaded.places[0].figures["regions"], EXPECTED)
         self.assertEqual(manifest.fields(loaded.places[0])["regions/fold/stalls/math"], 45)

@@ -132,7 +132,7 @@ layer](run-layer.md)). It prints what each instrument
 collected and the manifest it wrote. Exit 0; 2 when refused (no instrument, no command, DIR not empty, an absent module's
 instrument, a task that exited nonzero, nothing collected, an export a reader refuses).
 
-`python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]` writes the RUN
+`python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--binary FILE] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]` writes the RUN
 MANIFEST of one launch of the kernel NAME ([the run manifest](../specs/run/run-manifest.md)): its `figures` are the records' `summary` (the
 same code, the same defaults; several records read as `summary A B C` reads them), under paths a `bound` names, its `counters`
 and `instances` the launch's metrics on a profiler's details page, and its `rules` the profile rules on a profiler's exports.
@@ -141,13 +141,17 @@ and `instances` the launch's metrics on a profiler's details page, and its `rule
 `stamps`, `dropped`, `findings`, `open_at_end`), `launch` (`cycles`, `ns`), `window` (`anchor`, `period`, `period_std`,
 `period_se`, `windows`) and each role's `period`, `work`, `work_share`, `waits` (`count`, `cycles`, `cycles_se` from `se`,
 `share`, `by_barrier`) and `phases` by label (`cycles`, `cycles_se` from `se`, `share`, `jitter`, `held`). A null of `summary` is an
-absent figure and a line of the file's `said`. `--text` prints every field, `path = value`, and the lines said.
+absent figure and a line of the file's `said`. `--text` prints every field, `path = value`, and the lines said. `--binary FILE` (the
+file the kernel ran from) gives the manifest its `build`, the sha256 of the binary's bytes.
 
 With `--lines LISTING` (the binary's `nvdisasm --print-line-info-inline` listing; `--source-root DIR` where its sources are read; `run` takes them too, with
 `--profile` and `--place`) the profile's samples are grouped into the kernel's regions, the `@region` markers of its sources, and written as `figures/regions` (each region's
 `samples`, `share`, `executed`, `wavefronts` and `stalls` by reason): the breakdown of the kernel's time ([the run
 layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). `python -m warpline regions --profile CSV --lines
 LISTING [--source-root DIR] [--place NAME] [--launch I]` prints them as text, the most sampled region first; it belongs to the checker module.
+Both, and `lines`, hold the profile and the listing to ONE BUILD: the build the profile's run recorded beside it (the run
+manifest in its directory) against the one the listing names on its first line, refused where they differ, both digests named;
+a file that names none is said on the standard error (`note: <file>: no build digest recorded`) and read as before.
 
 ## The checker's `lines`
 
@@ -155,8 +159,8 @@ LISTING [--source-root DIR] [--place NAME] [--launch I]` prints them as text, th
 [--instructions] [--top N]` reads inside a region: its source lines by samples (each line's share of the region, its samples,
 instructions, executions and text), with `--instructions` its instructions in order (samples, executions, the stall reasons'
 split, the SASS and the line), and its summary by opcode (samples, sites, executions, samples a thousand executions); every region,
-the most sampled first, or the one `--region` names. It first holds the source page to the listing's function instruction for
-instruction (the count, each opcode, each offset) and refuses where they differ ([the run
+the most sampled first, or the one `--region` names. It first holds the profile and the listing to one build, then the source page
+to the listing's function instruction for instruction (the count, each opcode, each offset) and refuses where they differ ([the run
 layer](run-layer.md#a-regions-lines-and-instructions-warpline-lines)). Plain text; exit 0, and 2 when refused.
 
 With `--rates CARD` (`--clock GHZ` and `--grid CTAS` where the profile counted no clock and no grid, `--unit NAME=COUNT`) the run
@@ -168,10 +172,13 @@ them) priced at the card's best rates, each stream's cycles and the binding one 
 and cycles, the binding row, the time over the floor (stalls and missed overlap), the warp instructions a unit of work by class and
 each region's floor; `--timing` is a timing session's output (fsla-devtools' `device_session`'s sample directory: its median GPU
 time and the clock it ran at), and `--factor` judges the time within it, exit 1 where it is not ([a kernel's
-time](../specs/floor/floor.md#a-kernels-time)).
+time](../specs/floor/floor.md#a-kernels-time)). A `--stamped` run manifest of another build than the run's is refused, both
+digests named.
 
 `python -m warpline compare <manifest> [<manifest> ...] --declare FILE [--declare FILE ...]` judges manifests, a binary's and its
 kernels' runs, against the project's declarations (exit 1 on a refusal) ([the manifest](../specs/checker/manifest.md#the-checkers-in-the-declarations)).
+Manifests judged as one are ONE BUILD (each file's `build`, [the run manifest](../specs/run/run-manifest.md)): two of different
+builds are refused (exit 2), each file and its digest named; a file that names none is said on the standard error.
 Several declarations files are READ AS ONE (`warpline.declare.joined`): their declarations in the order given, `coverage` and
 `strict` if any file asks, their notes together (a rule noted twice with two texts is refused). So a bound a tool writes (a
 floor's, `floor --bound`) is judged with the project's own `"coverage": true` and its waivers, neither file edited.

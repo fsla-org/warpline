@@ -1,6 +1,6 @@
 {"python": "3.14"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "1f43a81db8363897", "target": "docs/guides/run-layer.md#how-a-kernel-is-measured-the-one-way"}
-{"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "c627aa0b0ac6fcbe", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
+{"pinned_at": "7cf9fe324f89", "reviewed": true, "sha256": "a043cb44eaccf3e5", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/stamping.md"}
 {"pinned_at": "79813692e6a1", "reviewed": true, "sha256": "cabf1fa3b213f48a", "target": "docs/guides/writing-a-rule.md#region_marks"}
 {"pinned_at": "2981a258f689", "reviewed": true, "sha256": "d0cab7a92a2f961c", "target": "docs/specs/checker/profile.md#the-exports-ncupy"}
@@ -23,5 +23,7 @@
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "", "target": "warpline/checkers.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/cli.py"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "9e5af192f97238dd", "target": "warpline/floor.py::run_metrics"}
+{"pinned_at": "7cf9fe324f89", "reviewed": true, "sha256": "b6fd7f2fe15d12f8", "target": "warpline/manifest.py::LISTING_MARK"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/run.py"}
 {"pinned_at": "8cb2d3e56850", "reviewed": true, "sha256": "", "target": "warpline/session.py"}
+{"pinned_at": "7cf9fe324f89", "reviewed": true, "sha256": "8b1f1dbf7d7ed81b", "target": "warpline/session.py::entry_binary"}

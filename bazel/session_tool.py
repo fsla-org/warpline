@@ -1,6 +1,7 @@
 """A SESSION'S TOOL (`warpline_session`, bazel/private/session.bzl): run by fsla-devtools' instrument in its tree, the entry's
 runfiles laid out at their runfiles paths (the tree's root their runfiles directory). It writes the session's spec
-(`warpline-session/3`) whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
+(`warpline-session/4`), its binary the entry's own compiled module (`warpline.session.entry_binary`: the one the entry binds
+its worker to load from inside its bundle, the file the kernel runs from), whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
 up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's region, the entry's collect), runs `warpline
 session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
 
@@ -20,6 +21,9 @@ from pathlib import Path
 
 #: warpline's package in the tree: this file's repository (`external/warpline/bazel/session_tool.py`)
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from warpline import session  # noqa: E402
 
 
 def profiler_home(tree: Path) -> str | None:
@@ -54,6 +58,10 @@ def main() -> int:
     ap.add_argument("--json", required=True, type=Path)
     a = ap.parse_args()
     tree = Path.cwd()
+    try:
+        binary = session.entry_binary(tree, a.entry)
+    except session.SessionError as e:
+        raise SystemExit(f"session {a.name}: {e}") from e
     scratch = Path(tempfile.mkdtemp(prefix="warpline-session-"))
     collected = scratch / "collected"
     collected.mkdir()
@@ -64,8 +72,8 @@ def main() -> int:
     conditions = {"warmup": a.warmup, "cache": "l2 flushed before each rep" if a.flush else
                   ("the profiler's own (all caches, each pass)" if a.profile else "as the previous rep left it"),
                   "clock_mhz": a.clock_mhz}
-    spec = {"format": "warpline-session/3", "kernel": a.kernel, "place": a.place, "name": a.name, "plain": a.plain,
-            "stamps": a.stamps, "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
+    spec = {"format": session.FORMAT, "kernel": a.kernel, "place": a.place, "binary": str(binary.absolute()), "name": a.name,
+            "plain": a.plain, "stamps": a.stamps, "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
     if a.lines:
         spec |= {"lines": a.lines} | ({"source_root": a.source_root} if a.source_root else {})
     if a.launch is not None:

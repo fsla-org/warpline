@@ -1,0 +1,22 @@
+{
+ "format": "warpline-session-dir/2",
+ "kernel": "void sample::carry::detail::carry_cta_kernel<sample::arch::BuildTag<sample::arch::Build{(int)900}>, (int)2, (int)64, (int)1024, (int)1, (int)@stamp@>(sample::carry::detail::Args)",
+ "place": "void sample::carry::detail::carry_cta_kernel<sample::arch::BuildTag<sample::arch::Build{(int)900}>, (int)2, (int)64, (int)1024, (int)1, (int)0>(sample::carry::detail::Args)",
+ "name": "inspect.counters",
+ "plain": false,
+ "reps": 3,
+ "instruments": {
+  "stamps": false,
+  "profile": [
+   "SourceCounters,WarpStateStats,clock-control=none",
+   "dram__bytes_read.sum,dram__bytes_write.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_cmd_write.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_ld.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st.sum,launch__grid_size,lts__t_sectors_srcunit_tex.sum,sm__cycles_elapsed.avg.per_second,sm__inst_executed.sum,sm__inst_executed_pipe_tensor_op_hmma.sum,sm__inst_executed_pipe_tensor_op_imma.sum,smsp__inst_executed_op_branch.sum"
+  ]
+ },
+ "conditions": {
+  "warmup": 3,
+  "cache": "the profiler's own (all caches, each pass)",
+  "clock_mhz": null
+ },
+ "records": [],
+ "samples": []
+}

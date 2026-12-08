@@ -14,10 +14,13 @@ its instructions are counted a.
 
 A session names THE KERNEL (`kernel`: one name for every build of it an overlap composes, whatever instruments are compiled into
 each) apart from THIS BUILD (`place`: its name as the profiler prints it, its run manifest's place): builds of one kernel that
-differ in how they are instrumented -- a stamp level that is a template argument -- are one `kernel` at different places.
+differ in how they are instrumented -- a stamp level that is a template argument -- are one `kernel` at different places. Its
+BINARY, whose sha256 every file it writes records, is the entry's own compiled module (`warpline.session.entry_binary`: the one
+the entry binds its worker to load from inside its bundle), found by its tool, never named by the caller.
 
-`warpline_overlap`: sessions of one kernel (one `kernel`) composed into one view, a CPU action (`warpline overlap`): the variant
-set built from them and merged by the recorder, every session's conditions beside it.
+`warpline_overlap`: sessions of one kernel (one `kernel`) and one build (one binary, its arms the sessions) composed into one
+view, a CPU action (`warpline overlap`): the variant set built from them and merged by the recorder, every session's conditions
+beside it.
 """
 
 load("@fsla_devtools//bazel:defs.bzl", "instrument")
