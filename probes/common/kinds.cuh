@@ -84,8 +84,8 @@ __host__ __device__ constexpr int kind_per_step(int op) {
 //: THE TRIP: kKindSteps steps of the kind a thread, whatever its chains (a ring kind's C rings x 3 registers x 32 / C rounds;
 //: a register kind's C chains x 96 / C rounds); kKindTable words a lane of the pointer chase's table
 constexpr int kKindSteps = 96, kKindTable = 64, kKindIters = 8192, kKindShort = 16;
-//: the words a thread's state takes at most: 8 rings of 3 64-bit registers
-constexpr int kKindWords = 48;
+//: the words a thread's state takes at most: 32 rings of 3 registers, 16 of 3 64-bit ones
+constexpr int kKindWords = 96;
 
 __host__ __device__ constexpr bool ring_kind(int op) {
   return op == kIadd3 || op == kLop3 || op == kShf || op == kImad || op == kSetpSel || op == kPopc || op == kFlo ||
@@ -478,7 +478,8 @@ constexpr const char* class_name(KindClass k) {
                                          : "other";
 }
 
-//: ONE KIND, 16 warps a CTA an SM, swept over 2, 4, 8 chains a thread (a vote's 2 and 4: the predicates a thread holds):
+//: ONE KIND, 16 warps a CTA an SM, swept over 2, 4, 8 chains a thread (a vote's 2 and 4: the predicates a thread holds;
+//: the IMAD+LOP3 pairing's to 32, IMAD.WIDE's to 16, the registers' limit):
 //: its rate every warp instruction of the loop a cycle an SM, an `issue.kind` measure
 template <int OP>
 std::optional<Row> kind_swept(Device& d) {
@@ -494,6 +495,10 @@ std::optional<Row> kind_swept(Device& d) {
                                 0xffffu, true);
   };
   if constexpr (OP == kVote) return sweep<2, 4>(each);
+  //: the two-pipe pairing and the 64-bit kind keep rising past 8 chains on the H100 (each step's latency longer than one
+  //: pipe's issue covers): the pairing on to 32, the 64-bit kind to the registers' limit (16 rings of 3 pairs: 96)
+  else if constexpr (OP == kImadLop3) return sweep<2, 4, 8, 16, 32>(each);
+  else if constexpr (OP == kImadWide) return sweep_to_limit<2, 4, 8, 16>(each);
   else return sweep<2, 4, 8>(each);
 }
 
