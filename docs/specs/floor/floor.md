@@ -640,7 +640,15 @@ is below the sweep's largest, or the largest count's worst run is within 1% of t
 the runs' own noise holds is no rise, and a flat curve's noise is no ordered one); an SM's own sweep whose counts ran at clocks
 differing by a throttle, within 10% (a power throttle: the heavy tensor rows ran 1.71 to 1.80 GHz at one lock) is judged in its rate a cycle as
 well, which the clock cannot move; a row that did not is still rising at the sweep's largest count, the hardware's peak
-above it. A recording states per row and per cost whether it is VALID (`valid`: its exact check held and, swept, its sweep
+above it. THE MARGINAL POINT IS JUDGED WHILE THE CARD IS UP (Blake, 2026-12-08, "ok"; `core.cuh`'s `sweep_with`), THE TEST
+UNCHANGED (the 1% stands): a sweep still rising at its last count is EXTENDED by one more count where its primitive allows one
+within its registers and memory (`sweep_extending`: the 32-lane atomic's to 32 a trip, its 256 atomics a warp 8 trips, no
+resource capping it at 16; a sweep whose largest count is a resource's limit is not extended but labelled, `limit`, as above),
+and a sweep that missed its plateau is measured again, whole, up to twice (`kRetries`), the first that reaches it kept. A
+sweep its runs' noise failed passes again (the H100's 2026-12-08 sample missed 2 of about 2,400 sweeps so, at one lock and at
+none of the other seven: m64n40k16's 4 count 1% low, the 32-lane atomic still rising 1% a step at 16); one the hardware still
+lifts fails every time and stays refused; a failed check is never retried. The recording writes what was done (`retried`,
+the times measured again; `extended`, the count added) beside the row's sweep, where a card's row is traced to it. A recording states per row and per cost whether it is VALID (`valid`: its exact check held and, swept, its sweep
 reached its plateau or, where its sweep ends at a resource's limit, was still rising there (`limit`); `invalid` says which did not), and a card's recording refuses an invalid one, naming it (widen the
 sweep and record again). So a row is the most the hardware did over
 the work in flight and the repeats, and a kernel that does more refutes it. A cost is the least of five measurements; a cost

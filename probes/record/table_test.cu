@@ -14,6 +14,12 @@
 //   issue.int                    2, 4, 8 at one rate a cycle (0.125) but clocks 1.77, 1.725, 1.80 (a throttle): a plateau in the rate a cycle
 //   issue.rise                   2, 4, 8 rising in the rate a cycle (0.3, 0.4, 0.5) at those clocks, to a register limit: no plateau, valid at its limit
 //   measures: hbm.scatter 16 B at grain 32, 4, 8, 16, best at 4 (a plateau); l2.atomic atom 32 lanes, 1 counter, 66 SMs, 2, 4, 8, best at 4 (a plateau)
+//   THE MARGINAL POINTS, the two the card writer refused in the H100's sample 20261208T051422Z-461322-b2783584 at 1350 MHz:
+//   tensor m64n40k16 bf16.f32     1 warpgroup, A from registers, 2, 4, 8: its 4 count 1% low the first time (0.1980, the 8's
+//                                0.2000 a "rise"), the pipe's 0.2000 when measured again: a plateau, retried once
+//   l2.atomic 32 lanes, 64 counters  2, 4, 8, 16 still rising 1% a step (13.82, 13.99, 14.07, 14.25 a ns, the recording's runs):
+//                                extended to 32 (a made-up 14.28, the count the recording never ran): a plateau, extended
+//   l2.atomic 32 lanes, 128 counters  the same sweep with nothing to extend: rising at every retry, refused (retried twice)
 //
 //   table_test.bin OUT.json
 #include "probes/common/program.cuh"
@@ -117,6 +123,32 @@ int main(int argc, char** argv) {
   d.rows.push_back(throttled("issue.int", 0.125, 0.125, 0.125, [](auto each) { return sweep<2, 4, 8>(each); }));
   //: (to a register limit, so the table has no invalid row beside the three the tests name)
   d.rows.push_back(throttled("issue.rise", 0.3, 0.4, 0.5, [](auto each) { return sweep_to_limit<2, 4, 8>(each); }));
+  int tries = 0;
+  d.rows.push_back(*sweep<2, 4, 8>([&](auto n) -> std::optional<Row> {
+    constexpr int N = decltype(n)::value;
+    if (N == 2) ++tries;
+    Row r = row("tensor", ", \"shape\": \"m64n40k16\", \"dtype\": \"bf16.f32\", \"warpgroups\": 1, \"chain\": false, \"a_registers\": true",
+                0, 0);
+    //: the recording's runs: 2 and 8 as at every lock, 4 low the first time
+    r.runs = N == 2 ? std::vector<double>{0.1581, 0.1583} : N == 4 ? (tries == 1 ? std::vector<double>{0.1978, 0.1980}
+                                                                                 : std::vector<double>{0.1999, 0.2000})
+                    : std::vector<double>{0.2000, 0.2000};
+    r.rate = r.runs[1];
+    return r;
+  }));
+  const auto atomic = [&](uint32_t counters) {
+    return [&, counters](auto n) -> std::optional<Row> {
+      constexpr int N = decltype(n)::value;
+      Row r = row("l2.atomic", ", \"op\": \"atom.global.add.u32\", \"lanes\": 32, \"counters\": " + std::to_string(counters), 0, 0);
+      r.runs = N == 2 ? std::vector<double>{13.652, 13.823} : N == 4 ? std::vector<double>{13.7905, 13.9915}
+             : N == 8 ? std::vector<double>{13.9976, 14.0716} : N == 16 ? std::vector<double>{14.2132, 14.2541}
+                      : std::vector<double>{14.25, 14.28};
+      r.rate = r.runs[1];
+      return r;
+    };
+  };
+  d.measures.push_back(*sweep_extending<32, 2, 4, 8, 16>(atomic(64)));
+  d.measures.push_back(*sweep<2, 4, 8, 16>(atomic(128)));
   d.facts.push_back({"sm_count", "made up", 132});
   return write_table(argv[1], d, "0123456789abcdef", "probes/record/table_test.cu");
 }

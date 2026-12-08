@@ -13,7 +13,7 @@
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "a65ab3f90179f549", "target": "docs/specs/floor/floor.md#the-counters"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "e1771257858b5352", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
-{"pinned_at": "dd3ae93336db", "reviewed": true, "sha256": "985592913353ca4c", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "e04110799642", "reviewed": true, "sha256": "6f0ab86f5ac7005f", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "58834a7af68d", "reviewed": true, "sha256": "b825b7e11d95f289", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "7efbe0dc76b4955c", "target": "docs/specs/floor/floor.md#the-twin-check"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "99370f8020de5fc0", "target": "docs/specs/floor/floor.md#the-work-function"}
@@ -29,7 +29,8 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "probes"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common"}
 {"pinned_at": "900861c25323", "reviewed": true, "sha256": "1b6e908764dfcd81", "target": "probes/common/core.cuh::measure"}
-{"pinned_at": "900861c25323", "reviewed": true, "sha256": "f40fe405bbb6da9e", "target": "probes/common/core.cuh::sweep"}
+{"pinned_at": "e04110799642", "reviewed": true, "sha256": "d546dd80d0be2cce", "target": "probes/common/core.cuh::sweep"}
+{"pinned_at": "e04110799642", "reviewed": true, "sha256": "b2225ccb8b0a08c7", "target": "probes/common/core.cuh::sweep_with"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common/declarations.json"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common/facts.cuh"}
 {"pinned_at": "cf3f38b414f0", "reviewed": true, "sha256": "e21e8c27c539dd46", "target": "probes/common/program.cuh::run"}
