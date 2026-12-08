@@ -35,17 +35,22 @@ parts are given by the module that reads each input (docs/specs/run/run-manifest
                    "rules": {"shared_wavefronts_excess": {...}}}]}
 
 Neither holds a time, a path, a host or a run's identity, and both are written in a fixed order: the same inputs write the
-same bytes. A FIELD is a number of a place's figures or the count of a rule, named by its path (`kernel/registers`,
+same bytes. Each names THE BUILD it is of where it was made from the binary (`build`: the sha256 of the binary's bytes, the
+file the kernel ran from or was read from), and a reader of two files of different builds together refuses them (`one_build`);
+a file with none says so (`NO_BUILD`) and is read as before. A LINE LISTING names its binary on its first line (`LISTING_MARK`,
+`listing_build`), and a profiler's export the build its run recorded beside it (`profile_build`). A FIELD is a number of a place's figures or the count of a rule, named by its path (`kernel/registers`,
 `loops/held_many.cu/1/live`, `window/period`, `roles/producer/phases/load/cycles`, `rules/stack_memory`): what a bound or a
 hash names and what coverage lists (`fields`). Text in the figures (a loop's `at`, the window's `anchor`, the run's floor's
 `binding` rows and `sources`) is a note, never a field.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 FORMAT = "warpline-manifest/1"
 RUN_FORMAT = "warpline-run-manifest/2"
@@ -67,6 +72,13 @@ RUN_PARTS = ("health", "launch", "window", "roles", "twin", "counters", "instanc
 _RUN_TEXT = re.compile(r"^(?:window/anchor|floor/binding|floor/regions/[^/]+/binding|floor/sources/[^/]+)$")
 #: the parts only a record gives: a run manifest that holds one is a STAMPED run's (`stamped`)
 RECORDED = ("health", "launch", "window", "roles")
+#: what a reader says of a file that names no build: one written before files named theirs, or made from no binary
+NO_BUILD = "no build digest recorded"
+#: the first line of a line listing (`warpline_listing`): the sha256 of the binary it lists, and that binary's name
+LISTING_MARK = "// warpline-listing: sha256 "
+#: where a run (`warpline run`, a session) writes its run manifest, beside the profiler's exports it read
+RUN_MANIFEST = "run.manifest.json"
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 
 class ManifestError(ValueError):
@@ -115,6 +127,9 @@ class Manifest:
     #: the notices read from the build's messages (a static manifest's); None where none were given
     notices: int | None = None
     format: str = FORMAT
+    #: THE BUILD: the sha256 of the binary the kernel ran from (a run's) or was read from (a static manifest's); None where
+    #: the file was made from no binary, or before files named theirs
+    build: str | None = None
 
 
 @dataclass(frozen=True)
@@ -131,9 +146,10 @@ class RunPart:
     said: tuple[str, ...] = ()
 
 
-def run_manifest(place: str, parts: list[RunPart | str]) -> Manifest:
+def run_manifest(place: str, parts: list[RunPart | str], build: str | None = None) -> Manifest:
     """The run manifest of one run of the kernel `place`, from the parts the modules gave, in order (a text in place of a part
-    is a line said: an input not given). The place's figures are `{}` where no part gives any."""
+    is a line said: an input not given), of the build `build` (the sha256 of the binary it ran from, `digest_of`). The place's
+    figures are `{}` where no part gives any."""
     figures: dict = {}
     rules: dict[str, RuleFindings] = {}
     others: list[Place] = []
@@ -150,7 +166,57 @@ def run_manifest(place: str, parts: list[RunPart | str]) -> Manifest:
         rules.update(part.rules)
         others += part.others
         said += part.said
-    return Manifest((Place(place, True, rules, None, figures), *others), tuple(said), None, RUN_FORMAT)
+    return Manifest((Place(place, True, rules, None, figures), *others), tuple(said), None, RUN_FORMAT, build)
+
+
+class BuildMismatch(ManifestError):
+    """Two files of different builds read together."""
+
+
+def digest_of(path: str | Path) -> str:
+    """THE BUILD of a binary: the sha256 of its bytes, as hex."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def short(build: str | None) -> str:
+    """A build as a person reads it: `sha256 <its first 12 hex digits>`, or `NO_BUILD`."""
+    return f"sha256 {build[:12]}" if build else NO_BUILD
+
+
+def listing_build(path: str | Path) -> str | None:
+    """The build a line listing names on its first line (`LISTING_MARK`), or None where it names none."""
+    with open(path, errors="replace") as f:
+        first = f.readline()
+    found = first[len(LISTING_MARK):].split()[:1] if first.startswith(LISTING_MARK) else []
+    return found[0] if found and _DIGEST.match(found[0]) else None
+
+
+def profile_build(paths: list[str]) -> str | None:
+    """The build a profiler's exports are of: the one the run that exported them recorded beside them (its run manifest in
+    their directory, `RUN_MANIFEST`), or None where none is there or it names none. Exports of several runs are refused."""
+    found = {}
+    for path in paths:
+        beside = Path(path).parent / RUN_MANIFEST
+        if beside.is_file():
+            found[str(beside)] = loads(beside.read_text()).build
+    if len(set(found.values())) > 1:
+        raise BuildMismatch("the profiler's exports are of different builds: " +
+                            ", ".join(f"{p} {short(b)}" for p, b in sorted(found.items())))
+    return next(iter(found.values()), None)
+
+
+def one_build(named: list[tuple[str, str | None]], what: str = "files read together") -> list[str]:
+    """Files read together are ONE BUILD: `named` is each file's name and its build (None where it names none). Two named
+    builds that differ are refused, naming each file and its build; the lines returned say which files name none."""
+    builds = sorted({b for _, b in named if b})
+    if len(builds) > 1:
+        raise BuildMismatch(f"{what} are of different builds, refused: " +
+                            "; ".join(f"{name} is of build sha256 {b}" if b else f"{name}: {NO_BUILD}" for name, b in named))
+    return [f"note: {name}: {NO_BUILD}" for name, b in named if not b]
 
 
 def _number(v) -> bool:
@@ -296,11 +362,13 @@ def _rule_data(r: RuleFindings) -> dict:
 
 def to_data(manifest: Manifest) -> dict:
     if manifest.format == RUN_FORMAT:
-        return {"format": RUN_FORMAT, "said": list(manifest.said), "places": [{
+        return {"format": RUN_FORMAT, **({"build": manifest.build} if manifest.build else {}), "said": list(manifest.said),
+                "places": [{
             "place": p.place, "kernel": p.kernel, **({"figures": p.figures} if p.figures is not None else {}),
             "rules": {name: _rule_data(r) for name, r in p.rules.items()}} for p in manifest.places]}
     return {
         "format": FORMAT,
+        **({"build": manifest.build} if manifest.build else {}),
         "notices": manifest.notices,
         "said": list(manifest.said),
         "places": [{
@@ -315,7 +383,8 @@ def merge(manifests: list[Manifest]) -> Manifest:
     """THE ONE STATIC MANIFEST of a program's units, each read alone (`warpline merge-manifests`): the places of every manifest, by place name, in the
     order of their names; a place two manifests give joins its rules (a notice-only place and the kernel it counts under, or the same rule
     found in two units, counted once: the first's), and a kernel two units define must have the one name and figures in both. The notices
-    are summed, where any manifest counted them. Only static manifests merge."""
+    are summed, where any manifest counted them; the build is the units' one where they name one, else none (units are files
+    of their own). Only static manifests merge."""
     _need(manifests, "nothing to merge")
     _need(all(m.format == FORMAT for m in manifests), f"only static manifests ({FORMAT!r}) merge")
     places: dict[str, Place] = {}
@@ -331,8 +400,9 @@ def merge(manifests: list[Manifest]) -> Manifest:
                                     held.name or p.name, held.figures if held.figures is not None else p.figures)
     _need(any(p.kernel for p in places.values()), "no unit holds a kernel")
     counted = [m.notices for m in manifests if m.notices is not None]
+    builds = {m.build for m in manifests}
     return Manifest(tuple(places[name] for name in sorted(places)), tuple(dict.fromkeys(line for m in manifests for line in m.said)),
-                    sum(counted) if counted else None)
+                    sum(counted) if counted else None, FORMAT, builds.pop() if len(builds) == 1 else None)
 
 
 def dumps(manifest: Manifest) -> str:
@@ -378,6 +448,8 @@ def loads(text: str) -> Manifest:
     run = doc["format"] != FORMAT
     _need(isinstance(doc.get("places"), list) and isinstance(doc.get("said", []), list), "places and said are lists")
     notices = doc.get("notices")
+    build = doc.get("build")
+    _need(build is None or (isinstance(build, str) and bool(_DIGEST.match(build))), "build is a sha256, 64 hex digits")
     _need(notices is None or (not run and isinstance(notices, int)), "notices is a count or null (a run manifest has none)")
     places = []
     for i, p in enumerate(doc["places"]):
@@ -391,4 +463,4 @@ def loads(text: str) -> Manifest:
         _need(doc["format"] != RUN_FORMAT_1 or "floor" not in (found or {}),
               f"{p['place']}: a {RUN_FORMAT_1!r} file has no run's floor (`floor` is {RUN_FORMAT!r}'s)")
         places.append(Place(p["place"], bool(p.get("kernel", False)), rules, None if run else p.get("name"), found))
-    return Manifest(tuple(places), tuple(str(s) for s in doc.get("said", [])), notices, RUN_FORMAT if run else FORMAT)
+    return Manifest(tuple(places), tuple(str(s) for s in doc.get("said", [])), notices, RUN_FORMAT if run else FORMAT, build)

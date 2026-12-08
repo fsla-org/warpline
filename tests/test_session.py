@@ -10,7 +10,7 @@ import sys
 
 from tests.recorder.helpers import hump, synth, write_csv
 from tests.test_run import PLACE, STUB, Run, call
-from warpline import session
+from warpline import manifest, session
 
 
 #: a sampled launch's period, in samples
@@ -30,8 +30,12 @@ def samples(path, period, n=200):
                             "wait": synth(hump(0.6, 0.12, 5.0, 1.0), period, n, seed=2, noise=0.2)})
 
 
+#: THE BUILD every session here runs its kernel from: the stub task's own file, so the sessions are one build
+BUILD = manifest.digest_of(STUB)
+
+
 def spec(name, **fields):
-    return {"format": session.FORMAT, "kernel": KERNEL, "place": PLACE, "name": name, **fields}
+    return {"format": session.FORMAT, "kernel": KERNEL, "place": PLACE, "binary": str(STUB), "name": name, **fields}
 
 
 class Written(Run):
@@ -61,7 +65,11 @@ class Spec(Written):
         self.refused(spec("a", command=task, stamps=True, lines="l.txt"), "`lines` groups a profile's samples")
         self.refused(spec("a b", command=task, stamps=True), "a directory name")
         self.refused(spec("a", command=task, stamps=True, conditions=[]), "`conditions` is an object")
-        self.refused({**spec("a", command=task, stamps=True), "format": "warpline-session/2"}, "warpline-session/3")
+        self.refused({**spec("a", command=task, stamps=True), "format": "warpline-session/3"}, session.FORMAT)
+        no_binary = spec("a", command=task, stamps=True)
+        del no_binary["binary"]
+        self.refused(no_binary, "the spec names its build's binary")
+        self.refused(spec("a", command=task, stamps=True, binary=str(self.tmp / "gone.so")), "cannot be read")
         no_place = spec("a", command=task, stamps=True)
         del no_place["place"]
         self.refused(no_place, "the spec names its build's place")
@@ -96,6 +104,20 @@ class Session(Written):
         self.assertIn("the median of 2 of 2 record(s)", summary)
         self.assertNotIn("samples:", summary)                                    # nothing sampled: no section
         self.assertNotIn("the run's floor", summary)
+        #: THE BUILD in every file it writes: the binary's sha256, its short form on the summary's second line
+        self.assertEqual((made["build"], manifest["build"]), (BUILD, BUILD))
+        self.assertEqual(summary.splitlines()[1], f"  binary: sha256 {BUILD[:12]}")
+
+    def test_a_listing_of_another_build_is_refused_before_the_run(self):
+        listing = self.tmp / "other.lines"
+        listing.write_text(f"{manifest.LISTING_MARK}{'0' * 64} other.so\n")
+        task = [sys.executable, str(STUB), "task"]
+        code, _, err = call(["session", self.write(spec("p", command=task, profile=["SourceCounters"], lines=str(listing))),
+                             "-o", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertIn(f"session p's binary and listing are of different builds, refused: its binary ({STUB}) is of build "
+                      f"sha256 {BUILD}; its listing ({listing}) is of build sha256 {'0' * 64}", err)
+        self.assertFalse(self.out.exists())
 
     def test_a_failed_run_fails_the_session(self):
         doc = spec("bad", command=[sys.executable, str(STUB), "task", "--exit", "3"], stamps=True)
@@ -125,6 +147,7 @@ class Overlap(Written):
         held = json.loads((self.out / session.SESSIONS_FILE).read_text())
         self.assertEqual({s["name"]: s["conditions"] for s in held["sessions"]}, {"plain": {}, "coarse": {"cache": "profiler"}})
         self.assertTrue((self.out / "set.txt").is_file())                          # the recorder merged the set
+        self.assertEqual({s["name"]: s["build"] for s in held["sessions"]}, {"plain": BUILD, "coarse": BUILD})
         self.assertIn("set.txt", out)
         #: each session's summary holds what it has: the plain one its sampled launch alone, the coarse one its stamps too
         plain_said = (plain / session.SUMMARY_FILE).read_text()
@@ -173,6 +196,47 @@ class Overlap(Written):
         self.assertEqual(code, 2)
         self.assertIn(f"of one kernel (`kernel`, which every build of it shares), not ['{KERNEL}', 'sample::edge_kernel']", err)
         self.assertFalse(self.out.exists())
+
+    def test_an_overlap_is_of_one_build_its_arms_one_binary(self):
+        """Sessions of one kernel whose binaries differ are refused, naming each session's build; a session written before
+        sessions named theirs is said and composed."""
+        task = [sys.executable, str(STUB), "task"]
+        other = self.tmp / "other.so"
+        other.write_text("another build")
+        a = self.session(spec("a", command=[*task, "--record", self.record("a"), "a"], stamps=True, plain=True))
+        b = self.session(spec("b", command=[*task, "--record", self.record("b"), "b"], stamps=True, binary=str(other)))
+        code, _, err = call(["overlap", str(a), str(b), "-o", str(self.out)])
+        self.assertEqual(code, 2)
+        self.assertIn(f"an overlap's sessions (arms of one binary) are of different builds, refused: session a is of build "
+                      f"sha256 {BUILD}; session b is of build sha256 {manifest.digest_of(other)}", err)
+        self.assertFalse(self.out.exists())
+        held = json.loads((b / session.SESSION_FILE).read_text())
+        (b / session.SESSION_FILE).write_text(json.dumps({**{k: v for k, v in held.items() if k != "build"},
+                                                          "format": session.DIR_FORMAT_2}))
+        code, out, err = call(["overlap", str(a), str(b), "-o", str(self.out)])
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"note: session b: {manifest.NO_BUILD}", out)
+
+
+class EntryBinary(Written):
+    """THE BINARY OF A TIMING ENTRY (`session.entry_binary`): the one compiled module the entry binds, under its bundle's root."""
+
+    def entry(self, binds, files):
+        for name in files:
+            (self.tmp / "_main" / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tmp / "_main" / name).write_text(name)
+        (self.tmp / "e.entry.json").write_text(json.dumps({"binds": binds, "bundle": {"root": "_main"}}))
+        return "e.entry.json"
+
+    def test_the_bound_compiled_module_is_the_binary(self):
+        found = session.entry_binary(self.tmp, self.entry(["pkg", "pkg_cu13._C"], ["pkg/__init__.py", "pkg_cu13/_C.abi3.so"]))
+        self.assertEqual(found, self.tmp / "_main" / "pkg_cu13" / "_C.abi3.so")
+
+    def test_none_or_several_are_refused(self):
+        with self.assertRaisesRegex(session.SessionError, r"of the modules it binds \(pkg\), 0 are compiled"):
+            session.entry_binary(self.tmp, self.entry(["pkg"], ["pkg/__init__.py"]))
+        with self.assertRaisesRegex(session.SessionError, "2 are compiled"):
+            session.entry_binary(self.tmp, self.entry(["a._C", "b._C"], ["a/_C.abi3.so", "b/_C.abi3.so"]))
 
 
 if __name__ == "__main__":

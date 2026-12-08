@@ -274,13 +274,13 @@ py_test(
 )
 
 #: A BUILT PROGRAM'S LISTINGS (`tests/test_listing.py`, `warpline_listing`): the probe program's line listing and its SASS, as the
-#: checker's readers read them. No GPU.
+#: checker's readers read them, the listing naming the program's build on its first line. No GPU.
 py_test(
     name = "test_listing",
     size = "small",
     srcs = ["tests/test_listing.py"],
-    args = ["$(rootpath //probes:sm90a_listing)", "$(rootpath //probes:sm90a_sass)"],
-    data = ["//probes:sm90a_listing", "//probes:sm90a_sass"],
+    args = ["$(rootpath //probes:sm90a_listing)", "$(rootpath //probes:sm90a_sass)", "$(rootpath //probes:sm90a)"],
+    data = ["//probes:sm90a", "//probes:sm90a_listing", "//probes:sm90a_sass"],
     main = "tests/test_listing.py",
     deps = [":checker"],
 )

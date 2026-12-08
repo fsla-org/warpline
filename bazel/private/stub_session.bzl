@@ -1,12 +1,14 @@
 """A SESSION'S DIRECTORY WITHOUT A DEVICE, for the overlap's graph test: `warpline session` over the runner's stub task (no
-fsla-devtools environment, no GPU), a directory a `warpline_overlap` composes as it composes a `warpline_session`'s."""
+fsla-devtools environment, no GPU), a directory a `warpline_overlap` composes as it composes a `warpline_session`'s; its binary
+the stub program, so every stub session is one build."""
 
 def _stub_session_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name + ".dir")
     spec = ctx.actions.declare_file(ctx.label.name + ".spec.json")
     command = [ctx.executable.stub.path, "task", "--record", ctx.file.record.path, ctx.attr.label_name]
-    ctx.actions.write(spec, json.encode({"format": "warpline-session/3", "kernel": ctx.attr.kernel, "place": ctx.attr.place,
-                                         "name": ctx.label.name, "plain": ctx.attr.plain, "stamps": True, "command": command}))
+    ctx.actions.write(spec, json.encode({"format": "warpline-session/4", "kernel": ctx.attr.kernel, "place": ctx.attr.place,
+                                         "binary": ctx.executable.stub.path, "name": ctx.label.name, "plain": ctx.attr.plain,
+                                         "stamps": True, "command": command}))
     ctx.actions.run(
         executable = ctx.attr._cli[DefaultInfo].files_to_run,
         arguments = ["session", spec.path, "-o", out.path],

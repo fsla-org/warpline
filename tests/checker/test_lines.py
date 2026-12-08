@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from warpline import command
+from warpline import command, manifest
 from warpline.checker import cli as checker_cli, lines, ncu, readers
 from warpline.checker.readers import ReaderError
 
@@ -136,7 +136,7 @@ class Verb(unittest.TestCase):
     def test_lines(self):
         code, out, err = call(["lines", "--profile", str(SOURCE), "--lines", str(LISTING), "--source-root", str(ROOT),
                                "--region", "list.loop", "--instructions", "--top", "3"])
-        self.assertEqual((code, err), (0, ""))
+        self.assertEqual((code, [ln for ln in err.splitlines() if not ln.endswith(manifest.NO_BUILD)]), (0, []))
         self.assertIn("list.loop: 557 samples", out)
         self.assertIn("... 4 more line(s)", out)
         self.assertIn("SYNCS.PHASECHK.TRANS64.TRYWAIT", out)

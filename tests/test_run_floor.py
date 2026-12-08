@@ -211,6 +211,18 @@ class RealCut(Written):
 
 
 class Judged(Written):
+    def test_a_stamped_run_of_another_build_is_refused(self):
+        """`--run` and `--stamped` are ONE BUILD (`manifest.one_build`): two of different builds are refused, both named."""
+        run, stamped = self.tmp / "priced", self.tmp / "stamped.json"
+        run.mkdir()
+        doc = json.loads((SESSION / manifest.RUN_MANIFEST).read_text())
+        (run / manifest.RUN_MANIFEST).write_text(json.dumps({**doc, "build": "a" * 64}))
+        stamped.write_text(json.dumps({"format": manifest.RUN_FORMAT, "build": "b" * 64, "said": [], "places": []}))
+        code, _, err = call(["floor", "--run", str(run), "--rates", "h100-80gb-hbm3", "--stamped", str(stamped)])
+        self.assertEqual(code, 2)
+        self.assertIn(f"the run and the stamped run are of different builds, refused: --run {run} is of build sha256 {'a' * 64}; "
+                      f"--stamped {stamped} is of build sha256 {'b' * 64}", err)
+
     def test_the_time_over_the_runs_floor_at_the_times_clock(self):
         _, path = self.written("--unit", "window=2")
         code, out, err = call(["floor", "--run", str(path), "--rates", self.card(), "--time", "2048", "--clock", "1.0",
@@ -349,7 +361,7 @@ class PricedSession(Run):
         card.write_text(json.dumps(CARD))
         spec = self.tmp / "counters.spec.json"
         spec.write_text(json.dumps({"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters",
-                                    "command": [sys.executable, str(STUB), "task"], "profile": ["SourceCounters"],
+                                    "binary": str(STUB), "command": [sys.executable, str(STUB), "task"], "profile": ["SourceCounters"],
                                     "lines": str(USAGE / "kernel.lines"), "source_root": str(USAGE), "launch": 0,
                                     "rates": str(card), "unit": {"name": "window", "count": 2}}))
         code, out, err = call(["session", str(spec), "-o", str(self.out)])
@@ -383,7 +395,7 @@ class Cards(unittest.TestCase):
 
 class Spec(unittest.TestCase):
     def test_a_priced_session_collects_what_its_floor_reads(self):
-        doc = {"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters",
+        doc = {"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters", "binary": "k.so",
                "command": ["true"], "profile": ["SourceCounters"], "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64}}
         spec = session.read_spec(json.dumps(doc))
         self.assertEqual(spec.unit, ("window", 64.0))

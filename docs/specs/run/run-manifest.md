@@ -19,8 +19,8 @@ one JSON file a run of a kernel that holds them, in the same family as the stati
 from a run, whether the run was stamped, profiled or both.
 
     python -m warpline run --stamps --profile SourceCounters --place NAME -o DIR -- ./task   # a run made and written: DIR/run.manifest.json
-    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]]
-        [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] -o run.manifest.json
+    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--binary FILE]
+        [--lines LISTING [--source-root DIR]] [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] -o run.manifest.json
     python -m warpline run-manifest ... --place NAME --text          # every field, a line each, then the lines said
     python -m warpline compare run.manifest.json --declare declarations.json
     python -m warpline check <binary> --declare declarations.json --run run.manifest.json   # the binary and its run, judged as one
@@ -38,9 +38,12 @@ other way.
   list (`warpline.checker.manifest.same_kernel`, the rule a profile is matched to a binary's kernel by); a lone profile is paired
   with the place whatever it is called, and a profile of another kernel is a place of its own, said to match no place.
 - `--launch I`: the kernel's I-th launch in the profile, 0 the first ([one launch](#one-launch)).
+- `--binary FILE`: the binary the kernel ran from (the library, program or cubin whose instructions the profile's pages list):
+  the manifest's BUILD (`build`, below), the sha256 of its bytes.
 - `--lines LISTING`, `--source-root DIR` (the checker's, with `--profile`): the binary's line listing and where the sources it
   names are read; the profile's samples are grouped into the kernel's regions, the `@region` markers of those sources
-  (`figures/regions`, below).
+  (`figures/regions`, below). The listing is of the run's build (the one `--binary` gives, else the one the profile's run
+  recorded beside it), or refused, both digests named; one that names none is said (`no build digest recorded`).
 - `--rates CARD` (with `--profile`): THE RUN'S FLOOR (`figures/floor`, below): what the launch executed, priced at the card's
   best rates (a shipped card's name, a card's facts file or a rates table); `--clock GHZ` and `--grid CTAS`, the SM clock and
   the launch's CTAs where the profile counted none; `--unit NAME=COUNT`, the unit of work its instructions are counted a.
@@ -53,7 +56,7 @@ only the checker, of its profile rules.
 
 ### The file
 
-    {"format": "warpline-run-manifest/2",
+    {"format": "warpline-run-manifest/2", "build": "9f2c...e1",
      "said": ["note: waits not stamped for role consumer (it arrives at req): no waits, no work"],
      "places": [
       {"place": "sample::tile()", "kernel": true,
@@ -148,6 +151,15 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
   `note: profile rules not run (no --profile)`, `note: profile rule X not run on 'K': the profile has no details page`, `note: waits not stamped for role X
   (...)`, a record of several that disagrees with the first, the scopes not measured; and, in a manifest `warpline run` wrote,
   `note: profiled with Nsight Compute <version>` after the profile's lines.
+
+`build`: THE BUILD the run is of, the sha256 of the binary the kernel ran from, 64 hex digits (`--binary`; a session's
+`binary`, [a session](../../guides/run-layer.md#a-session)), absent where none was given and in a file written before run
+manifests named theirs. Every reader of two files together holds them to ONE BUILD (`warpline.manifest.one_build`) and refuses
+two of different builds, naming each file and its digest: `compare` and `check --run` (the manifests judged as one, a static
+manifest's `build` the binary it was read from), `floor --run` with `--stamped`, an overlap's sessions, and a profile beside its
+line listing (`lines`, `regions`, `run-manifest --lines`: the listing names its binary's build on its first line,
+`// warpline-listing: sha256 <hex> <name>`). A file that names none is said, `note: <file>: no build digest recorded`, and read as
+before. No command compares two builds' figures on purpose.
 
 The file has no time, path, host or run identity (a record of several is named by its place among them), and its keys are in a
 fixed order: the same input files write the same bytes. The profiler's version, which `warpline run` says, is the tool's that
