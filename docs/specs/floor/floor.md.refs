@@ -47,7 +47,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "tests/floor/tile.work.json"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "tests/test_compose.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "tests/tile_work.py"}
-{"pinned_at": "2260059f742f", "reviewed": true, "sha256": "531dd6e66309aa32", "target": "warpline/checker/model.py::INSTRUCTION_CLASSES"}
+{"pinned_at": "25268e5c3657", "reviewed": true, "sha256": "be69753c17dbb5b0", "target": "warpline/checker/model.py::INSTRUCTION_CLASSES"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "", "target": "warpline/checker/usage.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checkers.py"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "warpline/compose.py"}

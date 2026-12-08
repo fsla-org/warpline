@@ -309,8 +309,8 @@ INSTRUCTION_CLASSES = {
     "pack": ("PRMT", "F2FP"),
     "conversion unit": ("F2I", "I2F", "F2F", "MUFU"),
     "float": ("FFMA", "FMUL", "FADD", "FMNMX", "HFMA2", "HMUL2", "HADD2", "HMNMX2"),
-    "select/compare": ("SEL", "FSEL", "ISETP", "FSETP", "HSETP2", "PLOP3", "VOTE"),
-    "integer/address": ("IMAD", "IADD3", "LEA", "LOP3", "SHF", "IMNMX", "IABS", "MOV", "S2R", "CS2R", "POPC", "FLO", "LDC",
+    "select/compare": ("SEL", "FSEL", "ISETP", "FSETP", "HSETP2", "PLOP3", "VOTE", "VIMNMX"),
+    "integer/address": ("IMAD", "IADD3", "VIADD", "LEA", "LOP3", "SHF", "IMNMX", "IABS", "MOV", "S2R", "CS2R", "POPC", "FLO", "LDC",
                         "S2UR", "R2UR"),
 }
 
