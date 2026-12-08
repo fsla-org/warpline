@@ -2,7 +2,7 @@ load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_overlap")
+load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_overlap", "warpline_session")
 load("//bazel/private:stub_session.bzl", "stub_session")
 
 package(default_visibility = ["//visibility:public"])
@@ -472,6 +472,38 @@ py_test(
     args = ["$(rootpath :overlap_example)"],
     data = [":overlap_example"],
     main = "tests/test_session_graph.py",
+)
+
+#: A PROFILED SESSION NAMES NO PROFILER (`bazel/private/session.bzl`'s `PROFILER`, docs/guides/run-layer.md#a-session): a session declared
+#: with no `ncu` attribute carries warpline's own pinned Nsight Compute among its inputs. The query reads the session's inputs in the graph
+#: without running it (a session is a device action: no GPU here), and the test holds them to the profiler of warpline's own repository,
+#: the one `@nsight_compute` of its MODULE.bazel, whichever workspace builds it.
+warpline_session(
+    name = "profiled_example",
+    entry = ":cli",
+    kernel = "sample::tile_kernel<0>(Params)",
+    needs = [
+        "sm_90a",
+        "gpu_counters",
+        "gpu_exclusive",
+    ],
+    profile = ["SourceCounters"],
+    tags = ["manual"],
+    venv = "@warpline_env//:venv",
+)
+
+genquery(
+    name = "profiled_example_inputs",
+    expression = "deps(//:profiled_example, 1)",
+    scope = [":profiled_example"],
+)
+
+py_test(
+    name = "test_session_profiler",
+    srcs = ["tests/test_session_profiler.py"],
+    args = ["$(rootpath :profiled_example_inputs)"],
+    data = [":profiled_example_inputs"],
+    main = "tests/test_session_profiler.py",
 )
 
 #: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and the

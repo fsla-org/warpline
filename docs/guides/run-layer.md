@@ -102,9 +102,10 @@ is. warpline has no Python host piece: its Python reads records and exports.
   (`--launch-skip I --launch-count 1`). The profiler's version (`ncu --version`) is written to `DIR/ncu-version.txt` and said
   in the run manifest: `note: profiled with Nsight Compute 2025.3.0.0 (build ...)`.
 - `ncu` is found from `CUDA_HOME`, then `PATH` (`runner.profile_command`; a run takes no `--toolkit`). This repository pins it
-  with fsla-devtools' shared Nsight Compute pin (`pins/nsight_compute_pin.json`, a dev dependency, fetched as `@nsight_compute`
-  by its archive's digest: `ncu` at the root, `@nsight_compute//:ncu`), so a run here names one Nsight Compute version;
-  `CUDA_HOME` set to the root of that repository runs it.
+  with fsla-devtools' shared Nsight Compute pin (`pins/nsight_compute_pin.json`, a normal dependency of this module, fetched as
+  `@nsight_compute` by its archive's digest: `ncu` at the root, `@nsight_compute//:ncu`), so a run names one Nsight Compute
+  version; `CUDA_HOME` set to the root of that repository runs it. The repository is this module's own, so a workspace that
+  depends on warpline resolves the profiler from warpline's repository and declares none.
 - `--lines LISTING`, with `--source-root DIR` (the checker's, with `--profile` and `--place`): the profile's samples
   grouped into the kernel's regions -- the `@region` markers of its sources -- and written into the run manifest as `figures/regions` ([below](#the-breakdown-the-profilers-samples-in-the-kernels-regions)).
 - `--place NAME`: the kernel the run is of, as `run-manifest` takes it. With it the run manifest is written to
@@ -168,7 +169,10 @@ directory (`<name>.dir`) is the session's. A profiled session given the built LI
 `toolkit`) groups its samples into the kernel's regions (the `@region` markers of its `sources`) by the library's line listing,
 which it makes itself (`<name>.listing`: `warpline_listing`, `bazel/private/listing.bzl`, below). A profiled session given its
 card's facts file (`rates`, a label: `@warpline//:warpline/facts/cards/h100-80gb-hbm3.json`) and its unit (`unit = "window=64"`)
-writes the run's floor into its run manifest; `warpline floor --run <name>.dir --rates ...` compares a time with it. An overlap is a CPU action
+writes the run's floor into its run manifest; `warpline floor --run <name>.dir --rates ...` compares a time with it. A profiled session takes its
+profiler from this repository (`PROFILER`, `bazel/private/session.bzl`: `@nsight_compute//:ncu` and `:profiler`, which resolve from warpline's
+repository in any workspace), so it declares none; a workspace may pass its own `ncu` (labels) to run another. `//:test_session_profiler` holds
+a profiled session declared with no `ncu` to it. An overlap is a CPU action
 (`warpline_overlap`) over the sessions' directories.
 `//:overlap_example` is one over two sessions on the runner's stub task, checked by `//:test_session_graph`.
 
