@@ -3,7 +3,7 @@ against (fsla-devtools' `fsla_devtools.docrefs`, a development dependency). Its 
 warpline never loads it: `bazel run //docs:docrefs -- accept <doc>` after reading a doc's citations against their
 targets."""
 
-load("@fsla_devtools//bazel:defs.bzl", "docrefs_test", "rules_test")
+load("@fsla_devtools//bazel:defs.bzl", "aggregates_test", "docrefs_test", "rules_test")
 
 #: the hermetic check (`//toolchain:hermetic`) reads the docs' check
 package(default_visibility = ["//toolchain:__pkg__"])
@@ -26,6 +26,17 @@ docrefs_test(
 #: glob matching a tracked file; the interpreter is the toolchain's
 rules_test(
     name = "rules",
+    size = "small",
+    anchor = "//:MODULE.bazel",
+    code = "@rules//:check",
+    init = "@rules//:fsla_devtools/__init__.py",
+    python = "@rules_python//python/bin:python",
+)
+
+#: no target groups tests (fsla-devtools' `aggregates_test`: no `test_suite`, no filegroup of tests; none is kept): a run selects the
+#: whole graph by the targets' tags (fsla-devtools' docs/guides/gate.md#the-tags); the interpreter is the toolchain's
+aggregates_test(
+    name = "aggregates",
     size = "small",
     anchor = "//:MODULE.bazel",
     code = "@rules//:check",
