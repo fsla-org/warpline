@@ -48,12 +48,15 @@ gives the project's rows (override or add by tool, code and text); `--run` a ker
 [the run manifest](../specs/run/run-manifest.md)), judged with the binary's against the one declarations file, repeated for several;
 `--notes` a file of the project's notes per rule (the declarations file may carry them: `"notes"`). Each is optional.
 `--lines <listing>` (on `check`, `manifest` and `held`) gives the disassembly with source-line marks, so a finding can name
-source lines; it is optional everywhere, and without it a finding names addresses.
+source lines; it is optional everywhere, and without it a finding names addresses. `--source-root DIR` (with `--lines`) is where the
+sources the listing names are read: their `@region` markers are the kernel's regions, and the rule
+[`region_marks`](writing-a-rule.md#region_marks) refuses an instruction no region holds and a marker that holds none; without it the
+rule reads nothing.
 
 `<binary>` is an executable, a shared library, a fatbin or a cubin; give `--arch` for a fat binary of several
 architectures. The toolkit is `--toolkit`, then `CUDA_HOME`, then `PATH`. `--fixture` reads `<stem>.sass`,
-`<stem>.cfg.dot`, `<stem>.res` and, optionally, `<stem>.names` (`c++filt`'s answer, a line a function) and `<stem>.lines` (the
-disassembly with source-line marks). The verb is the checker's alone: the
+`<stem>.cfg.dot`, `<stem>.res` and, optionally, `<stem>.names` (`c++filt`'s answer, a line a function), `<stem>.lines` (the
+disassembly with source-line marks) and `<stem>.sources/` (the sources it names). The verb is the checker's alone: the
 recorder's own checks of a record are `warpline verify` ([the two modules](../specs/platform/modules.md)).
 
 `manifest` writes the binary's manifest (`--text` prints its fields) and `compare` (a common verb) judges manifests
@@ -119,7 +122,8 @@ would say a spilling kernel spills nothing. Exit 1 where a kernel's launch bound
                         notices = ["build.log"], ledger = "ledger.json", runs = ["tile.run.manifest.json"])
 
 `notices` (a list of labels of the saved build messages, a file a compile), `ledger`, `runs` (a list of labels of run manifests, `--run`) and `notes` are
-optional and are the command's options of the same names. `warpline_compare_test(name, manifests, declare)` judges manifest
+optional and are the command's options of the same names; `lines` (the listing) and `sources` (a list of labels of the sources it
+names, read for their `@region` markers, `--source-root`) as well. `warpline_compare_test(name, manifests, declare)` judges manifest
 files alone, a run manifest the project keeps ([in the build graph](../specs/run/run-manifest.md#in-the-build-graph)).
 
 `binary` is a label of one compiled kernel (a cc target's library, a fatbin, a cubin) and the test needs the toolkit's

@@ -34,6 +34,8 @@ addresses.
 | `registers`, `stack_bytes`, `shared_bytes` | from the resource report |
 | `lines` | instruction address -> `(source file, line)`, from the disassembly with source-line marks (`--lines`, [below](#source-lines)); empty where none was given, and not part of what makes two kernels equal |
 | `marks` | instruction address -> `Marks(reads, writes)`, the registers it reads and writes by the life-range listing ([below](#register-pressure)); empty where none was given (then `kernel.registers_of(instruction)` is its operands'), and not part of what makes two kernels equal |
+| `frames` | instruction address -> its inline chain, `(source file, line)` the innermost first and each line it was inlined at after it (`readers.inline_frames` of the same listing as `lines`); empty where none was given, and not part of what makes two kernels equal |
+| `marked` | the kernel's MARKED REGIONS: each `@region` name to its spans (`regions.Span`), the markers of the sources its `frames` name, read under the sources' root (`--source-root`, `regions.with_sources`); empty where they mark none, None where no sources were given; not part of what makes two kernels equal. The rule [`region_marks`](../../guides/writing-a-rule.md#region_marks) reads it |
 
 `kernel.async_steps` is the steps of kind `async`.
 

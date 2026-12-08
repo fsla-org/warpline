@@ -1,0 +1,6 @@
+{"declarations": [
+  {"kernel": "^gaps\\(", "rule": "region_marks", "at": "gaps\\.cu:9$", "allow": 1,
+   "reason": "the example's point: a marker over a helper the kernel never calls"},
+  {"kernel": "^gaps\\(", "rule": "region_marks", "at": "gaps\\.cu:1[3-6]$", "allow": 14,
+   "reason": "the example's point: the kernel's own lines, after the `@region end`"}
+], "strict": true}

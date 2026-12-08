@@ -180,6 +180,8 @@ a profiled session declared with no `ncu` to it. An overlap is a CPU action
 
     warpline run --profile SourceCounters --place NAME --lines kernel.lines [--source-root DIR] -o DIR -- <command>
     warpline regions --profile DIR/source.0.csv --lines kernel.lines [--source-root DIR] [--place NAME] [--launch I]
+    warpline lines --profile DIR/source.0.csv --lines kernel.lines [--source-root DIR] [--place NAME] [--launch I]
+        [--region NAME] [--instructions] [--top N]
 
 THE REGIONS ARE MARKERS IN THE KERNEL'S SOURCE, and warpline finds them: there is no regions file. A comment line that is
 `@region NAME` and nothing else, in any comment style, opens the region NAME at its line:
@@ -225,6 +227,47 @@ IT REFUSES, naming what is missing: a profile without the section `SourceCounter
 info (`--generate-line-info`), a listing that is not the profiled kernel's build (no instruction of the profile is at an address of
 its function), a listing of several functions where none or several are the profiled kernel, a profile of several launches
 without `--launch`, sources none of which carries a marker, and a marker whose name is not one.
+
+THE REGIONS COVER THE KERNEL, statically: the checker's rule [`region_marks`](writing-a-rule.md#region_marks), given the same listing
+and sources (`check --lines L --source-root DIR`, `warpline_check(lines = ..., sources = ...)`), refuses an instruction no region
+holds (what a profile would sum as `other`) and a marker that holds no instruction, before anything runs.
+
+### A region's lines and instructions: `warpline lines`
+
+A region's total says where the time is; what in it takes the time is read a source line and an instruction at a time. `warpline
+lines` (the checker's, `warpline/checker/lines.py`) reads the same source page (`ncu.source_rows`) and the same listing, places each
+instruction in its region as the breakdown does (`regions.placing`), and prints, a region at a time (the most sampled first, or the
+one `--region` names, `other` included):
+
+- the region's SOURCE LINES by samples: each line's share of the region's samples, its samples, its instructions, their executions
+  (warp instructions) and the line's text, read under `--source-root` (`--top N`: the N most sampled). An instruction's line is the
+  one that places it in its region, so an atom inlined from a file no marker names (a wait, a copy's issue) is its caller's line;
+- with `--instructions`, its INSTRUCTIONS in the listing's order: the offset, samples, executions, the stall reasons' split of its
+  samples (the three largest), the SASS text and the line;
+- a SUMMARY BY OPCODE (the opcode without its modifiers): samples, sites, executions and samples a thousand executions.
+
+THE JOIN IS CHECKED, NEVER GUESSED: the source page's rows are the kernel's instructions in the listing's order, so the command
+holds the page and the listing's function to the same count, the same opcode at each place and the same offset from the function's
+first, and refuses at the first place they differ (`instruction 12 differs: the source page's is LDS.U16 at 0x00c0, the listing's
+IMAD at 0x00c0`): the listing is then of another build. A region of the test's fixture (`tests/checker/fixtures/lines/`, a cut of a
+real counters session: a lister's loop beside a copier's), `warpline lines --profile source.csv --lines kernel.lines --region
+list.loop --top 3 --instructions`:
+
+    list.loop: 557 samples, 38.7% of the kernel's; 2024448 warp instructions executed; 31 instructions
+       share   samples  instr     executed  line
+       41.3%       230      8       518144  copies.cuh:30  wait_suspended(list_edge(at % kDepth, 1),
+       37.5%       209      8       524288  copies.cuh:26  wait_suspended(words_edge(then), round & 1);
+       12.0%        67      6       393216  copies.cuh:28  const SmemAddr to = lists + (at % kDepth) * entry_bytes;
+      ... 4 more line(s)
+        offset   samples     executed  stalls                               sass                                             line
+      0x000030        40        65536  short_sb 82% not_selected 8% wait 5% LEA R25, R5, R4, 0x18                            copies.cuh:26
+      0x0000e0        85        65536  long_sb 93% selected 4% not_selected 2% @!P4 BRA 0x778d3f92fad0                          copies.cuh:26
+      ...
+      opcode         samples  sites     executed  samples/1k
+      BRA                241      3       195584        1.23
+
+the lister's loop waiting on its two barriers (a free list entry, line 30; its staged words, line 26) where the region's total read
+as a busy loop.
 
 ## Where it lives
 

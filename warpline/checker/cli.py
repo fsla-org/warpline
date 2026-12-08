@@ -9,6 +9,9 @@ ledger, notes or manifest file is not usable.
 - `warpline regions --profile CSV --lines LISTING [--source-root DIR] [--place NAME] [--launch I]`: a profile's per-instruction
   samples grouped into the kernel's regions (`regions.py`: the `@region` markers of its sources), as text; the same figures are the
   run manifest's `regions`.
+- `warpline lines --profile CSV --lines LISTING [--source-root DIR] [--region NAME] [--instructions] [--top N]`: inside a region
+  (`lines.py`): its source lines by samples, its instructions in order with their stall reasons, its opcodes; the source page held
+  to the listing's function instruction for instruction first.
 - `warpline held <binary> [--kernel REGEX] [--lines FILE]`: what each loop of each kernel holds at its top, by where it was made
   (`held.py`), as text.
 - `warpline census <manifest>... --card CARD --threads N`: a view of static manifests (`census.py`): each kernel by its function,
@@ -18,7 +21,8 @@ ledger, notes or manifest file is not usable.
 Optional inputs of a binary: `--notices <build log>` (the toolkit's messages, read against the notice ledger: the module's base
 ledger, with the rows of `--ledger <file>` overriding or adding; repeated for a build whose compiles each saved their own, read
 as one log in the order given), `--lines <listing>` (the disassembly with source-line marks, so
-a finding names source lines). Of a comparison: `--notes <file>` (the project's notes per rule, beside or instead of the
+a finding names source lines), `--source-root <dir>` (where the sources the listing names are read: their `@region` markers are the
+kernels' regions, which the rule `region_marks` judges). Of a comparison: `--notes <file>` (the project's notes per rule, beside or instead of the
 declarations file's own) and `--ledger` (to know the rules a project's own rows count under).
 
 What the checker gives the common verbs (`warpline/cli.py`): a run manifest's rules from a profiler's exports
@@ -37,7 +41,7 @@ from .. import checkers, command, declare, facts, pricing
 from .. import cli as common
 from .. import manifest as formats
 from ..run import Collected, Started, Takes
-from . import census, held, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, usage
+from . import census, held, lines, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, usage
 from .rules import profile_registry, registry
 
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, notices.LedgerError, formats.ManifestError, formats.InputError,
@@ -52,10 +56,12 @@ def _ledger(a) -> list[notices.Row]:
 
 
 def kernels(a) -> dict[str, model.Kernel]:
-    """The kernels of the binary (or fixture) `a.record`, with source lines where `a.lines` (or a fixture's `.lines`) is given."""
-    lines = getattr(a, "lines", None)
-    return (runner.kernels_of_files(a.record, lines) if a.fixture
-            else runner.kernels_of(a.record, a.arch, a.toolkit, lines, allow_empty=getattr(a, "allow_empty", False)))
+    """The kernels of the binary (or fixture) `a.record`, with source lines where `a.lines` (or a fixture's `.lines`) is given,
+    and their marked regions where `a.source_root` (or a fixture's `.sources/`) is."""
+    lines, sources = getattr(a, "lines", None), getattr(a, "source_root", None)
+    return (runner.kernels_of_files(a.record, lines, sources) if a.fixture
+            else runner.kernels_of(a.record, a.arch, a.toolkit, lines, allow_empty=getattr(a, "allow_empty", False),
+                                   sources=sources))
 
 
 def collect_manifest(a, ledger: list[notices.Row]) -> formats.Manifest:
@@ -144,6 +150,24 @@ def regions_binary(a) -> int:
         part = give_regions(a.profile, a.lines, a.source_root, a.place, a.launch)
         sys.stdout.write(regions.report(part.figures["regions"]))
         for line in part.said:
+            print(line)
+    except _USER_ERRORS as e:
+        print(f"warpline: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def lines_binary(a) -> int:
+    """`lines`: a region's source lines and instructions with their samples (`lines.report`), the source page and the listing
+    checked to correspond first."""
+    try:
+        texts = [Path(p).read_text() for p in a.profile]
+        if a.launch is not None:
+            texts = manifest_mod.one_launch(texts, a.place, a.launch)
+        root = Path(a.source_root or ".")
+        found, marked, said = lines.placed(texts, Path(a.lines).read_text(), root, a.place, _demangle)
+        sys.stdout.write(lines.report(found, marked, root, a.region, a.instructions, a.top))
+        for line in said:
             print(line)
     except _USER_ERRORS as e:
         print(f"warpline: {e}", file=sys.stderr)
@@ -311,6 +335,9 @@ def register(sub) -> None:
     c.add_argument("--lines", metavar="LISTING", help="the disassembly with source-line marks (`nvdisasm --print-line-info` "
                      "of a cubin built with `--generate-line-info`), so a finding names source lines; with --fixture, "
                      "`STEM.lines` is read when it exists")
+    c.add_argument("--source-root", metavar="DIR", help="where the sources the listing (--lines) names are read for their "
+                     "`@region` markers, so the rule `region_marks` judges the kernel's regions; with --fixture, `STEM.sources/` "
+                     "is read when it exists")
     c.set_defaults(fn=check_binary)
     fa = sub.add_parser("manifest", help="the MANIFEST of a compiled kernel: what each rule found and the figures of its loops, as "
                                          "JSON (--text: every field, a line each)")
@@ -329,6 +356,9 @@ def register(sub) -> None:
     fa.add_argument("--lines", metavar="LISTING", help="the disassembly with source-line marks (`nvdisasm --print-line-info` "
                      "of a cubin built with `--generate-line-info`), so a finding names source lines; with --fixture, "
                      "`STEM.lines` is read when it exists")
+    fa.add_argument("--source-root", metavar="DIR", help="where the sources the listing (--lines) names are read for their "
+                     "`@region` markers, so the rule `region_marks` judges the kernel's regions; with --fixture, `STEM.sources/` "
+                     "is read when it exists")
     fa.set_defaults(fn=manifest_binary)
     rg = sub.add_parser("regions", help="a profile's samples grouped into the kernel's regions: each region's share of the samples, "
                                         "its reasons, executed instructions and shared wavefronts")
@@ -343,6 +373,24 @@ def register(sub) -> None:
     rg.add_argument("--place", metavar="NAME", help="the kernel (its demangled name); default: the profile's lone kernel")
     rg.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the profile (needs its details page)")
     rg.set_defaults(fn=regions_binary)
+    ln = sub.add_parser("lines", help="a region's source lines by samples, its instructions in order and its opcodes, from a profile's "
+                                      "per-instruction counters beside the binary's line listing")
+    ln.add_argument("--profile", metavar="CSV", action="append", required=True,
+                    help="a Nsight Compute export of a profile with the section SourceCounters (`source.<I>.csv`; with --launch, "
+                         "also the details page)")
+    ln.add_argument("--lines", metavar="LISTING", required=True,
+                    help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
+                         "a cubin built with `--generate-line-info`; `warpline_listing`'s): its function is checked to be the "
+                         "profiled one, instruction for instruction")
+    ln.add_argument("--source-root", metavar="DIR", help="where the sources the listing names are read (default: here)")
+    ln.add_argument("--place", metavar="NAME", help="the kernel (its demangled name); default: the profile's lone kernel")
+    ln.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the profile (needs its details page)")
+    ln.add_argument("--region", metavar="NAME", help="the one region printed (a `@region` marker's name, or `other`); default: "
+                                                     "every region, the most sampled first")
+    ln.add_argument("--instructions", action="store_true", help="also print each region's instructions in order, with their "
+                                                                "samples, executions, stall reasons, SASS and line")
+    ln.add_argument("--top", metavar="N", type=int, help="print a region's N most sampled source lines (default: every line)")
+    ln.set_defaults(fn=lines_binary)
     mg = sub.add_parser("merge-manifests", help="the static manifests of a program's units, each read alone (`manifest`), written as one")
     mg.add_argument("manifest_file", nargs="+", help="a static manifest")
     mg.add_argument("-o", "--out", metavar="FILE", required=True, help="write the merged manifest here")

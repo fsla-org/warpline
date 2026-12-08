@@ -11,7 +11,7 @@ def _data_args(args, data, flag, label):
     if label not in data:
         data.append(label)
 
-def warpline_check_test(name, declare, binary = None, fixture = None, arch = None, toolkit = None, notices = None, ledger = None, runs = None, notes = None, lines = None, **kwargs):
+def warpline_check_test(name, declare, binary = None, fixture = None, arch = None, toolkit = None, notices = None, ledger = None, runs = None, notes = None, lines = None, sources = None, **kwargs):
     """Runs `warpline check` on a kernel and fails on a refusal.
 
     Args:
@@ -33,6 +33,8 @@ def warpline_check_test(name, declare, binary = None, fixture = None, arch = Non
       lines: a label of the binary's disassembly with source-line marks (`nvdisasm --print-line-info` of its cubin, built with
         `--generate-line-info`, e.g. `kernel_outputs(lines = True)`'s `<name>.lines`): a finding then names source lines.
         With a `fixture`, `<stem>.lines` is read when it exists.
+      sources: labels of the sources `lines` names (the kernel's `.cu` and headers): their `@region` markers are its regions, which
+        the rule `region_marks` judges (`--source-root`). With a `fixture`, `<stem>.sources/` is read when it exists.
       **kwargs: passed to the test (`tags`, `size`).
     """
     if (binary == None) == (fixture == None):
@@ -56,6 +58,9 @@ def warpline_check_test(name, declare, binary = None, fixture = None, arch = Non
     for flag, labels in (("--notices", notices), ("--run", runs)):
         for label in labels or []:
             _data_args(args, data, flag, label)
+    if sources:
+        args += ["--source-root", "."]
+        data += [label for label in sources if label not in data]
     py_test(
         name = name,
         srcs = [Label("//:warpline/checker/__main__.py")],
@@ -138,17 +143,19 @@ def _manifest_each(template_ctx, *, input_directories, output_directories, tools
         for flag in ("ledger", "lines"):
             if flag in additional_inputs:
                 run.add("--" + flag, additional_inputs[flag])
+        if additional_params["sources"]:
+            run.add("--source-root", ".")
         template_ctx.run(
             executable = tools["cli"],
             arguments = [run],
             inputs = depset(
                 [unit] + own + [additional_inputs[flag] for flag in ("ledger", "lines") if flag in additional_inputs],
-                transitive = [additional_inputs["toolkit"], additional_inputs["notices"]],
+                transitive = [additional_inputs["toolkit"], additional_inputs["notices"], additional_inputs["sources"]],
             ),
             outputs = [manifest],
         )
 
-def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}):
+def warpline_check_actions(ctx, name, binary = None, declarations = None, arch = None, toolkit = [], notices = [], ledger = None, notes = None, lines = None, runs = [], binaries = [], binary_directories = [], unit_notices = {}, sources = []):
     """THE CHECKER AS TWO BUILD ACTIONS of the calling rule: the MANIFEST of `binary`, then its COMPARISON with the declarations
     (and the kernels' run manifests). The comparison's action fails on a refusal, printing it, so whatever depends on its output
     (the rule's own default outputs, say) is not built while one stands. The rule carries `WARPLINE_CHECK_ATTRS`.
@@ -177,6 +184,8 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
       ledger: the File of the project's ledger.
       notes: the File of the project's notes per rule, when they are not in the declarations.
       lines: the File of the disassembly with source-line marks.
+      sources: the Files of the sources `lines` names: their `@region` markers are the kernels' regions, which the rule
+        `region_marks` judges (each manifest's action reads them under its working directory, `--source-root .`).
       runs: the Files of run manifests of the binary's kernels.
 
     Returns:
@@ -210,10 +219,12 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
         for flag, file in (("--ledger", ledger), ("--lines", lines)):
             if file:
                 run.add(flag, file)
+        if sources:
+            run.add("--source-root", ".")
         ctx.actions.run(
             executable = cli,
             arguments = [run],
-            inputs = depset([unit] + saved + [f for f in (ledger, lines) if f], transitive = [depset(toolkit)]),
+            inputs = depset([unit] + saved + [f for f in (ledger, lines) if f], transitive = [depset(toolkit), depset(sources)]),
             outputs = [manifest],
             mnemonic = "WarplineManifest",
             progress_message = "warpline manifest %{label} (" + name + ")" if binary else "warpline manifest " + unit.short_path,
@@ -227,12 +238,12 @@ def warpline_check_actions(ctx, name, binary = None, declarations = None, arch =
             input_directories = {"units": held.units} | ({"notices": held.notices} if held.notices else {}),
             output_directories = {"manifests": made},
             tools = {"cli": cli},
-            additional_inputs = {"toolkit": depset(toolkit), "notices": depset(notices)} | {
+            additional_inputs = {"toolkit": depset(toolkit), "notices": depset(notices), "sources": depset(sources)} | {
                 flag: file
                 for flag, file in (("ledger", ledger), ("lines", lines))
                 if file
             },
-            additional_params = {"arch": arch or "", "toolkit": _toolkit_root(toolkit) if toolkit else ""},
+            additional_params = {"arch": arch or "", "toolkit": _toolkit_root(toolkit) if toolkit else "", "sources": bool(sources)},
             mnemonic = "WarplineManifest",
             implementation = _manifest_each,
         )
@@ -296,6 +307,7 @@ def _warpline_check_impl(ctx):
         ledger = ctx.file.ledger,
         notes = ctx.file.notes,
         lines = ctx.file.lines,
+        sources = ctx.files.sources,
         runs = ctx.files.runs,
     )
     return [
@@ -317,6 +329,7 @@ _warpline_check = rule(
         "runs": attr.label_list(allow_files = True),
         "notes": attr.label(allow_single_file = True),
         "lines": attr.label(allow_single_file = True),
+        "sources": attr.label_list(allow_files = True),
     },
 )
 
@@ -346,7 +359,8 @@ def warpline_check(name, declarations, binary = None, **kwargs):
         holds `cuobjdump`, `nvdisasm` and `cu++filt`; none: the tools on PATH, which Bazel does not provide), `notices`
         (labels of the build's saved messages, a file a compile), `ledger`, `runs` (labels of run manifests of the binary's kernels,
         docs/specs/run/run-manifest.md), `notes`, `lines` (a label of the disassembly with source-line marks, so a finding names source
-        lines), and the rule's common attributes (`tags`, `visibility`).
+        lines), `sources` (labels of the sources it names, whose `@region` markers the rule `region_marks` judges the kernels'
+        regions by), and the rule's common attributes (`tags`, `visibility`).
     """
     listed = declarations if type(declarations) == "list" else [declarations]
     _warpline_check(name = name, binary = binary, declarations = listed, **kwargs)

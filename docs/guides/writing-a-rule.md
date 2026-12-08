@@ -206,6 +206,30 @@ WHAT THEY DO NOT SEE: an expansion whose signature the toolkit spells otherwise 
 show: a double's transcendental, `tanhf`, `erff`), which is unflagged until its signature is added; and whether an expansion is
 in a hot loop (each is flagged wherever it is: the declaration's reason says why it may stay).
 
+## The kernel's regions: `region_marks`
+
+<a id="region_marks"></a>
+
+A kernel's REGIONS are the `@region NAME` markers of the sources its line info names ([the breakdown](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)),
+the regions a profile's samples are summed by. `region_marks` holds the markers to the code: EVERY INSTRUCTION IS IN A REGION and
+EVERY MARKER HOLDS AN INSTRUCTION. An instruction is in the region of the innermost line of its inline chain a marker holds
+(`regions.placing`, the breakdown's own placing: an atom inlined from a file no marker names is its caller's region). It reads the
+model's `frames` (the listing, `--lines`) and `marked` (the markers, read under `--source-root`, `warpline_check(sources = ...)`);
+without sources it reads nothing and finds nothing. Regions do not overlap by construction (a marker runs to the next).
+
+| finding | `where` | count |
+|---|---|---|
+| instructions no region holds | their own innermost line, `file:line` (`kernel` for those with no line) | the instructions there |
+| a marker that holds no instruction of the kernel | the marker's `file:line` | 1 |
+| sources that mark no region at all | `kernel` | every instruction of the kernel |
+
+A refusal undeclared (a count rule, its default 0); a project opts a finding in where it is, sited `at` its line. The fixtures are
+the toolkit's own output, `examples/checker/regions/marked.cu` (a helper's lines the region `load`, the kernel's `store`: quiet) and
+`gaps.cu` (the kernel's lines after an `@region end`, 14 instructions on four lines, and a marker over a helper the kernel never
+calls: 15), saved under `tests/checker/fixtures/rules/region_marks/<kernel>/` with a copy of the source in `kernel.sources/` (a
+fixture's `<stem>.sources/` is its sources' root), compared with a rebuild by `//:fixtures_regenerated`; `//examples/checker:regions_check`
+is `gaps` checked in the build (`warpline_check(lines = ..., sources = ...)`), its findings declared at their sites.
+
 ## Rules over a profile and over a build's notices
 
 A rule that needs a profiler's counters is a `ProfileRule` in `PROFILE_RULE`, with fixtures of the profiler's CSV
