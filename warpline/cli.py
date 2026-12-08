@@ -5,12 +5,15 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   project's declarations (`declare.compare`): the one verdict. Several manifests are judged as one (a binary's manifest and its
   kernels' run manifests), and several declarations files are read as one (`declare.joined`: a floor's bound and the
   project's coverage and waivers).
-- `warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]`: the RUN MANIFEST
+- `warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--lines LISTING [--source-root DIR]]
+  [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] [-o FILE] [--text]`: the RUN MANIFEST
   of one launch of the kernel NAME (docs/specs/run/run-manifest.md), from what the modules present give: the recorder the figures of
   the record(s), the checker the profile rules' findings, counters and instances on a profiler's exports, of the kernel's
   I-th launch in them with `--launch`; with `--lines` (the binary's line listing; `--source-root` where its sources are read),
-  the profile's samples grouped into the kernel's regions, the `@region` markers of its sources (`regions`, docs/guides/run-layer.md). At least one input; an input whose
-  module is absent is refused by name.
+  the profile's samples grouped into the kernel's regions, the `@region` markers of its sources (`regions`, docs/guides/run-layer.md);
+  with `--rates`, THE RUN'S FLOOR (`floor`, docs/specs/floor/floor.md#the-runs-floor): what the launch executed (the checker's
+  `RUN_USAGE`) priced at the card's best rates (`floor.run_floor`). At least one input; an input whose module is absent is
+  refused by name.
 - `warpline run [--stamps] [--profile SPEC]... [--place NAME [--launch I]] -o DIR -- <command>`: the user's command run once,
   instrumented (`run.py`, docs/guides/run-layer.md): its records and the profiler's exports collected into DIR, and, with `--place`,
   the run manifest written there from them (`DIR/run.manifest.json`, by `run-manifest`'s code). At least one instrument; an
@@ -31,14 +34,17 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   `--time NS --factor F`, a plain run's measured time at that clock judged against the floor (`floor.judge_time`): exit 1 when it
   is over F times the floor or under it; `--stored FILE` in place of `--clock` and `--time`, a kernel's stored time (its record's
   newest sample, `bazel/stored_time.py`) judged at the clock it ran at; `--owed WHY`, the bound owed (`floor.judge_owed`, a strict
-  expected failure): exit 0 while the time is over it, exit 1 once it is within it.
+  expected failure): exit 0 while the time is over it, exit 1 once it is within it; `--run MANIFEST|SESSION` in place of a work,
+  THE RUN'S FLOOR of a run manifest priced again at the clock of the time it is compared with (`--time` with `--clock`,
+  `--stored`, `--stamped`), and the time over it (`floor.judge_run`).
 - `warpline card-header <card> [--source TEXT] [-o FILE]`: a card's GENERATED FACTS HEADER (`pricing.header`,
   docs/specs/floor/floor.md#the-pricing-primitive): its facts and rates as the pricing primitive (`include/warpline/pricing.hpp`) reads
   them, a `constexpr` value callable on the host and the device.
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
 manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--lines` to a function `(profile paths,
-listing, source root, place[, launch]) -> manifest.RunPart`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
+listing, source root, place[, launch]) -> manifest.RunPart`; `RUN_USAGE`, `--profile` to a function `(profile paths, place, launch,
+listing, source root) -> (the kernel's usage, each region's, lines said)`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
 session's variant set (`(set manifest, session directory) -> lines said`); and `rule_names(ledger)`, the rule
 names a declaration may name (with the project's ledger, `--ledger`). This file imports neither module: it asks the modules the
 command was assembled from (`args.modules`).
@@ -48,7 +54,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import checkers, declare, facts, floor as floor_mod, manifest as manifest_mod, pricing, run as run_mod
@@ -135,14 +143,28 @@ def compare_manifests(a) -> int:
         return _fail(e)
 
 
+@dataclass(frozen=True)
+class Priced:
+    """What a run manifest's floor is priced with (`--rates`, `--clock`, `--unit`, `--grid`): the card's rates, the SM clock
+    and the grid's CTAs asked where the profile measured none, and the unit of work (its name and its count in the launch) the
+    instructions are counted a."""
+    rates: facts.Rates
+    clock_ghz: float | None = None
+    unit: tuple[str, float] | None = None
+    grid: int | None = None
+
+
 def made_run_manifest(modules, given: dict[str, list[str]], place: str,
                       said: dict[str, tuple[str, ...]] | None = None, launch: int | None = None,
-                      regions: tuple[str | None, str | None] = (None, None)) -> manifest_mod.Manifest:
+                      regions: tuple[str | None, str | None] = (None, None), priced: Priced | None = None
+                      ) -> manifest_mod.Manifest:
     """The run manifest of the kernel `place` from the inputs given (`run-manifest`'s flags to their files), each read by the
     module that gives it, with the lines `said` of an input after its part (the profiler's version, from `run`); with
     `launch`, the profile read as the kernel's `launch`-th launch in it (`SELECTED`). `regions`: the binary's line listing and
     where its sources are read (`--lines`, `--source-root`), which group the profile's samples into the kernel's regions, the
-    markers of those sources (the module's `RUN_REGIONS`; the profile's source page is the samples)."""
+    markers of those sources (the module's `RUN_REGIONS`; the profile's source page is the samples). `priced`: THE RUN'S FLOOR
+    written beside them (`floor`, `floor.run_floor`): what the launch executed (the module's `RUN_USAGE`, from the source page)
+    and its counters, priced at the card's best rates."""
     if not any(given.values()):
         raise _Refused("a run manifest needs at least one input: --record (the stamps' record) or --profile "
                        "(a profiler's export)")
@@ -160,7 +182,30 @@ def made_run_manifest(modules, given: dict[str, list[str]], place: str,
         parts += [gives[flag](paths, place, **selected) if paths else NOT_GIVEN[flag], *(said or {}).get(flag, ())]
     if regions[0]:
         parts.append(_regions_part(modules, given.get(SELECTED) or [], regions, place, launch))
+    if priced is not None:
+        parts.append(_floor_part(modules, given.get(SELECTED) or [], regions, place, launch, priced, parts))
     return manifest_mod.run_manifest(place, parts)
+
+
+def _floor_part(modules, profile: list[str], regions: tuple[str | None, str | None], place: str, launch: int | None,
+                priced: Priced, parts: list) -> manifest_mod.RunPart:
+    """THE RUN'S FLOOR: the launch's usage, by the module that reads the profile (`RUN_USAGE`), and its counters (the details
+    page's, from the parts already given), priced (`floor.run_floor`)."""
+    if not profile:
+        raise _Refused(f"--rates prices what the launch executed: give {SELECTED} (its source page)")
+    gives = _gathered(modules, "RUN_USAGE")
+    if SELECTED not in gives:
+        raise _needs(SELECTED)
+    kernel, by_region, said = gives[SELECTED](profile, place, launch, regions[0], regions[1])
+    counters: dict = {}
+    for part in parts:
+        if isinstance(part, manifest_mod.RunPart) and part.counters:
+            counters.update(part.counters)
+    figures, more = floor_mod.run_floor(kernel, by_region, counters, priced.rates, priced.clock_ghz, priced.unit, priced.grid)
+    which = f"launch {launch} of the profile's" if launch is not None else "the profile's one launch"
+    return manifest_mod.RunPart(figures={"floor": figures},
+                                said=(*said, f"note: floor: the counts are {which}, on {priced.rates.device} "
+                                             f"({priced.rates.said})", *more))
 
 
 def _regions_part(modules, profile: list[str], regions: tuple[str | None, str | None], place: str, launch: int | None):
@@ -174,12 +219,37 @@ def _regions_part(modules, profile: list[str], regions: tuple[str | None, str | 
     return gives["--lines"](profile, regions[0], regions[1], place, **selected)
 
 
+def _unit(text: str | None) -> tuple[str, float] | None:
+    """`--unit NAME=COUNT`: the unit of work the instructions are counted a, and how many the launch holds."""
+    if text is None:
+        return None
+    name, sep, count = text.partition("=")
+    try:
+        value = float(count)
+    except ValueError:
+        value = 0.0
+    if not sep or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]*", name) or value <= 0:
+        raise floor_mod.FloorError(f"--unit {text!r}: NAME=COUNT, a name (`window`) and how many the launch holds (above 0)")
+    return name, value
+
+
+def _priced(rates: str | None, clock: float | None, unit: str | None, grid: int | None) -> Priced | None:
+    """What `--rates`, `--clock`, `--unit` and `--grid` price a run manifest's floor with; None without `--rates`."""
+    if rates is None:
+        if clock is not None or unit is not None or grid is not None:
+            raise _Refused("--clock, --unit and --grid price the run's floor: give --rates (the card the run ran on)")
+        return None
+    if grid is not None and grid < 1:
+        raise floor_mod.FloorError(f"--grid {grid}: the launch's CTAs, 1 or more")
+    return Priced(facts.rates_of(rates), clock, _unit(unit), grid)
+
+
 def write_run_manifest(a) -> int:
     """`run-manifest`: the run manifest of the kernel `--place` from the inputs given, written to `-o FILE` (else stdout), or
     with `--text` every field as a line."""
     try:
         made = made_run_manifest(a.modules, {"--record": a.record or [], "--profile": a.profile or []}, a.place,
-                                 launch=a.launch, regions=(a.lines, a.source_root))
+                                 launch=a.launch, regions=(a.lines, a.source_root), priced=_priced(a.rates, a.clock, a.unit, a.grid))
         text = (manifest_mod.report(made) or "no kernel\n") if a.text else manifest_mod.dumps(made)
         if a.out:
             Path(a.out).write_text(text)
@@ -235,7 +305,11 @@ def run_session(a) -> int:
             #: a session's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
             given = {takes[flag].gives: list(c.paths)[:1] if flag == "--stamps" else list(c.paths) for flag, c in got.items()}
             said = {takes[flag].gives: c.said for flag, c in got.items()}
-            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.lines, s.source_root))
+            priced = Priced(facts.rates_of(s.rates), None, s.unit) if s.rates else None
+            if priced is not None:
+                said.setdefault(SELECTED, ())
+                said[SELECTED] = (*said[SELECTED], f"note: floor: the session ran {s.reps} rep(s); its counts are one launch's")
+            made = made_run_manifest(a.modules, given, s.kernel, said, s.launch, (s.lines, s.source_root), priced)
             (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made))
             print(f"{s.name}: wrote {where / RUN_MANIFEST}")
 
@@ -328,8 +402,16 @@ def _stored(a) -> dict | None:
 
 def write_floor(a) -> int:
     """`floor`: the floor of the work declared at the rates, printed (or `--json`); with `--bound`, the declarations written;
-    with a time (`--time`, or `--stored`'s, at its own clock) the time judged, an owed bound with `--owed`."""
+    with a time (`--time`, or `--stored`'s, at its own clock) the time judged, an owed bound with `--owed`; with `--run` in
+    place of a work, the run's floor (`write_run_floor`)."""
+    if a.run is not None:
+        return write_run_floor(a)
     try:
+        if a.work is None or (a.clock is None and a.stored is None):
+            raise floor_mod.FloorError("floor: give the kernel's work (or --run) and the clock it is asked at (--clock, or "
+                                       "--stored's)")
+        if a.stamped is not None:
+            raise floor_mod.FloorError("--stamped is a run's time, compared with the run's floor: give --run")
         cell = _given(a)
         stored = _stored(a)
         clock = stored["clock_ghz"] if stored else a.clock
@@ -365,6 +447,59 @@ def write_floor(a) -> int:
         else:
             sys.stdout.write(text)
         if verdict and not verdict[0]:
+            return 1
+    except (_Refused, *_USER_ERRORS) as e:
+        return _fail(e)
+    return 0
+
+
+def _run_part(given: str) -> dict:
+    """`--run`: the run's floor part (`floor`) of a run manifest, or of a session directory's `run.manifest.json`."""
+    path = Path(given)
+    path = path / RUN_MANIFEST if path.is_dir() else path
+    made = manifest_mod.loads(path.read_text())
+    kernels = [p for p in made.places if p.kernel]
+    if not kernels or "floor" not in (kernels[0].figures or {}):
+        raise floor_mod.FloorError(f"--run {given}: its run manifest has no `floor` part (write it with `run-manifest --rates`, "
+                                   f"or a session with `rates`)")
+    return kernels[0].figures["floor"]
+
+
+def _stamped_time(given: str) -> tuple[float, float]:
+    """`--stamped`: a stamped run manifest's launch, ns (its grid's span, else its first scope's), and its clock, GHz."""
+    made = manifest_mod.loads(Path(given).read_text())
+    found = manifest_mod.fields(next(p for p in made.places if p.kernel))
+    ns = found.get("launch/grid_ns") or found.get("launch/ns")
+    clock = manifest_mod.clock_of(found)
+    if not ns or not clock:
+        raise floor_mod.FloorError(f"--stamped {given}: a stamped run manifest with its launch's time and clock "
+                                   f"(launch/grid_ns or launch/ns, launch/clock_ghz)")
+    return float(ns), float(clock)
+
+
+def write_run_floor(a) -> int:
+    """`floor --run`: THE RUN'S FLOOR of a run manifest priced at `--rates` and the clock of the time it is compared with, and
+    that time over it (`floor.judge_run`), as text or `--json`; exit 1 where `--factor` is given and the time is not within it."""
+    try:
+        if a.work is not None or a.bound or a.owed is not None:
+            raise floor_mod.FloorError("--run prices a run's own floor: no work, --bound or --owed beside it")
+        part = _run_part(a.run)
+        stored = _stored(a)
+        if stored:
+            ns, clock = float(stored["ns"]), float(stored["clock_ghz"])
+        elif a.stamped:
+            ns, clock = _stamped_time(a.stamped)
+        else:
+            if a.time is not None and a.clock is None:
+                raise floor_mod.FloorError("--time is a launch at the clock --clock gives: give both")
+            ns, clock = a.time, a.clock
+        data = floor_mod.judge_run(part, facts.rates_of(a.rates), clock, ns, a.factor)
+        text = json.dumps(data, indent=1) + "\n" if a.json else floor_mod.run_report(data)
+        if a.out:
+            Path(a.out).write_text(text)
+        else:
+            sys.stdout.write(text)
+        if a.factor is not None and not data.get("measured", {}).get("within", True):
             return 1
     except (_Refused, *_USER_ERRORS) as e:
         return _fail(e)
@@ -424,6 +559,19 @@ def register(sub) -> None:
                          "the `@region` markers of the sources it names, written as the run manifest's `regions` (the checker's)")
     rm.add_argument("--source-root", metavar="DIR",
                     help="with --lines: where the sources the listing names are read for their markers (default: here)")
+    rm.add_argument("--rates", metavar="FILE|DEVICE",
+                    help="THE RUN'S FLOOR (`floor`): what the launch executed (the profile's source page, by region with "
+                         "--lines) and counted, priced at this card's best rates (its facts file, a rates table, or a shipped "
+                         "card's name) at the run's SM clock (the checker's usage, the common pricing)")
+    rm.add_argument("--clock", metavar="GHZ", type=float,
+                    help="with --rates: the SM clock the floor is priced at where the profile measured none "
+                         "(sm__cycles_elapsed.avg.per_second)")
+    rm.add_argument("--grid", metavar="CTAS", type=int,
+                    help="with --rates: the launch's CTAs where the profile counted none (launch__grid_size): its work spreads "
+                         "over that many SMs, at most the card's")
+    rm.add_argument("--unit", metavar="NAME=COUNT",
+                    help="with --rates: the unit of work (`window=64`: the launch holds 64): the warp instructions a unit, "
+                         "by class")
     rm.add_argument("-o", "--out", metavar="FILE", help="write the run manifest here (default: stdout)")
     rm.add_argument("--text", action="store_true", help="print every field as `path = value` (what a bound or coverage names)")
     rm.set_defaults(fn=write_run_manifest)
@@ -461,18 +609,27 @@ def register(sub) -> None:
     ov.set_defaults(fn=run_overlap)
     fl = sub.add_parser("floor", help="a kernel's FLOOR: its declared work over a device's measured rates, by phase, the "
                                       "stream that binds (--bound: the declarations a run manifest is judged by)")
-    fl.add_argument("work", help="the kernel's work: a declaration's file (`warpline-work/1`, docs/specs/floor/floor.md), or a work "
-                                 "function `module.path:function` called with the descriptor and the cell")
+    fl.add_argument("work", nargs="?",
+                    help="the kernel's work: a declaration's file (`warpline-work/1`, docs/specs/floor/floor.md), or a work "
+                         "function `module.path:function` called with the descriptor and the cell (or --run)")
+    fl.add_argument("--run", metavar="MANIFEST|SESSION",
+                    help="in place of a work, THE RUN'S FLOOR: a run manifest with a `floor` part (`run-manifest --rates`), or "
+                         "a session's directory (its run.manifest.json): what the launch executed, priced again at --rates "
+                         "and the clock of the time it is compared with (--time with --clock, --stored, --stamped; else the "
+                         "run's own clock), and the time over it")
     fl.add_argument("--rates", metavar="FILE|DEVICE", required=True,
                     help="the card's rates: a rates table's file (`warpline-rates/2`, the probes'), a card's facts file "
                          f"(`warpline-facts/1` with its rates), or a shipped card's name ({', '.join(facts.cards()) or 'none'})")
-    at = fl.add_mutually_exclusive_group(required=True)
+    at = fl.add_mutually_exclusive_group()
     at.add_argument("--clock", metavar="GHZ", type=float,
                     help="the SM clock the floor is asked at, GHz (a run's own: its manifest's launch/clock_ghz; the bound "
                          "judges each run at its own, and this clock prices the counters' bands)")
     at.add_argument("--stored", metavar="FILE",
                     help="a kernel's STORED TIME (`bazel/stored_time.py`'s JSON: `ns`, `clock_ghz`, `run`, `member`): the "
                          "time judged (needs --factor) at the clock it ran at, which the floor is asked at")
+    at.add_argument("--stamped", metavar="MANIFEST",
+                    help="with --run: a stamped run manifest of the same build, whose launch (`launch/grid_ns`, else "
+                         "`launch/ns`) at its own clock (`launch/clock_ghz`) is the time compared")
     fl.add_argument("--param", metavar="NAME=VALUE", action="append", help="a field of the cell (a number where it reads as one)")
     fl.add_argument("--parameters", metavar="FILE", help="the cell, a JSON object (the --param fields after it)")
     fl.add_argument("--descriptor", metavar="FILE", help="the kernel's descriptor, a JSON object: a work function's first "

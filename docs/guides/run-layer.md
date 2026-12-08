@@ -137,8 +137,11 @@ A SESSION is ONE build of a kernel run under ONE setting of the instruments -- p
 times back to back, everything its instruments yield collected with the CONDITIONS it ran under. The spec (`warpline-session/2`,
 `warpline/session.py`) names the kernel (as `--place` takes it), the session's `name`, its `command` (the user's, running the
 build; told its repetitions by `WARPLINE_REPS`), its instruments (`stamps`, `profile` with the specs `run --profile` takes),
-`plain` where it is the build the others promise to be, with `profile` the kernel's `regions` and the binary's `lines`, and
-`conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
+`plain` where it is the build the others promise to be, with `profile` the kernel's `regions` and the binary's `lines`, with
+`profile` the card it runs on (`rates`: its run manifest then holds THE RUN'S FLOOR, what the launch executed at the card's best
+rates, [the floor](../specs/floor/floor.md#the-runs-floor), and its profile also collects what that floor reads,
+`warpline.floor.run_metrics`) and the unit of work its instructions are counted a (`unit`, `{"name": "window", "count": 64}`),
+and `conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
 
     {"format": "warpline-session/2", "kernel": "void k<1>(Args)", "name": "plain_counters", "plain": true, "reps": 30,
      "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "k.lines", "source_root": ".",
@@ -163,7 +166,9 @@ inspected rep is run as a timed rep is. It is routed by its own needs (`gpu_coun
 it states `clock_mhz`; `affinity` the key that keeps an overlap's sessions on one box), cached on its own inputs, and its kept
 directory (`<name>.dir`) is the session's. A profiled session given the built LIBRARY its entry runs (`library`, with the workspace's
 `toolkit`) groups its samples into the kernel's regions (the `@region` markers of its `sources`) by the library's line listing,
-which it makes itself (`<name>.listing`: `warpline_listing`, `bazel/private/listing.bzl`, below). An overlap is a CPU action
+which it makes itself (`<name>.listing`: `warpline_listing`, `bazel/private/listing.bzl`, below). A profiled session given its
+card's facts file (`rates`, a label: `@warpline//:warpline/facts/cards/h100-80gb-hbm3.json`) and its unit (`unit = "window=64"`)
+writes the run's floor into its run manifest; `warpline floor --run <name>.dir --rates ...` compares a time with it. An overlap is a CPU action
 (`warpline_overlap`) over the sessions' directories.
 `//:overlap_example` is one over two sessions on the runner's stub task, checked by `//:test_session_graph`.
 
@@ -225,8 +230,9 @@ module may import the other, so neither can hold a verb that uses both. Each mod
 `cli`, as it gives `run-manifest` its part: `RUN_TAKES`, a flag to a `run.Takes` (`start` before the task: a command prefix and
 environment variables; `collect` after it: the files, read as the `run-manifest` input `gives`, and the lines said). The
 recorder takes `--stamps` (`recorder/cli.py`), the checker `--profile` (`checker/cli.py`, which runs the profiler through
-`checker/runner.py`, the checker's one module that starts a process) and gives the regions' part of a run manifest (`RUN_REGIONS`,
-`checker/regions.py`). A tree with one module's directory runs `warpline run`
+`checker/runner.py`, the checker's one module that starts a process) and gives the regions' part of a run manifest
+(`RUN_REGIONS`, `checker/regions.py`) and what a launch executed, which its floor prices (`RUN_USAGE`, `checker/usage.py`). A
+tree with one module's directory runs `warpline run`
 with that module's instrument and refuses the other's by name.
 
 ## On a card

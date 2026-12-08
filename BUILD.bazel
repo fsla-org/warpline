@@ -400,6 +400,21 @@ py_test(
     deps = [":warpline"],
 )
 
+#: THE RUN'S FLOOR's tests (`tests/test_run_floor.py`, docs/specs/floor/floor.md#the-runs-floor): what a launch executed, from the
+#: checker's usage fixture (a source page, a line listing, marked sources, the counters), priced into a run manifest's `floor`
+#: part at a synthetic card's and the H100's rates (the shipped card and a test's card with the recording's issue rows), the
+#: time over it (`floor --run`) and a priced session's spec. No GPU.
+py_test(
+    name = "test_run_floor",
+    size = "small",
+    srcs = ["tests/test_run_floor.py", "tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py",
+            "tests/recorder/helpers.py"],
+    data = glob(["tests/checker/fixtures/usage/**", "tests/run_floor/**"]),
+    imports = ["tests"],
+    main = "tests/test_run_floor.py",
+    deps = [":warpline"],
+)
+
 #: A STAMPED RUN, written by the recorder's helpers (`tests/recorder/run_record_gen.py`): the record of the graph's run manifest
 py_binary(
     name = "run_record_gen",

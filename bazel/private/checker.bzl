@@ -72,7 +72,7 @@ def warpline_compare_test(name, manifests, declare, notes = None, ledger = None,
 
     Args:
       name: the test's name.
-      manifests: a list of labels of manifest files (`warpline-run-manifest/1` or `warpline-manifest/1`), judged as one.
+      manifests: a list of labels of manifest files (`warpline-run-manifest/2` or `warpline-manifest/1`), judged as one.
       declare: the project's declarations file (JSON): its `bound`s on the run's figures, its `violations` of the profile
         rules, `waive`s and `coverage` (docs/specs/run/run-manifest.md); or a list of such files, read as one (`declare.joined`: a
         floor's bound, `warpline_floor_bound`, beside the project's coverage and waivers).

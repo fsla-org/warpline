@@ -3,7 +3,7 @@ the common module, holds their form, their reading and writing). It is data abou
 
 `collect` makes the static manifest (`warpline-manifest/1`) of a binary: per PLACE (a kernel, or the function or file a notice
 names) each rule's count and sites, and for a kernel its FIGURES (`of_kernel`). The rules of the model and the notices (each a row
-of the ledger, which counts it under a rule) are the writers. `run_rules` gives a run manifest (`warpline-run-manifest/1`) its
+of the ledger, which counts it under a rule) are the writers. `run_rules` gives a run manifest (`warpline-run-manifest/2`) its
 `rules`: the profile rules on a profiler's exports, at the place the caller names, and `run_counters` its `counters` and
 `instances`, one launch's; `one_launch` narrows a profile of several launches to the one the caller names (`--launch I`). A
 profile rule is never in the static manifest.

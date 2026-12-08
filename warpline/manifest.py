@@ -16,16 +16,17 @@ parts are given by the module that reads each input (docs/specs/run/run-manifest
                                               "message": "...", "fix": "...",
                                               "sites": [{"where": "0x0020", "count": 128, "what": "..."}]}}}]}
 
-- THE RUN MANIFEST, `warpline-run-manifest/1`, one file a run of a kernel: the same shape where the meaning is the same.
+- THE RUN MANIFEST, `warpline-run-manifest/2`, one file a run of a kernel: the same shape where the meaning is the same.
   The place is the static manifest's (the demangled kernel name, given by the caller); its `figures` are the run's (the
   recorder's `summary` of the record(s) and their `twin`: the same kernel with its stamps compiled out, timed in the same
   session, `plain` and `recorded` (a record's place among several, from 1, keys each record's); and the profiler's
   `counters`: each metric it collected on the launch, by name, and `instances`: an instanced metric's instances, by metric and
-  the profiler's key), its
-  `rules` the profile rules' findings; `said` says what was not run or not measured. A figure that was not measured is
-  absent, never 0.
+  the profiler's key; its samples grouped into the kernel's `regions`; and THE RUN'S FLOOR, `floor`: what the run executed,
+  by stream, priced at a card's best rates, the binding stream named), its `rules` the profile rules' findings; `said` says
+  what was not run or not measured. A figure that was not measured is absent, never 0. A `warpline-run-manifest/1` file (no
+  `floor`) is read as its `/2` equal.
 
-      {"format": "warpline-run-manifest/1", "said": ["note: waits not stamped for role consumer ..."],
+      {"format": "warpline-run-manifest/2", "said": ["note: waits not stamped for role consumer ..."],
        "places": [{"place": "sample::tile()", "kernel": true,
                    "figures": {"health": {...}, "launch": {...}, "window": {...}, "roles": {...},
                                "twin": {"plain": 6500, "recorded": 6620},
@@ -36,8 +37,8 @@ parts are given by the module that reads each input (docs/specs/run/run-manifest
 Neither holds a time, a path, a host or a run's identity, and both are written in a fixed order: the same inputs write the
 same bytes. A FIELD is a number of a place's figures or the count of a rule, named by its path (`kernel/registers`,
 `loops/held_many.cu/1/live`, `window/period`, `roles/producer/phases/load/cycles`, `rules/stack_memory`): what a bound or a
-hash names and what coverage lists (`fields`). Text in the figures (a loop's `at`, the window's `anchor`) is a note, never a
-field.
+hash names and what coverage lists (`fields`). Text in the figures (a loop's `at`, the window's `anchor`, the run's floor's
+`binding` rows) is a note, never a field.
 """
 from __future__ import annotations
 
@@ -47,7 +48,9 @@ import re
 from dataclasses import dataclass, field
 
 FORMAT = "warpline-manifest/1"
-RUN_FORMAT = "warpline-run-manifest/1"
+RUN_FORMAT = "warpline-run-manifest/2"
+#: the run manifest's earlier format, read as its `/2` equal: the same parts but the run's floor (`floor`)
+RUN_FORMAT_1 = "warpline-run-manifest/1"
 #: how a static manifest's loops are keyed (docs/specs/checker/manifest.md)
 KEYS = ("source file and position", "nesting path")
 #: the run figures that are integers of the kernel's structure, not measurements that vary from run to run: the only run
@@ -56,8 +59,11 @@ KEYS = ("source file and position", "nesting path")
 STRUCTURAL = ("health/lanes", "health/roles", "health/dropped", "launch/scopes")
 #: the parts of a run's figures, in the file's order: the recorder's four and the records' twin, then the profiler's counters
 #: and its instanced metrics' instances, then its samples grouped into the kernel's regions (`regions`: a region a key, with its
-#: `samples`, `share`, `executed`, `wavefronts` and `stalls` by reason)
-RUN_PARTS = ("health", "launch", "window", "roles", "twin", "counters", "instances", "regions")
+#: `samples`, `share`, `executed`, `wavefronts` and `stalls` by reason), then THE RUN'S FLOOR (`floor`: its usage by stream,
+#: each stream's cycles and nanoseconds at the card's best rates, the floor and its binding row, for the kernel and each region)
+RUN_PARTS = ("health", "launch", "window", "roles", "twin", "counters", "instances", "regions", "floor")
+#: the text a run's figures may hold, each a note and never a field: the window's anchor, a floor's binding row
+_RUN_TEXT = re.compile(r"^(?:window/anchor|floor/binding|floor/regions/[^/]+/binding)$")
 #: the parts only a record gives: a run manifest that holds one is a STAMPED run's (`stamped`)
 RECORDED = ("health", "launch", "window", "roles")
 
@@ -175,7 +181,8 @@ def valid(figures, where: str) -> str | None:
 def valid_run(figures, where: str) -> str | None:
     """Why a run's figures read from a file are not figures (None where they are): an object of the parts `health`, `launch`,
     `window`, `roles`, `twin`, `counters` and `instances` (each absent where not measured), every figure a finite number, the
-    structural ones counts, the twin's times above 0 in pairs (`twins`), and the only text the window's `anchor`."""
+    structural ones counts, the twin's times above 0 in pairs (`twins`), and the only text the window's `anchor` and the run's
+    floor's binding rows (`floor/binding`, `floor/regions/<region>/binding`)."""
     if not isinstance(figures, dict) or set(figures) - set(RUN_PARTS):
         return f"{where}: a run's figures are an object of {', '.join(RUN_PARTS)}"
     def walk(node, path):
@@ -186,9 +193,9 @@ def valid_run(figures, where: str) -> str | None:
             if isinstance(v, dict):
                 if (bad := walk(v, p)):
                     return bad
-            elif p == "window/anchor":
+            elif _RUN_TEXT.match(p):
                 if not isinstance(v, str):
-                    return f"{where}: {p} is the anchor's name"
+                    return f"{where}: {p} is a name (the anchor's, the binding row's)"
             elif not _number(v) or (p in STRUCTURAL and not _count(v)):
                 return f"{where}: {p} must be {'a count, 0 or more' if p in STRUCTURAL else 'a number'}"
     for part, node in figures.items():
@@ -359,14 +366,15 @@ def _rules(p: dict) -> dict[str, RuleFindings]:
 
 def loads(text: str) -> Manifest:
     """The manifest of a JSON text, of either format, validated: the format, every place's rules, their counts and sites (a
-    rule's count is its sites' sum), a kernel's figures in its format's form (a kernel has figures, no other place has)."""
+    rule's count is its sites' sum), a kernel's figures in its format's form (a kernel has figures, no other place has). A
+    `warpline-run-manifest/1` file is read as its `/2` equal (it holds no `floor`)."""
     try:
         doc = json.loads(text)
     except ValueError as e:
         raise ManifestError(f"manifest: not JSON ({e})") from e
-    _need(isinstance(doc, dict) and doc.get("format") in (FORMAT, RUN_FORMAT),
-          f"not a manifest (format {FORMAT!r} or {RUN_FORMAT!r})")
-    run = doc["format"] == RUN_FORMAT
+    _need(isinstance(doc, dict) and doc.get("format") in (FORMAT, RUN_FORMAT, RUN_FORMAT_1),
+          f"not a manifest (format {FORMAT!r}, {RUN_FORMAT!r} or {RUN_FORMAT_1!r})")
+    run = doc["format"] != FORMAT
     _need(isinstance(doc.get("places"), list) and isinstance(doc.get("said", []), list), "places and said are lists")
     notices = doc.get("notices")
     _need(notices is None or (not run and isinstance(notices, int)), "notices is a count or null (a run manifest has none)")
@@ -379,5 +387,7 @@ def loads(text: str) -> Manifest:
         _need(bool(p.get("kernel", False)) == (found is not None), f"{p['place']}: a kernel has figures and no other place does")
         why = None if found is None else (valid_run if run else valid)(found, p["place"])
         _need(why is None, why or "")
+        _need(doc["format"] != RUN_FORMAT_1 or "floor" not in (found or {}),
+              f"{p['place']}: a {RUN_FORMAT_1!r} file has no run's floor (`floor` is {RUN_FORMAT!r}'s)")
         places.append(Place(p["place"], bool(p.get("kernel", False)), rules, None if run else p.get("name"), found))
-    return Manifest(tuple(places), tuple(str(s) for s in doc.get("said", [])), notices, doc["format"])
+    return Manifest(tuple(places), tuple(str(s) for s in doc.get("said", [])), notices, RUN_FORMAT if run else FORMAT)

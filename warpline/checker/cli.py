@@ -22,7 +22,8 @@ a finding names source lines). Of a comparison: `--notes <file>` (the project's 
 declarations file's own) and `--ledger` (to know the rules a project's own rows count under).
 
 What the checker gives the common verbs (`warpline/cli.py`): a run manifest's rules from a profiler's exports
-(`run-manifest --profile`, `RUN_GIVES`), the profiled run of a task (`run --profile`, `RUN_TAKES`: the task under the profiler,
+(`run-manifest --profile`, `RUN_GIVES`), its regions (`--lines`, `RUN_REGIONS`), what its launch executed, for its floor
+(`--rates`, `RUN_USAGE`), the profiled run of a task (`run --profile`, `RUN_TAKES`: the task under the profiler,
 then its exports and the profiler's version) and the rule names a declaration may name (`rule_names`)."""
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ from .. import checkers, command, declare, facts, pricing
 from .. import cli as common
 from .. import manifest as formats
 from ..run import Collected, Started, Takes
-from . import census, held, manifest as manifest_mod, model, ncu, notices, readers, regions, runner
+from . import census, held, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, usage
 from .rules import profile_registry, registry
 
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, notices.LedgerError, formats.ManifestError, formats.InputError,
@@ -116,6 +117,25 @@ def give_regions(profile: list[str], listing: str, root: str | None, place: str 
 
 #: what the checker gives a run manifest's regions (`warpline/cli.py`)
 RUN_REGIONS = {"--lines": give_regions}
+
+
+def give_usage(profile: list[str], place: str | None, launch: int | None = None, listing: str | None = None,
+               root: str | None = None, demangle=None) -> tuple[dict, dict | None, list[str]]:
+    """`run-manifest --rates`: what the launch executed (`usage.run_usage`, from the profile's source page), the kernel's and,
+    with a line listing, each region's; with `launch`, the exports narrowed first as `give_rules` does."""
+    texts = [Path(p).read_text() for p in profile]
+    try:
+        if launch is not None:
+            texts = manifest_mod.one_launch(texts, place, launch)
+        return usage.run_usage(texts, place, Path(listing).read_text() if listing else None, Path(root or "."),
+                               demangle or _demangle)
+    except (readers.ReaderError, runner.ToolError) as e:
+        raise formats.InputError(f"--rates: {e}") from e
+
+
+#: what the checker gives a run manifest's floor: the launch's usage, the kernel's and each region's (`warpline/cli.py` prices
+#: it, `warpline.floor.run_floor`)
+RUN_USAGE = {"--profile": give_usage}
 
 
 def regions_binary(a) -> int:

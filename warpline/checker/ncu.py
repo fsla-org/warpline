@@ -22,7 +22,10 @@ page's columns are the metrics of the sections collected (a profile without `SOU
 no wavefronts), so the refusal names that section. The shared-memory wavefronts (`SHARED_COLUMNS`) are required where an
 instruction's address space is shared; a kernel with no shared-memory instruction has none to export, and its wavefronts
 are 0 because no instruction takes one. A stall reason is a column too: the reasons a page exports are listed
-(`SourceProfile.reasons`), so a reason it does not export is told apart from a reason that sampled nothing.
+(`SourceProfile.reasons`), so a reason it does not export is told apart from a reason that sampled nothing. THE L2 SECTORS
+(`L2_COLUMNS`: the sectors an instruction's global and local accesses ask of the L2, as their addresses make them) are read
+where the page exports them (`SourceProfile.sectors`, false where it does not: a row's `sectors` is then None, never 0); only
+the run's usage reads them (`usage.py`), and it says when a page has none.
 """
 from __future__ import annotations
 
@@ -63,6 +66,8 @@ class SourceRow:
     excess: int
     stalls: dict[str, int]
     samples: int = 0
+    #: the L2 sectors its global and local accesses asked for (`L2_COLUMNS`), executed; None where the page exports none
+    sectors: int | None = None
 
     @property
     def opcode(self) -> str:
@@ -75,10 +80,12 @@ class SourceRow:
 @dataclass(frozen=True)
 class SourceProfile:
     """One result's source page: the kernel, a row an instruction, and the stall reasons the page exports (a row's `stalls`
-    leaves out a reason that sampled nothing; a reason not in `reasons` was not exported)."""
+    leaves out a reason that sampled nothing; a reason not in `reasons` was not exported), and whether it exports the L2
+    sectors (`L2_COLUMNS`)."""
     kernel: str
     rows: tuple[SourceRow, ...]
     reasons: tuple[str, ...] = ()
+    sectors: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,6 +128,9 @@ SOURCE_COLUMNS = ("Address", "Source", "Instructions Executed", "Address Space",
 #: the columns of the shared-memory wavefronts, which the page must have where an instruction's address space is shared:
 #: Nsight Compute exports none of them for a kernel with no shared-memory instruction (seen with 2025.3 and the full set)
 SHARED_COLUMNS = ("L1 Wavefronts Shared", "L1 Wavefronts Shared Ideal", "L1 Wavefronts Shared Excessive")
+#: the columns of the L2 sectors an instruction's global and local accesses ask for (theoretical: from their addresses, as if
+#: the L1 served none of them), read where the page exports both (Nsight Compute 2026.4's `SourceCounters` does)
+L2_COLUMNS = ("L2 Theoretical Sectors Global", "L2 Theoretical Sectors Local")
 
 
 def _missing(head, need) -> list[str]:
@@ -227,6 +237,7 @@ def source_rows(text: str) -> SourceProfile:
         raise ReaderError(f"the source page has shared-memory instructions and lacks the column(s) {missing}: a page "
                           f"without them is refused, never read as 0")
     reasons = {name[len("stall_"):]: i for name, i in head.items() if name.startswith("stall_") and "(" not in name}
+    sectors = not _missing(head, L2_COLUMNS)
     rows = []
     for row in table[2:]:
         try:
@@ -238,8 +249,9 @@ def source_rows(text: str) -> SourceProfile:
         rows.append(SourceRow(address, row[1].strip(), _count(row[head["Instructions Executed"]]),
                               row[head["Address Space"]].strip(), *wave,
                               {r: _count(row[i]) for r, i in reasons.items() if _count(row[i])},
-                              _count(row[head["Warp Stall Sampling (All Samples)"]])))
-    return SourceProfile(table[0][1], tuple(rows), tuple(reasons))
+                              _count(row[head["Warp Stall Sampling (All Samples)"]]),
+                              sum(_count(row[head[name]]) for name in L2_COLUMNS) if sectors else None))
+    return SourceProfile(table[0][1], tuple(rows), tuple(reasons), sectors)
 
 
 def details_results(text: str) -> list[tuple[str, str]]:
