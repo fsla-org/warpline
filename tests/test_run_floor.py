@@ -165,14 +165,14 @@ class Judged(Written):
 
 
 class Cards(unittest.TestCase):
-    """The H100's issue rows: the shipped card holds the cap and the float pipe's alone; the recording's class rows (the test's
-    card) price a class at its own pipe, and the kinds slower than their class's row are said."""
+    """The H100's issue rows: the shipped card, recorded with the class rows, and the test's card both price a class at its own
+    pipe, and the kinds slower than their class's row are said."""
 
     def test_integer_code_binds_at_its_row_where_the_card_has_one(self):
         usage = {"issue": {"integer_address": 2.06e6}}
         shipped, rows = facts.rates_of("h100-80gb-hbm3"), facts.rates_of(str(ISSUE_ROWS))
         alone = floor.price_run(usage, shipped, 1, 1.98)
-        self.assertEqual(alone.binding.label, "issue")
+        self.assertEqual(alone.binding.label, "issue.integer_address")
         own = floor.price_run(usage, rows, 1, 1.98)
         self.assertEqual(own.binding.label, "issue.integer_address")
         self.assertAlmostEqual(own.cycles, 1e6, delta=1)

@@ -5,11 +5,11 @@
  "facts": {
   "sm_count": {
    "value": 132,
-   "measured_by": "probes/sm90a.cu at e6b937de205e3233ef308d5bf09a601fd99c4a71: cudaDevAttrMultiProcessorCount on the card"
+   "measured_by": "probes/sm90a.cu at 48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276: cudaDevAttrMultiProcessorCount on the card"
   },
   "l2_bytes": {
    "value": 52428800,
-   "measured_by": "probes/sm90a.cu at e6b937de205e3233ef308d5bf09a601fd99c4a71: cudaDevAttrL2CacheSize on the card"
+   "measured_by": "probes/sm90a.cu at 48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276: cudaDevAttrL2CacheSize on the card"
   }
  },
  "rates": {
@@ -19,48 +19,1400 @@
   "source": {
    "kind": "measured",
    "card": "NVIDIA H100 80GB HBM3",
-   "probe": "e6b937de205e3233ef308d5bf09a601fd99c4a71"
+   "probe": "48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276"
   },
-  "about": "probes/sm90a.cu at e6b937de205e, recorded at 8 locked SM clocks (900, 1050, 1200, 1350, 1500, 1650, 1800, 1980 MHz): a row a list of points (each its situation: the SM clock its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), the costs the 1980 MHz recording's",
+  "about": "probes/sm90a.cu at 48c7c5bcca9c, recorded at 8 locked SM clocks (900, 1050, 1200, 1350, 1500, 1650, 1800, 1980 MHz): a row a list of points (each its situation: the SM clock its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), the costs the 1980 MHz recording's; built from the recording @warpline//probes/record:h100 sample 20261208T061229Z-403109-1c7d62f9 (data:records/warpline/probes/record/h100/20261208T061229Z-403109-1c7d62f9)",
   "costs": [
    {
     "cost": "shared.port",
     "op": "ld.global.cg",
-    "cycles": 1.18123
+    "cycles": 1.18036
    },
    {
     "cost": "shared.port",
     "op": "cp.async.cg",
-    "cycles": 0.289709
+    "cycles": 0.28901
    },
    {
     "cost": "shared.port",
     "op": "cp.async.ca",
-    "cycles": 1.33535
+    "cycles": 1.33746
    },
    {
     "cost": "global.reduce",
     "op": "red.global.add.f32",
     "rows": "own",
-    "cycles": 10.7329
+    "cycles": 10.9342
    },
    {
     "cost": "global.reduce",
     "op": "red.global.add.f32",
     "rows": "spread",
-    "cycles": 11.3572
+    "cycles": 11.3734
    },
    {
     "cost": "global.reduce",
     "op": "red.global.add.v2.f32",
     "rows": "own",
-    "cycles": 10.7893
+    "cycles": 10.7345
    },
    {
     "cost": "global.reduce",
     "op": "red.global.add.v2.f32",
     "rows": "spread",
-    "cycles": 11.4463
+    "cycles": 11.4131
+   }
+  ],
+  "measures": [
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 16,
+    "grain": 32,
+    "sms": 132,
+    "rate": 531.34
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 16,
+    "grain": 64,
+    "sms": 132,
+    "rate": 521.947
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 16,
+    "grain": 128,
+    "sms": 132,
+    "rate": 397.809
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 32,
+    "grain": 32,
+    "sms": 132,
+    "rate": 769.94
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 32,
+    "grain": 64,
+    "sms": 132,
+    "rate": 769.974
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 32,
+    "grain": 128,
+    "sms": 132,
+    "rate": 742.53
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 64,
+    "grain": 32,
+    "sms": 132,
+    "rate": 770.102
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 64,
+    "grain": 64,
+    "sms": 132,
+    "rate": 770.077
+   },
+   {
+    "measure": "hbm.scatter",
+    "read_bytes": 64,
+    "grain": 128,
+    "sms": 132,
+    "rate": 770.085
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 1,
+    "rate": 0.320917
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 2,
+    "rate": 0.639492
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 4,
+    "rate": 1.27012
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 8,
+    "rate": 1.35483
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 16,
+    "rate": 1.35293
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 32,
+    "rate": 1.36377
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 64,
+    "rate": 1.36473
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 128,
+    "rate": 1.3658
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 132,
+    "rate": 1.3658
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 2,
+    "sms": 132,
+    "rate": 1.17714
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 4,
+    "sms": 132,
+    "rate": 2.35081
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 8,
+    "sms": 132,
+    "rate": 2.63704
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 16,
+    "sms": 132,
+    "rate": 4.14543
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 32,
+    "sms": 132,
+    "rate": 8.28438
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 64,
+    "sms": 132,
+    "rate": 16.4105
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 128,
+    "sms": 132,
+    "rate": 26.7127
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 256,
+    "sms": 132,
+    "rate": 38.7857
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 512,
+    "sms": 132,
+    "rate": 41.4311
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 1,
+    "counters": 1024,
+    "sms": 132,
+    "rate": 41.5605
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 1,
+    "rate": 0.914286
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 2,
+    "rate": 1.36352
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 4,
+    "rate": 1.36476
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 8,
+    "rate": 1.3655
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 16,
+    "rate": 1.36576
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 32,
+    "rate": 1.36579
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 64,
+    "rate": 1.36585
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 128,
+    "rate": 1.36592
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 132,
+    "rate": 1.36582
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 2,
+    "sms": 132,
+    "rate": 1.1805
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 4,
+    "sms": 132,
+    "rate": 2.35036
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 8,
+    "sms": 132,
+    "rate": 2.63803
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 16,
+    "sms": 132,
+    "rate": 4.09982
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 32,
+    "sms": 132,
+    "rate": 8.26716
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 64,
+    "sms": 132,
+    "rate": 16.1583
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 128,
+    "sms": 132,
+    "rate": 26.4944
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 256,
+    "sms": 132,
+    "rate": 37.0552
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 512,
+    "sms": 132,
+    "rate": 47.0436
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "atom.global.add.u32",
+    "lanes": 32,
+    "counters": 1024,
+    "sms": 132,
+    "rate": 48.7575
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 1,
+    "rate": 0.357479
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 2,
+    "rate": 0.714959
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 4,
+    "rate": 1.34295
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 8,
+    "rate": 1.36796
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 16,
+    "rate": 1.36693
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 32,
+    "rate": 1.36659
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 64,
+    "rate": 1.36653
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 128,
+    "rate": 1.36949
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1,
+    "sms": 132,
+    "rate": 1.37072
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 2,
+    "sms": 132,
+    "rate": 1.18244
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 4,
+    "sms": 132,
+    "rate": 2.36052
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 8,
+    "sms": 132,
+    "rate": 2.64768
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 16,
+    "sms": 132,
+    "rate": 5.29936
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 32,
+    "sms": 132,
+    "rate": 8.36695
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 64,
+    "sms": 132,
+    "rate": 16.6709
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 128,
+    "sms": 132,
+    "rate": 32.6888
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 256,
+    "sms": 132,
+    "rate": 37.8781
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 512,
+    "sms": 132,
+    "rate": 47.1626
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 1,
+    "counters": 1024,
+    "sms": 132,
+    "rate": 47.1626
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 1,
+    "rate": 1.37912
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 2,
+    "rate": 1.37843
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 4,
+    "rate": 1.37151
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 8,
+    "rate": 1.37116
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 16,
+    "rate": 1.36827
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 32,
+    "rate": 1.36748
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 64,
+    "rate": 1.36649
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 128,
+    "rate": 1.37255
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1,
+    "sms": 132,
+    "rate": 1.3743
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 2,
+    "sms": 132,
+    "rate": 1.18388
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 4,
+    "sms": 132,
+    "rate": 2.35186
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 8,
+    "sms": 132,
+    "rate": 2.63945
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 16,
+    "sms": 132,
+    "rate": 5.2732
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 32,
+    "sms": 132,
+    "rate": 8.33881
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 64,
+    "sms": 132,
+    "rate": 16.4628
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 128,
+    "sms": 132,
+    "rate": 31.1698
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 256,
+    "sms": 132,
+    "rate": 37.18
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 512,
+    "sms": 132,
+    "rate": 41.4372
+   },
+   {
+    "measure": "l2.atomic",
+    "op": "red.global.add.u32",
+    "lanes": 32,
+    "counters": 1024,
+    "sms": 132,
+    "rate": 50.3325
+   },
+   {
+    "measure": "issue.kind",
+    "op": "IADD3",
+    "sms": 132,
+    "rate": 2.03796
+   },
+   {
+    "measure": "issue.kind",
+    "op": "LOP3",
+    "sms": 132,
+    "rate": 2.0381
+   },
+   {
+    "measure": "issue.kind",
+    "op": "SHF",
+    "sms": 132,
+    "rate": 2.03787
+   },
+   {
+    "measure": "issue.kind",
+    "op": "IMAD",
+    "sms": 132,
+    "rate": 2.06065
+   },
+   {
+    "measure": "issue.kind",
+    "op": "POPC",
+    "sms": 132,
+    "rate": 0.515524
+   },
+   {
+    "measure": "issue.kind",
+    "op": "FLO",
+    "sms": 132,
+    "rate": 0.515527
+   },
+   {
+    "measure": "issue.kind",
+    "op": "IMAD.WIDE",
+    "sms": 132,
+    "rate": 2.32697
+   },
+   {
+    "measure": "issue.kind",
+    "op": "IMAD+LOP3",
+    "sms": 132,
+    "rate": 2.58726
+   },
+   {
+    "measure": "issue.kind",
+    "op": "ISETP+SEL",
+    "sms": 132,
+    "rate": 2.01759
+   },
+   {
+    "measure": "issue.kind",
+    "op": "VOTE",
+    "sms": 132,
+    "rate": 2.03662
+   },
+   {
+    "measure": "issue.kind",
+    "op": "SHFL",
+    "sms": 132,
+    "rate": 1.03019
+   },
+   {
+    "measure": "issue.kind",
+    "op": "REDUX",
+    "sms": 132,
+    "rate": 1.01525
+   },
+   {
+    "measure": "issue.kind",
+    "op": "LDS",
+    "sms": 132,
+    "rate": 1.0312
+   },
+   {
+    "measure": "issue.kind",
+    "op": "STS",
+    "sms": 132,
+    "rate": 1.0307
+   },
+   {
+    "measure": "issue.kind",
+    "op": "BREV",
+    "sms": 132,
+    "rate": 0.515532
+   },
+   {
+    "measure": "issue.placed",
+    "op": "IADD3",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.244844
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LOP3",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.244844
+   },
+   {
+    "measure": "issue.placed",
+    "op": "SHF",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.24484
+   },
+   {
+    "measure": "issue.placed",
+    "op": "IMAD",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.245471
+   },
+   {
+    "measure": "issue.placed",
+    "op": "IMAD.WIDE",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0603354
+   },
+   {
+    "measure": "issue.placed",
+    "op": "ISETP+SEL",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.195882
+   },
+   {
+    "measure": "issue.placed",
+    "op": "POPC",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0588203
+   },
+   {
+    "measure": "issue.placed",
+    "op": "FLO",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0588203
+   },
+   {
+    "measure": "issue.placed",
+    "op": "BREV",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0588203
+   },
+   {
+    "measure": "issue.placed",
+    "op": "SHFL",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.041665
+   },
+   {
+    "measure": "issue.placed",
+    "op": "VOTE",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0760048
+   },
+   {
+    "measure": "issue.placed",
+    "op": "REDUX",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0227106
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LDS",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0434775
+   },
+   {
+    "measure": "issue.placed",
+    "op": "STS+LDS",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.0357137
+   },
+   {
+    "measure": "issue.placed",
+    "op": "FFMA",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 1,
+    "sms": 132,
+    "rate": 0.23935
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LOP3",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 2,
+    "sms": 132,
+    "rate": 0.472682
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LOP3",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 4,
+    "sms": 132,
+    "rate": 0.472536
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LOP3",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.472409
+   },
+   {
+    "measure": "issue.placed",
+    "op": "FFMA",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 2,
+    "sms": 132,
+    "rate": 0.456956
+   },
+   {
+    "measure": "issue.placed",
+    "op": "FFMA",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 4,
+    "sms": 132,
+    "rate": 0.812889
+   },
+   {
+    "measure": "issue.placed",
+    "op": "FFMA",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.826754
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LDS",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.240574
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LDS",
+    "warps": 4,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.49442
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LDS",
+    "warps": 4,
+    "subcores": 4,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.962107
+   },
+   {
+    "measure": "issue.placed",
+    "op": "LDS",
+    "warps": 16,
+    "subcores": 4,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.999295
+   },
+   {
+    "measure": "issue.placed",
+    "op": "STS",
+    "warps": 1,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.228541
+   },
+   {
+    "measure": "issue.placed",
+    "op": "STS",
+    "warps": 4,
+    "subcores": 1,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.249892
+   },
+   {
+    "measure": "issue.placed",
+    "op": "STS",
+    "warps": 4,
+    "subcores": 4,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.913994
+   },
+   {
+    "measure": "issue.placed",
+    "op": "STS",
+    "warps": 16,
+    "subcores": 4,
+    "chains": 8,
+    "sms": 132,
+    "rate": 0.999236
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 1,
+    "subcore": "same",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.243932
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 3,
+    "subcore": "same",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.11342
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 7,
+    "subcore": "same",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.0598742
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 1,
+    "subcore": "same",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.246193
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 3,
+    "subcore": "same",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.123406
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 7,
+    "subcore": "same",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.0626085
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 1,
+    "subcore": "other",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.466482
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 3,
+    "subcore": "other",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.466074
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 7,
+    "subcore": "other",
+    "age": "oldest",
+    "sms": 132,
+    "rate": 0.46609
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 1,
+    "subcore": "other",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.465172
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 3,
+    "subcore": "other",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.464978
+   },
+   {
+    "measure": "issue.beside",
+    "beside": 7,
+    "subcore": "other",
+    "age": "youngest",
+    "sms": 132,
+    "rate": 0.464657
+   },
+   {
+    "measure": "branch.taken",
+    "form": "none",
+    "every": 96,
+    "warps": 4,
+    "sms": 132,
+    "rate": 1.94873
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 1,
+    "warps": 4,
+    "sms": 132,
+    "rate": 0.71825
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 8,
+    "warps": 4,
+    "sms": 132,
+    "rate": 1.4211
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 32,
+    "warps": 4,
+    "sms": 132,
+    "rate": 1.7587
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 1,
+    "warps": 4,
+    "sms": 132,
+    "rate": 0.588504
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 8,
+    "warps": 4,
+    "sms": 132,
+    "rate": 1.15196
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 32,
+    "warps": 4,
+    "sms": 132,
+    "rate": 1.59554
+   },
+   {
+    "measure": "branch.taken",
+    "form": "none",
+    "every": 96,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.03827
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 1,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.08051
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 8,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.2515
+   },
+   {
+    "measure": "branch.taken",
+    "form": "uniform",
+    "every": 32,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.09602
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 1,
+    "warps": 16,
+    "sms": 132,
+    "rate": 1.96002
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 8,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.62254
+   },
+   {
+    "measure": "branch.taken",
+    "form": "bssy",
+    "every": 32,
+    "warps": 16,
+    "sms": 132,
+    "rate": 2.20666
+   },
+   {
+    "measure": "handoff",
+    "op": "mbarrier.arrive",
+    "warps": 1,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.159735
+   },
+   {
+    "measure": "handoff",
+    "op": "mbarrier.arrive",
+    "warps": 16,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.364427
+   },
+   {
+    "measure": "handoff",
+    "op": "mbarrier.test_wait",
+    "warps": 1,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.0583647
+   },
+   {
+    "measure": "handoff",
+    "op": "mbarrier.try_wait",
+    "warps": 1,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.0583654
+   },
+   {
+    "measure": "handoff",
+    "op": "fence.acq_rel.cta",
+    "warps": 1,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.0908288
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.cg.16",
+    "warps": 1,
+    "batch": 2,
+    "sms": 132,
+    "rate": 0.0114121
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.cg.16",
+    "warps": 1,
+    "batch": 8,
+    "sms": 132,
+    "rate": 0.0409557
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.landed",
+    "warps": 1,
+    "batch": 1,
+    "sms": 132,
+    "rate": 0.0024918
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 1,
+    "batch": 32,
+    "sms": 132,
+    "rate": 0.0179101
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 1,
+    "batch": 64,
+    "sms": 132,
+    "rate": 0.0198543
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 1,
+    "batch": 128,
+    "sms": 132,
+    "rate": 0.0209433
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 1,
+    "batch": 256,
+    "sms": 132,
+    "rate": 0.0215612
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 4,
+    "batch": 128,
+    "sms": 132,
+    "rate": 0.0837642
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 8,
+    "batch": 128,
+    "sms": 132,
+    "rate": 0.15065
+   },
+   {
+    "measure": "handoff",
+    "op": "cp.async.bulk.128",
+    "warps": 16,
+    "batch": 64,
+    "sms": 132,
+    "rate": 0.250732
    }
   ],
   "rows": [
@@ -69,36 +1421,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8942,
-      "rate": 2396.63
+      "clock_ghz": 0.8917,
+      "rate": 2394.23
      },
      {
-      "clock_ghz": 1.0424,
-      "rate": 2843.71
+      "clock_ghz": 1.0444,
+      "rate": 2846.85
      },
      {
-      "clock_ghz": 1.1915,
-      "rate": 3214.27
+      "clock_ghz": 1.1916,
+      "rate": 3212.12
      },
      {
-      "clock_ghz": 1.3553,
-      "rate": 3220.76
+      "clock_ghz": 1.356,
+      "rate": 3224.17
      },
      {
-      "clock_ghz": 1.49,
-      "rate": 3221.69
+      "clock_ghz": 1.4899,
+      "rate": 3224.17
      },
      {
-      "clock_ghz": 1.6377,
-      "rate": 3227.27
+      "clock_ghz": 1.6404,
+      "rate": 3224.48
      },
      {
-      "clock_ghz": 1.8032,
-      "rate": 3227.58
+      "clock_ghz": 1.8029,
+      "rate": 3226.03
      },
      {
-      "clock_ghz": 1.8184,
-      "rate": 3229.45
+      "clock_ghz": 1.817,
+      "rate": 3226.03
      }
     ]
    },
@@ -107,36 +1459,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8999,
-      "rate": 2326.92
+      "clock_ghz": 0.8993,
+      "rate": 2341.72
      },
      {
       "clock_ghz": 1.0492,
       "rate": 2763.76
      },
      {
-      "clock_ghz": 1.1991,
-      "rate": 3151.12
+      "clock_ghz": 1.1992,
+      "rate": 3168.1
      },
      {
-      "clock_ghz": 1.3635,
-      "rate": 3225.1
+      "clock_ghz": 1.3641,
+      "rate": 3236.31
      },
      {
-      "clock_ghz": 1.4982,
-      "rate": 3251.37
+      "clock_ghz": 1.4991,
+      "rate": 3260.86
      },
      {
-      "clock_ghz": 1.6489,
-      "rate": 3254.85
+      "clock_ghz": 1.6486,
+      "rate": 3264.36
      },
      {
-      "clock_ghz": 1.8133,
-      "rate": 3257.06
+      "clock_ghz": 1.8102,
+      "rate": 3268.81
      },
      {
-      "clock_ghz": 1.8291,
-      "rate": 3255.16
+      "clock_ghz": 1.8268,
+      "rate": 3262.45
      }
     ]
    },
@@ -145,36 +1497,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.9,
-      "rate": 2090.53
+      "clock_ghz": 0.8994,
+      "rate": 2095.23
      },
      {
-      "clock_ghz": 1.0481,
-      "rate": 2524.98
+      "clock_ghz": 1.0493,
+      "rate": 2525.93
      },
      {
       "clock_ghz": 1.1992,
-      "rate": 2883.58
+      "rate": 2866.81
      },
      {
       "clock_ghz": 1.3642,
-      "rate": 2903.06
+      "rate": 2898.54
      },
      {
-      "clock_ghz": 1.4984,
-      "rate": 2908.1
+      "clock_ghz": 1.4992,
+      "rate": 2917.72
      },
      {
-      "clock_ghz": 1.6489,
-      "rate": 2897.79
+      "clock_ghz": 1.6484,
+      "rate": 2914.67
      },
      {
-      "clock_ghz": 1.8142,
-      "rate": 2904.32
+      "clock_ghz": 1.8092,
+      "rate": 2905.83
      },
      {
       "clock_ghz": 1.8292,
-      "rate": 2903.82
+      "rate": 2908.35
      }
     ]
    },
@@ -183,36 +1535,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8944,
-      "rate": 4543.46
+      "clock_ghz": 0.8948,
+      "rate": 4584.39
      },
      {
-      "clock_ghz": 1.0426,
-      "rate": 5295.84
+      "clock_ghz": 1.0436,
+      "rate": 5321.08
      },
      {
-      "clock_ghz": 1.1913,
-      "rate": 6094.22
+      "clock_ghz": 1.191,
+      "rate": 6147.27
      },
      {
-      "clock_ghz": 1.3557,
-      "rate": 6834.49
+      "clock_ghz": 1.355,
+      "rate": 6886.17
      },
      {
-      "clock_ghz": 1.49,
-      "rate": 7595.04
+      "clock_ghz": 1.4883,
+      "rate": 7643.7
      },
      {
-      "clock_ghz": 1.6387,
-      "rate": 7711.84
+      "clock_ghz": 1.6351,
+      "rate": 7788.21
      },
      {
-      "clock_ghz": 1.8011,
-      "rate": 7755.04
+      "clock_ghz": 1.7973,
+      "rate": 7805.78
      },
      {
-      "clock_ghz": 1.8181,
-      "rate": 7739.43
+      "clock_ghz": 1.8177,
+      "rate": 7800.5
      }
     ]
    },
@@ -222,36 +1574,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8916,
-      "rate": 10044.4
+      "clock_ghz": 0.8901,
+      "rate": 10064.9
      },
      {
-      "clock_ghz": 1.0355,
-      "rate": 11694.2
+      "clock_ghz": 1.0371,
+      "rate": 11643
      },
      {
-      "clock_ghz": 1.1857,
-      "rate": 13375.7
+      "clock_ghz": 1.1804,
+      "rate": 13237.6
      },
      {
-      "clock_ghz": 1.3467,
-      "rate": 15097.3
+      "clock_ghz": 1.3407,
+      "rate": 15176.8
      },
      {
-      "clock_ghz": 1.4717,
-      "rate": 16540.6
+      "clock_ghz": 1.4749,
+      "rate": 16596.2
      },
      {
-      "clock_ghz": 1.6195,
-      "rate": 17845.8
+      "clock_ghz": 1.6066,
+      "rate": 17984.9
      },
      {
-      "clock_ghz": 1.7711,
-      "rate": 19527.7
+      "clock_ghz": 1.7539,
+      "rate": 19160
      },
      {
-      "clock_ghz": 1.7862,
-      "rate": 19483.7
+      "clock_ghz": 1.7684,
+      "rate": 19505.6
      }
     ]
    },
@@ -261,36 +1613,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8874,
-      "rate": 6926.14
+      "clock_ghz": 0.8877,
+      "rate": 6959.58
      },
      {
-      "clock_ghz": 1.0345,
-      "rate": 8180.38
+      "clock_ghz": 1.0361,
+      "rate": 8043.47
      },
      {
-      "clock_ghz": 1.1815,
-      "rate": 9254.62
+      "clock_ghz": 1.1855,
+      "rate": 9390.23
      },
      {
-      "clock_ghz": 1.3483,
-      "rate": 10663.5
+      "clock_ghz": 1.3466,
+      "rate": 10514.4
      },
      {
-      "clock_ghz": 1.4784,
-      "rate": 11773.7
+      "clock_ghz": 1.4776,
+      "rate": 11662.6
      },
      {
-      "clock_ghz": 1.6082,
-      "rate": 12014.9
+      "clock_ghz": 1.6123,
+      "rate": 11944.4
      },
      {
-      "clock_ghz": 1.7865,
-      "rate": 12288
+      "clock_ghz": 1.7737,
+      "rate": 12248.9
      },
      {
-      "clock_ghz": 1.788,
-      "rate": 12420.3
+      "clock_ghz": 1.7845,
+      "rate": 12384.8
      }
     ]
    },
@@ -300,36 +1652,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8892,
-      "rate": 6327.12
+      "clock_ghz": 0.8893,
+      "rate": 6514.12
      },
      {
-      "clock_ghz": 1.032,
-      "rate": 7601.72
+      "clock_ghz": 1.0358,
+      "rate": 7636.95
      },
      {
-      "clock_ghz": 1.1829,
-      "rate": 8731.52
+      "clock_ghz": 1.1832,
+      "rate": 8916
      },
      {
-      "clock_ghz": 1.3488,
-      "rate": 9920.59
+      "clock_ghz": 1.3483,
+      "rate": 9983.56
      },
      {
-      "clock_ghz": 1.4811,
-      "rate": 10943.4
+      "clock_ghz": 1.4775,
+      "rate": 10971.2
      },
      {
-      "clock_ghz": 1.6234,
-      "rate": 10854.1
+      "clock_ghz": 1.6214,
+      "rate": 11216.5
      },
      {
-      "clock_ghz": 1.7835,
+      "clock_ghz": 1.7858,
+      "rate": 11643
+     },
+     {
+      "clock_ghz": 1.8027,
       "rate": 11297.1
-     },
-     {
-      "clock_ghz": 1.7943,
-      "rate": 11080.1
      }
     ]
    },
@@ -339,36 +1691,36 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.8889,
-      "rate": 6982.04
+      "clock_ghz": 0.8893,
+      "rate": 7009.62
      },
      {
-      "clock_ghz": 1.0351,
-      "rate": 8377.44
+      "clock_ghz": 1.0379,
+      "rate": 8270.32
      },
      {
-      "clock_ghz": 1.1852,
-      "rate": 9243.49
+      "clock_ghz": 1.1838,
+      "rate": 9574.71
      },
      {
       "clock_ghz": 1.3483,
-      "rate": 10632.4
+      "rate": 10577.1
      },
      {
-      "clock_ghz": 1.4795,
-      "rate": 11815.9
+      "clock_ghz": 1.4781,
+      "rate": 11787.8
      },
      {
-      "clock_ghz": 1.625,
-      "rate": 12073.6
+      "clock_ghz": 1.6108,
+      "rate": 12037.9
      },
      {
-      "clock_ghz": 1.7759,
-      "rate": 12387
+      "clock_ghz": 1.7874,
+      "rate": 12560.1
      },
      {
-      "clock_ghz": 1.8036,
-      "rate": 12373.7
+      "clock_ghz": 1.8,
+      "rate": 12794.6
      }
     ]
    },
@@ -377,32 +1729,32 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.9001,
-      "rate": 127.981
-     },
-     {
-      "clock_ghz": 1.05,
-      "rate": 127.993
-     },
-     {
-      "clock_ghz": 1.1999,
-      "rate": 127.996
-     },
-     {
-      "clock_ghz": 1.3649,
-      "rate": 127.996
-     },
-     {
-      "clock_ghz": 1.4999,
+      "clock_ghz": 0.9,
       "rate": 127.995
      },
      {
-      "clock_ghz": 1.6499,
-      "rate": 127.975
+      "clock_ghz": 1.05,
+      "rate": 127.995
      },
      {
-      "clock_ghz": 1.8145,
-      "rate": 127.842
+      "clock_ghz": 1.1999,
+      "rate": 127.994
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 127.995
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 127.994
+     },
+     {
+      "clock_ghz": 1.6498,
+      "rate": 127.964
+     },
+     {
+      "clock_ghz": 1.8137,
+      "rate": 127.728
      },
      {
       "clock_ghz": 1.8299,
@@ -415,12 +1767,12 @@
     "sms": 132,
     "points": [
      {
-      "clock_ghz": 0.9002,
-      "rate": 127.964
+      "clock_ghz": 0.9,
+      "rate": 127.995
      },
      {
-      "clock_ghz": 1.0499,
-      "rate": 127.994
+      "clock_ghz": 1.05,
+      "rate": 127.995
      },
      {
       "clock_ghz": 1.1999,
@@ -428,19 +1780,19 @@
      },
      {
       "clock_ghz": 1.3649,
+      "rate": 127.996
+     },
+     {
+      "clock_ghz": 1.4999,
       "rate": 127.995
      },
      {
-      "clock_ghz": 1.4989,
-      "rate": 127.653
+      "clock_ghz": 1.6497,
+      "rate": 127.954
      },
      {
-      "clock_ghz": 1.6499,
-      "rate": 127.972
-     },
-     {
-      "clock_ghz": 1.8146,
-      "rate": 127.872
+      "clock_ghz": 1.8138,
+      "rate": 127.777
      },
      {
       "clock_ghz": 1.8299,
@@ -455,189 +1807,452 @@
     "sms": 132,
     "points": [
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
+      "a_registers": true,
       "clock_ghz": 0.9,
-      "rate": 0.664456
+      "rate": 0.633202
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
+      "a_registers": true,
       "clock_ghz": 1.0499,
-      "rate": 0.664503
+      "rate": 0.633201
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
+      "a_registers": true,
       "clock_ghz": 1.1999,
-      "rate": 0.664525
+      "rate": 0.633197
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
+      "a_registers": true,
       "clock_ghz": 1.3649,
-      "rate": 0.664514
+      "rate": 0.633198
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
-      "clock_ghz": 1.4989,
-      "rate": 0.662066
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.633188
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
-      "clock_ghz": 1.6497,
-      "rate": 0.66417
+      "a_registers": true,
+      "clock_ghz": 1.6494,
+      "rate": 0.632719
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
-      "clock_ghz": 1.8142,
-      "rate": 0.663226
+      "a_registers": true,
+      "clock_ghz": 1.8131,
+      "rate": 0.631762
      },
      {
-      "warpgroups": 4,
+      "warpgroups": 1,
       "chain": false,
-      "clock_ghz": 1.8298,
-      "rate": 0.664504
-     }
-    ]
-   },
-   {
-    "stream": "tensor",
-    "shape": "m64n64k16",
-    "dtype": "bf16.f32",
-    "sms": 132,
-    "points": [
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 0.9001,
-      "rate": 0.124988
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.05,
-      "rate": 0.124997
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.2,
-      "rate": 0.124998
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.365,
-      "rate": 0.124998
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.5,
-      "rate": 0.124997
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.6498,
-      "rate": 0.12493
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
-      "clock_ghz": 1.8145,
-      "rate": 0.124795
-     },
-     {
-      "warpgroups": 4,
-      "chain": false,
+      "a_registers": true,
       "clock_ghz": 1.8299,
-      "rate": 0.124998
+      "rate": 0.633189
      },
      {
       "warpgroups": 1,
       "chain": true,
-      "rate": 0.12500156251953148
-     }
-    ]
-   },
-   {
-    "stream": "issue",
-    "sms": 132,
-    "points": [
-     {
-      "clock_ghz": 0.9002,
-      "rate": 3.80702
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.0495,
-      "rate": 3.8014
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.1997,
-      "rate": 3.80867
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.3647,
-      "rate": 3.80864
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.4992,
-      "rate": 3.79947
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.6488,
-      "rate": 3.79646
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.137858
      },
      {
-      "clock_ghz": 1.8145,
-      "rate": 3.80778
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8136,
+      "rate": 0.137681
      },
      {
-      "clock_ghz": 1.8296,
-      "rate": 3.80863
-     }
-    ]
-   },
-   {
-    "stream": "issue.float",
-    "sms": 132,
-    "points": [
-     {
-      "clock_ghz": 0.9003,
-      "rate": 3.95369
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.137929
      },
      {
-      "clock_ghz": 1.0499,
-      "rate": 3.95428
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.666646
      },
      {
-      "clock_ghz": 1.1999,
-      "rate": 3.95453
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.666644
      },
      {
-      "clock_ghz": 1.3649,
-      "rate": 3.95426
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.666641
      },
      {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.666638
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
       "clock_ghz": 1.4999,
-      "rate": 3.95421
+      "rate": 0.666637
      },
      {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6497,
+      "rate": 0.666314
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8135,
+      "rate": 0.6651
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.666637
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.275859
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.275859
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.275858
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.275858
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.275858
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
       "clock_ghz": 1.6498,
-      "rate": 3.95395
+      "rate": 0.275755
      },
      {
-      "clock_ghz": 1.8147,
-      "rate": 3.9543
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8138,
+      "rate": 0.275314
      },
      {
-      "clock_ghz": 1.8298,
-      "rate": 3.9549
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.275858
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.666652
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.666652
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.666649
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.666646
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.666647
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6497,
+      "rate": 0.666372
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8138,
+      "rate": 0.665206
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.666647
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.399995
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.399995
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.399995
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.399995
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.399994
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6498,
+      "rate": 0.399819
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8141,
+      "rate": 0.399324
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.399994
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.665249
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.665248
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.665245
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.665243
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.665246
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.664729
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.663716
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.665244
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.452825
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.452825
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.452825
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.452825
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.452824
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6498,
+      "rate": 0.452698
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8142,
+      "rate": 0.452216
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.452824
      }
     ]
    },
@@ -649,8 +2264,799 @@
     "points": [
      {
       "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.222209
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.222209
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.222209
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.222209
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.222208
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6493,
+      "rate": 0.222025
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8133,
+      "rate": 0.22172
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8298,
+      "rate": 0.222208
+     },
+     {
+      "warpgroups": 1,
       "chain": true,
-      "rate": 0.2222222222222222
+      "a_registers": false,
+      "rate": 0.222222
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.307664
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.307664
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307663
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307665
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4998,
+      "rate": 0.307659
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6493,
+      "rate": 0.307456
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8131,
+      "rate": 0.306896
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8298,
+      "rate": 0.307658
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8996,
+      "rate": 0.307689
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0494,
+      "rate": 0.30769
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1993,
+      "rate": 0.30769
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3641,
+      "rate": 0.307689
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4988,
+      "rate": 0.307689
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6471,
+      "rate": 0.307685
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8109,
+      "rate": 0.307672
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8287,
+      "rate": 0.307671
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.222215
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6494,
+      "rate": 0.222066
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8136,
+      "rate": 0.221738
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "rate": 0.222226
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307677
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307464
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.306943
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8997,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0495,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1994,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3643,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.499,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6479,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8113,
+      "rate": 0.307679
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8288,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.222217
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.222218
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.222218
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.222218
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.222216
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6495,
+      "rate": 0.222053
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8134,
+      "rate": 0.221652
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.222217
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8998,
+      "rate": 0.22056
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0497,
+      "rate": 0.220573
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1997,
+      "rate": 0.220574
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3646,
+      "rate": 0.22056
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4995,
+      "rate": 0.220587
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6489,
+      "rate": 0.2206
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8124,
+      "rate": 0.220652
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8294,
+      "rate": 0.220587
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307468
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.306973
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.307643
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.307643
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.307646
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3645,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4993,
+      "rate": 0.307645
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6484,
+      "rate": 0.307636
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8119,
+      "rate": 0.307629
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8292,
+      "rate": 0.307627
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.222219
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.222219
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.222219
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.222219
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.222218
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6495,
+      "rate": 0.222051
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8135,
+      "rate": 0.221717
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.222218
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.224772
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.224777
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1997,
+      "rate": 0.224779
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.224776
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4996,
+      "rate": 0.224777
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6489,
+      "rate": 0.224779
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8127,
+      "rate": 0.224782
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8296,
+      "rate": 0.224776
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307685
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.307685
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.307684
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.307685
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307458
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8135,
+      "rate": 0.30695
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.308482
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.308177
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.308364
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3646,
+      "rate": 0.308506
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4995,
+      "rate": 0.308341
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6485,
+      "rate": 0.308579
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8122,
+      "rate": 0.308647
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8293,
+      "rate": 0.308551
      }
     ]
    },
@@ -662,8 +3068,1255 @@
     "points": [
      {
       "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.199989
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.199989
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.199988
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.199989
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.199985
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6494,
+      "rate": 0.199837
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8133,
+      "rate": 0.199557
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8298,
+      "rate": 0.199988
+     },
+     {
+      "warpgroups": 1,
       "chain": true,
+      "a_registers": false,
       "rate": 0.2
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.307662
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.307664
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307659
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307659
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4998,
+      "rate": 0.307655
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6492,
+      "rate": 0.307379
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8129,
+      "rate": 0.306866
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8297,
+      "rate": 0.307653
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8996,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0494,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1992,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3641,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4984,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6456,
+      "rate": 0.307699
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8098,
+      "rate": 0.307694
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8282,
+      "rate": 0.307691
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.199993
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6495,
+      "rate": 0.199886
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8133,
+      "rate": 0.199506
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8997,
+      "rate": 0.200015
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0496,
+      "rate": 0.200017
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1995,
+      "rate": 0.200016
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3644,
+      "rate": 0.200017
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4992,
+      "rate": 0.200014
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6483,
+      "rate": 0.200016
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8116,
+      "rate": 0.200017
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8291,
+      "rate": 0.200014
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307677
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.307677
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307674
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307675
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307672
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307499
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.306948
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307672
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8997,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0495,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1992,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3641,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4987,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6471,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8105,
+      "rate": 0.307671
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8284,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6495,
+      "rate": 0.199869
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8133,
+      "rate": 0.199506
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8998,
+      "rate": 0.197142
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0497,
+      "rate": 0.197769
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1997,
+      "rate": 0.196892
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.196521
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4995,
+      "rate": 0.197018
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6488,
+      "rate": 0.19733
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8122,
+      "rate": 0.196334
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8294,
+      "rate": 0.196831
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307679
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307472
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.306936
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1995,
+      "rate": 0.307645
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3644,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4991,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6479,
+      "rate": 0.307639
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8114,
+      "rate": 0.307627
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8289,
+      "rate": 0.307625
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.199997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.199997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.199997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.199997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6496,
+      "rate": 0.199884
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8149,
+      "rate": 0.199954
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.83,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.199272
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.199262
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1998,
+      "rate": 0.199275
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.199297
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4996,
+      "rate": 0.199392
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.649,
+      "rate": 0.199255
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8125,
+      "rate": 0.199291
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8295,
+      "rate": 0.199236
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307685
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.307684
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307495
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.30691
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.305808
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.305808
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.30581
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3645,
+      "rate": 0.305807
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4993,
+      "rate": 0.30581
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6481,
+      "rate": 0.305807
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8139,
+      "rate": 0.305805
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8291,
+      "rate": 0.305806
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n24k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.307662
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.30766
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1998,
+      "rate": 0.307652
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3648,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4997,
+      "rate": 0.307644
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6491,
+      "rate": 0.3074
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8124,
+      "rate": 0.306891
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8297,
+      "rate": 0.307646
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.307692
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307677
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307671
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307668
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307669
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.307498
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8131,
+      "rate": 0.306894
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8298,
+      "rate": 0.307668
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8997,
+      "rate": 0.316843
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0495,
+      "rate": 0.316843
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.199,
+      "rate": 0.316843
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3637,
+      "rate": 0.316843
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4984,
+      "rate": 0.316843
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6464,
+      "rate": 0.316842
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8094,
+      "rate": 0.316839
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8278,
+      "rate": 0.316837
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307682
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.30768
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307675
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.307677
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.306903
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307676
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.30369
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0496,
+      "rate": 0.303693
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1993,
+      "rate": 0.30369
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3641,
+      "rate": 0.303692
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4989,
+      "rate": 0.303691
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.649,
+      "rate": 0.303697
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8104,
+      "rate": 0.303691
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8285,
+      "rate": 0.303692
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.307683
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.307678
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.307679
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.306911
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.307681
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.31675
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.316748
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1995,
+      "rate": 0.316502
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3643,
+      "rate": 0.316136
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4991,
+      "rate": 0.315766
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6492,
+      "rate": 0.315515
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8112,
+      "rate": 0.316133
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8289,
+      "rate": 0.315999
      }
     ]
    },
@@ -675,8 +4328,3193 @@
     "points": [
      {
       "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.166659
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.166659
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.166657
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.166658
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.166655
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.166657
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8132,
+      "rate": 0.166273
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8298,
+      "rate": 0.166656
+     },
+     {
+      "warpgroups": 1,
       "chain": true,
-      "rate": 0.1666694444907415
+      "a_registers": false,
+      "rate": 0.166669
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.24998
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.24998
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.249973
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.249969
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4998,
+      "rate": 0.24997
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6498,
+      "rate": 0.249974
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.813,
+      "rate": 0.249352
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8297,
+      "rate": 0.249974
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.25
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8134,
+      "rate": 0.166271
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8997,
+      "rate": 0.166677
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0496,
+      "rate": 0.166679
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1995,
+      "rate": 0.166678
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3644,
+      "rate": 0.166678
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4992,
+      "rate": 0.166677
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6492,
+      "rate": 0.166678
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8114,
+      "rate": 0.16668
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.829,
+      "rate": 0.166678
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.24999
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.249989
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.249987
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.249983
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.249984
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.249986
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.249373
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.249984
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.250003
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0496,
+      "rate": 0.250004
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1992,
+      "rate": 0.250004
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.364,
+      "rate": 0.250004
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4987,
+      "rate": 0.250004
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6489,
+      "rate": 0.250004
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8104,
+      "rate": 0.250003
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8284,
+      "rate": 0.250002
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8134,
+      "rate": 0.166265
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8998,
+      "rate": 0.161447
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.161356
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1997,
+      "rate": 0.161221
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3646,
+      "rate": 0.161266
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4995,
+      "rate": 0.161356
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6495,
+      "rate": 0.161266
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8122,
+      "rate": 0.161356
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8294,
+      "rate": 0.161086
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.249993
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.249992
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.249991
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.249989
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.249989
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.249991
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.249425
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.24999
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.249969
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.249969
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1995,
+      "rate": 0.249969
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3643,
+      "rate": 0.24997
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4991,
+      "rate": 0.249969
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6492,
+      "rate": 0.249971
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8112,
+      "rate": 0.249972
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8289,
+      "rate": 0.249972
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.65,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8134,
+      "rate": 0.166263
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.83,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.167208
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.167245
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1998,
+      "rate": 0.167214
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.167205
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4996,
+      "rate": 0.167236
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6496,
+      "rate": 0.167226
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8123,
+      "rate": 0.167232
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8295,
+      "rate": 0.167248
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.249994
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.249994
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.249992
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.249991
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.249991
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.249992
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8149,
+      "rate": 0.24999
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.249992
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.24827
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0498,
+      "rate": 0.248268
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.24827
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3645,
+      "rate": 0.248271
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4993,
+      "rate": 0.248269
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6494,
+      "rate": 0.248269
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8113,
+      "rate": 0.248269
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8291,
+      "rate": 0.248269
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n40k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.199987
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.199986
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.199983
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.199982
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4989,
+      "rate": 0.19967
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6498,
+      "rate": 0.199983
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8132,
+      "rate": 0.19949
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8298,
+      "rate": 0.199981
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.2
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.199993
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.199991
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.199989
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.199989
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.199992
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.199486
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.19999
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.200011
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.199992
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.199992
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8149,
+      "rate": 0.199992
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.199993
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.197537
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.197537
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.197537
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3644,
+      "rate": 0.197537
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4993,
+      "rate": 0.197537
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6494,
+      "rate": 0.197536
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8139,
+      "rate": 0.197534
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8291,
+      "rate": 0.197534
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.199996
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.199995
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.199481
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.199994
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.200037
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0498,
+      "rate": 0.199993
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1997,
+      "rate": 0.200114
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3645,
+      "rate": 0.200076
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4995,
+      "rate": 0.200094
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.200088
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8119,
+      "rate": 0.200061
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8293,
+      "rate": 0.20007
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n48k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.166658
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.166658
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.166655
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.166653
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.166653
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.166655
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8131,
+      "rate": 0.166269
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8298,
+      "rate": 0.166654
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.166669
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.166658
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.166659
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.16666
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8132,
+      "rate": 0.166246
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.16666
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8998,
+      "rate": 0.166672
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0497,
+      "rate": 0.166673
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1995,
+      "rate": 0.166673
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3644,
+      "rate": 0.166673
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4992,
+      "rate": 0.166673
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6493,
+      "rate": 0.166672
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8113,
+      "rate": 0.166672
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.829,
+      "rate": 0.166672
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.166258
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0498,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1996,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3646,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4994,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6495,
+      "rate": 0.160526
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8117,
+      "rate": 0.160436
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8293,
+      "rate": 0.160482
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.166664
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.166662
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.65,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8135,
+      "rate": 0.166259
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.166663
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.166661
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0498,
+      "rate": 0.166751
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1997,
+      "rate": 0.166689
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3647,
+      "rate": 0.166712
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4996,
+      "rate": 0.166708
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6496,
+      "rate": 0.1667
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8121,
+      "rate": 0.166728
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8295,
+      "rate": 0.166723
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n56k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.14285
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.14285
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.142849
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.142847
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.142847
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.142849
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8132,
+      "rate": 0.142508
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.142847
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.142857
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.142853
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.142853
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.142851
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.142851
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.142852
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.142496
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.142852
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.142861
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.142853
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.142853
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.65,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8132,
+      "rate": 0.142504
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.142853
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.138415
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.142855
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.142855
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.65,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8133,
+      "rate": 0.142515
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.142854
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.14324
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.14323
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1998,
+      "rate": 0.143206
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3647,
+      "rate": 0.143226
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4996,
+      "rate": 0.143214
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6497,
+      "rate": 0.143224
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8122,
+      "rate": 0.143245
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8295,
+      "rate": 0.143268
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n64k16",
+    "dtype": "bf16.f32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.124993
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.124992
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.124992
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.124994
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8132,
+      "rate": 0.124682
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8295,
+      "rate": 0.124895
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": false,
+      "rate": 0.125001
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.1999,
+      "rate": 0.124993
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.3649,
+      "rate": 0.124992
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.124992
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.124994
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8132,
+      "rate": 0.124682
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8294,
+      "rate": 0.124859
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.125
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.7808,
+      "rate": 0.12471
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8296,
+      "rate": 0.1249
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "rate": 0.125003
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.4999,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.6499,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.124705
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8297,
+      "rate": 0.124914
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": true,
+      "rate": 0.125001
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.65,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.718,
+      "rate": 0.124974
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.794,
+      "rate": 0.124794
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.121623
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.121887
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1997,
+      "rate": 0.121799
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3646,
+      "rate": 0.121769
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4995,
+      "rate": 0.121769
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6496,
+      "rate": 0.122153
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8143,
+      "rate": 0.121946
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8258,
+      "rate": 0.122005
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.65,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8149,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8299,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.124629
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0498,
+      "rate": 0.124788
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1997,
+      "rate": 0.124655
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3647,
+      "rate": 0.124602
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4996,
+      "rate": 0.124655
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6496,
+      "rate": 0.124761
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8143,
+      "rate": 0.124788
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8295,
+      "rate": 0.124708
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.65,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.71,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.7826,
+      "rate": 0.124974
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.124894
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.124908
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1998,
+      "rate": 0.12491
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.124898
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4996,
+      "rate": 0.124897
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6497,
+      "rate": 0.124903
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8123,
+      "rate": 0.124893
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8261,
+      "rate": 0.124903
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.2,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.5,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.65,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.8134,
+      "rate": 0.124703
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": true,
+      "clock_ghz": 1.83,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 0.8999,
+      "rate": 0.125088
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.0499,
+      "rate": 0.125079
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.1998,
+      "rate": 0.125093
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.3648,
+      "rate": 0.125074
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.4997,
+      "rate": 0.125081
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.6497,
+      "rate": 0.125063
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8122,
+      "rate": 0.125045
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": true,
+      "clock_ghz": 1.8296,
+      "rate": 0.125062
+     }
+    ]
+   },
+   {
+    "stream": "tensor",
+    "shape": "m64n64k32",
+    "dtype": "u8.s32",
+    "sms": 132,
+    "points": [
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.1999,
+      "rate": 0.124994
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.3649,
+      "rate": 0.124995
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.124993
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.124994
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8134,
+      "rate": 0.124705
+     },
+     {
+      "warpgroups": 1,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.124993
+     },
+     {
+      "warpgroups": 1,
+      "chain": true,
+      "a_registers": false,
+      "rate": 0.125001
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.4999,
+      "rate": 0.124996
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.6499,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8136,
+      "rate": 0.124723
+     },
+     {
+      "warpgroups": 2,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8299,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 2,
+      "chain": true,
+      "a_registers": false,
+      "rate": 0.125003
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.65,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8135,
+      "rate": 0.124703
+     },
+     {
+      "warpgroups": 3,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.83,
+      "rate": 0.124997
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.121983
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0498,
+      "rate": 0.121727
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1998,
+      "rate": 0.121926
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3647,
+      "rate": 0.121898
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4996,
+      "rate": 0.121841
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6497,
+      "rate": 0.122012
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8125,
+      "rate": 0.122069
+     },
+     {
+      "warpgroups": 3,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8296,
+      "rate": 0.121898
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 0.9,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.05,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.2,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.365,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.5,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.65,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.8135,
+      "rate": 0.124725
+     },
+     {
+      "warpgroups": 4,
+      "chain": false,
+      "a_registers": false,
+      "clock_ghz": 1.83,
+      "rate": 0.124998
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 0.8999,
+      "rate": 0.125111
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.0499,
+      "rate": 0.125119
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.1998,
+      "rate": 0.12511
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.3648,
+      "rate": 0.1251
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.4997,
+      "rate": 0.125109
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.6497,
+      "rate": 0.125111
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8126,
+      "rate": 0.125107
+     },
+     {
+      "warpgroups": 4,
+      "chain": true,
+      "a_registers": false,
+      "clock_ghz": 1.8297,
+      "rate": 0.125109
+     }
+    ]
+   },
+   {
+    "stream": "issue",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8998,
+      "rate": 3.8086
+     },
+     {
+      "clock_ghz": 1.0498,
+      "rate": 3.8086
+     },
+     {
+      "clock_ghz": 1.1996,
+      "rate": 3.8076
+     },
+     {
+      "clock_ghz": 1.3647,
+      "rate": 3.80863
+     },
+     {
+      "clock_ghz": 1.4997,
+      "rate": 3.8086
+     },
+     {
+      "clock_ghz": 1.6496,
+      "rate": 3.80843
+     },
+     {
+      "clock_ghz": 1.8145,
+      "rate": 3.80713
+     },
+     {
+      "clock_ghz": 1.8296,
+      "rate": 3.80859
+     }
+    ]
+   },
+   {
+    "stream": "issue.float",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8999,
+      "rate": 3.95446
+     },
+     {
+      "clock_ghz": 1.0499,
+      "rate": 3.95423
+     },
+     {
+      "clock_ghz": 1.1997,
+      "rate": 3.95532
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 3.95479
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 3.95486
+     },
+     {
+      "clock_ghz": 1.6498,
+      "rate": 3.95478
+     },
+     {
+      "clock_ghz": 1.8144,
+      "rate": 3.95173
+     },
+     {
+      "clock_ghz": 1.8299,
+      "rate": 3.95462
+     }
+    ]
+   },
+   {
+    "stream": "issue.integer_address",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8999,
+      "rate": 2.06086
+     },
+     {
+      "clock_ghz": 1.0499,
+      "rate": 2.06091
+     },
+     {
+      "clock_ghz": 1.1998,
+      "rate": 2.06089
+     },
+     {
+      "clock_ghz": 1.3647,
+      "rate": 2.0609
+     },
+     {
+      "clock_ghz": 1.4998,
+      "rate": 2.06091
+     },
+     {
+      "clock_ghz": 1.6497,
+      "rate": 2.06088
+     },
+     {
+      "clock_ghz": 1.8138,
+      "rate": 2.05835
+     },
+     {
+      "clock_ghz": 1.8297,
+      "rate": 2.06065
+     }
+    ]
+   },
+   {
+    "stream": "issue.select_compare",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9,
+      "rate": 2.03672
+     },
+     {
+      "clock_ghz": 1.05,
+      "rate": 2.03672
+     },
+     {
+      "clock_ghz": 1.2,
+      "rate": 2.03902
+     },
+     {
+      "clock_ghz": 1.365,
+      "rate": 2.03672
+     },
+     {
+      "clock_ghz": 1.5,
+      "rate": 2.03902
+     },
+     {
+      "clock_ghz": 1.65,
+      "rate": 2.03662
+     },
+     {
+      "clock_ghz": 1.8141,
+      "rate": 2.0356
+     },
+     {
+      "clock_ghz": 1.83,
+      "rate": 2.03662
+     }
+    ]
+   },
+   {
+    "stream": "issue.shuffle",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.8999,
+      "rate": 1.03019
+     },
+     {
+      "clock_ghz": 1.0499,
+      "rate": 1.0302
+     },
+     {
+      "clock_ghz": 1.1999,
+      "rate": 1.03018
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 1.0302
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 1.03021
+     },
+     {
+      "clock_ghz": 1.6498,
+      "rate": 1.03022
+     },
+     {
+      "clock_ghz": 1.8136,
+      "rate": 1.02852
+     },
+     {
+      "clock_ghz": 1.8298,
+      "rate": 1.03019
+     }
+    ]
+   },
+   {
+    "stream": "issue.shared_load",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9,
+      "rate": 1.03121
+     },
+     {
+      "clock_ghz": 1.05,
+      "rate": 1.03121
+     },
+     {
+      "clock_ghz": 1.1999,
+      "rate": 1.03121
+     },
+     {
+      "clock_ghz": 1.3649,
+      "rate": 1.03121
+     },
+     {
+      "clock_ghz": 1.4999,
+      "rate": 1.0312
+     },
+     {
+      "clock_ghz": 1.6499,
+      "rate": 1.03121
+     },
+     {
+      "clock_ghz": 1.8135,
+      "rate": 1.02901
+     },
+     {
+      "clock_ghz": 1.8299,
+      "rate": 1.0312
+     }
+    ]
+   },
+   {
+    "stream": "issue.shared_store",
+    "sms": 132,
+    "points": [
+     {
+      "clock_ghz": 0.9,
+      "rate": 1.03072
+     },
+     {
+      "clock_ghz": 1.05,
+      "rate": 1.0307
+     },
+     {
+      "clock_ghz": 1.2,
+      "rate": 1.03068
+     },
+     {
+      "clock_ghz": 1.365,
+      "rate": 1.03076
+     },
+     {
+      "clock_ghz": 1.5,
+      "rate": 1.03068
+     },
+     {
+      "clock_ghz": 1.65,
+      "rate": 1.03073
+     },
+     {
+      "clock_ghz": 1.8136,
+      "rate": 1.02855
+     },
+     {
+      "clock_ghz": 1.83,
+      "rate": 1.0307
      }
     ]
    }
