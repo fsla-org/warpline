@@ -18,7 +18,7 @@ constexpr std::string_view kFacts[] = {
     // the rates' costs
     "shared.port", "global.reduce",
     // the measures (no floor prices them yet)
-    "hbm.scatter", "l2.atomic",
+    "hbm.scatter", "l2.atomic", "issue.kind", "issue.placed", "issue.beside", "branch.taken", "handoff",
 };
 
 constexpr int kFactCount = static_cast<int>(sizeof(kFacts) / sizeof(kFacts[0]));

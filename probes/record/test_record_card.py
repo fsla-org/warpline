@@ -159,6 +159,24 @@ class Measures(unittest.TestCase):
         self.assertEqual(rates.measure("hbm.scatter", 16, 64).value("dram_bytes_per_read"), 64.0)
         self.assertIsNone(rates.measure("hbm.scatter", 16, 32).value("nothing"))
 
+    def test_the_instruction_measures_keep_their_keys(self):
+        """The per-instruction measures (`issue.kind`, `issue.placed`, `issue.beside`, `branch.taken`, `handoff`): each key the
+        schema names kept, the probe's count in flight, sweep and words not."""
+        table = recording(1980)
+        made = lambda **key: {**key, "valid": True, "sms": 132, "runs": [0.5], "in_flight": 1, "plateau": True,  # noqa: E731
+                              "sweep": [{"in_flight": 1, "rate": 0.5, "clock_ghz": 1.83, "per_cycle": 0.5, "runs": [0.5]}],
+                              "probe": "made up", "check": "exact", "rate": 0.5}
+        given = [made(measure="issue.kind", op="POPC"), made(measure="issue.placed", op="IADD3", warps=1, subcores=1, chains=1),
+                 made(measure="issue.beside", beside=3, subcore="same", age="youngest"),
+                 made(measure="branch.taken", form="bssy", every=8, warps=4), made(measure="handoff", op="cp.async.bulk.128", warps=1, batch=64)]
+        table["measures"] = given
+        out = record_card.merged([table])
+        dropped = {"valid", "runs", "in_flight", "plateau", "sweep", "probe", "check"}
+        self.assertEqual(out["measures"], [{k: v for k, v in m.items() if k not in dropped} for m in given])
+        rates = facts.rates_from({**out, "rows": [{"stream": "hbm.read", "sms": 132, "rate": 1.0}]})
+        self.assertEqual(rates.measure("issue.placed", "IADD3", 1, 1, 1).rate, 0.5)
+        self.assertEqual(rates.measure("branch.taken", "bssy", 8, 4).rate, 0.5)
+
     def test_the_dram_bytes_come_from_any_recording_at_any_lock(self):
         low, high = recording(1200), recording(1980)
         low["measures"] = [record_card.with_counters({"measures": [measured(16, 32, 1.0), measured(16, 64, 1.0)]}, PROFILED)["measures"][0],
