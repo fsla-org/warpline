@@ -1,3 +1,0 @@
-mma_predicated(float*, unsigned int const*, int)
-mma_branch(float*, int*, unsigned int const*, int)
-mma_loop(float*, unsigned int const*, int)

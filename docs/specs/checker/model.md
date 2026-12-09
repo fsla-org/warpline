@@ -159,7 +159,7 @@ the toolkit's sleep and the retry branch (`Loop.spin`). A count of "backward bra
 The source is `examples/checker/steps.cu`: one `__global__` function holding, on purpose, a counted loop, a loop around
 steps that holds their wait, a rolled loop around steps without it, two suspended `mbarrier.try_wait` waits (which the
 toolkit emits as out-of-line stubs that jump back into the body), a tensor wait directly after its steps and one with
-loads and stores between. Its toolkit outputs are saved in `tests/checker/fixtures/example/` (`kernel.sass`,
+loads and stores between. Its toolkit outputs are laid out as the `example` fixtures (`kernel.sass`,
 `kernel.cfg.dot`, `kernel.res`, and `kernel.names`, the `c++filt` of the function's name), made by
 
     nvcc -arch=sm_90a -cubin steps.cu -o steps.cubin
@@ -172,11 +172,10 @@ standard error saved): what [the notice ledger](notices.md) reads.
 The four example sources (`steps.cu` here, `stages.cu`, `collectives.cu`, `mma.cu`) are Bazel targets, built with the repository's
 pinned toolkit (CUDA 13.5, fsla-devtools' `pins/cuda_toolkit_pin.json`, a dev dependency: a workspace that depends on warpline never
 fetches it): `bazel build //examples/checker:steps` writes `steps.sass`, `.cfg.dot`, `.res`, `.names` and `.ptxas`, the recipes
-below. `bazel test //:fixtures_regenerated` compares them with the committed fixtures; the committed files are the contract, and a
-regenerated one that differs fails (ptxas's compile times and the demangler's spacing aside; see the test). The commands by hand
-are the same.
+below. The checker's tests read these outputs where `//:checker_fixtures_built` lays them (`tests/checker/fixtures/<folder>/kernel.*`). The
+commands by hand are the same.
 
-The tests read these files and need no toolkit. The stubs appear because the waits are inline PTX `try_wait`s with a
+The tests read these files. The stubs appear because the waits are inline PTX `try_wait`s with a
 time hint (`0x989680`) in a loop of rounds: the toolkit moves the retry out of the body. The loops are compiled with
 `unroll 1` so that each shape stays one loop.
 
@@ -189,7 +188,7 @@ Stage 3 adds two sources under `examples/checker/`, compiled with the same tools
 
 - `stages.cu`, `sm_90a`: one small kernel a shape (a divergent inner loop in a loop of steps, a global load read in its own
   trip, a shared store loaded back, a barrier arrival with and without the async-proxy fence, a conversion and global accesses in
-  a step loop, a clock read, a guarded step, a divergent region after a suspended wait). Saved in `tests/checker/fixtures/stages/`:
+  a step loop, a clock read, a guarded step, a divergent region after a suspended wait). Laid out as the `stages` fixtures:
 
       nvcc -arch=sm_90a -cubin stages.cu -o stages.cubin
       cuobjdump -sass stages.cubin > kernel.sass ; nvdisasm -bbcfg -poff stages.cubin > kernel.cfg.dot
@@ -198,7 +197,7 @@ Stage 3 adds two sources under `examples/checker/`, compiled with the same tools
       nvcc -arch=sm_90a -cubin stages.cu -o stages.cubin -Xptxas -v,--warn-on-spills,--warn-on-local-memory-usage 2> kernel.ptxas
 
 - `collectives.cu`, `sm_80`: warp collectives under role-dependent control flow; the toolkit outlines each into a call to a
-  convergence subroutine and guards it. Saved in `tests/checker/fixtures/collectives/` the same way.
+  convergence subroutine and guards it. Laid out as the `collectives` fixtures the same way.
 
 The fixtures hold several kernels in one text, the readers' functions; a test picks one by its demangled name.
 `tests/checker/test_stage3.py` asserts each rule's count on each kernel. Facts the model relies on from them: the toolkit
@@ -210,14 +209,14 @@ subroutines' bodies.
 A fourth source, `mma.cu` (`sm_80`), is the synchronous-step example: `mma.sync` in a loop of operands read from shared memory
 (`mma_loop`), the same loop with a data-dependent branch, a conversion and global accesses (`mma_branch`), and a step the
 source guards by lane (`mma_predicated`, which the toolkit if-converts to `@!P0 HMMA`; it also if-converts a small guarded body in a
-loop, so the loop's branch is held by a `__nanosleep` the toolkit cannot predicate). Saved in `tests/checker/fixtures/mma/` the same
+loop, so the loop's branch is held by a `__nanosleep` the toolkit cannot predicate). Laid out as the `mma` fixtures the same
 way (`nvcc -arch=sm_80 -cubin mma.cu`, then the outputs as for `stages.cu`); `tests/checker/test_mma.py` asserts each step rule on
 it.
 
 Five more single-kernel sources (`sm_90a`) are the fixtures of the step-pattern rules ([the rules page](../../guides/writing-a-rule.md#the-step-pattern-rules)):
 `serialized.cu`, `fenced.cu`, `mixed_shapes.cu`, `wait_all_work.cu`, `wait_all_reads.cu`. Each is built by `//examples/checker:<name>`
-and its four outputs are saved under `tests/checker/fixtures/rules/<rule>/<name>/` for each rule that shows it; `//:fixtures_regenerated`
-compares every saved copy with the rebuild.
+and its four outputs are laid out under `tests/checker/fixtures/rules/<rule>/<name>/` for each rule that shows it; `//:checker_fixtures_built`
+lays each rule's copy from the build.
 
 ## Why
 

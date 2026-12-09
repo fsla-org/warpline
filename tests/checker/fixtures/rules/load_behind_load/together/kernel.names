@@ -1,1 +1,0 @@
-loads_together(const float *, const float *, float *, int)

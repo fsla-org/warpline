@@ -44,7 +44,7 @@ A tensor step is `async` (Hopper's `HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`: committed
 | both | `step_branches`, `step_predicated`, `step_conversion`, `step_global`, `step_gap`, `step_work`, `step_density` | they are about what surrounds a step in the thread's instruction stream (a branch, a predicate, the conversion unit, a global access, the run between steps, the work and the instructions per step), which an `HMMA` suffers as an `HGMMA` does |
 
 A rule's fixtures under `tests/checker/fixtures/rules/` are async kernels; the sync kinds are shown on the toolkit's own output,
-`examples/checker/mma.cu` (`sm_80`, `tests/checker/fixtures/mma/`, read by `tests/checker/test_mma.py`).
+`examples/checker/mma.cu` (`sm_80`, the `mma` fixtures, read by `tests/checker/test_mma.py`).
 
 ## The stage-1 rules
 
@@ -84,8 +84,7 @@ declared`) and never refused; a declaration's `allow` is the project's bound, an
 
 `loop_held`'s fixtures are `examples/checker/held_few.cu`, `held_many.cu` and `held_none.cu` (`sm_90a`, compiled with `--generate-line-info`): a
 loop of a run-time trip count that sums an array, with two or twenty-four loaded words formed before it and stored after it, and a
-kernel with no loop. They hold `kernel.lines` beside the usual files (`kernel.lines`, with the build's path cut to what follows the
-execution root), and `//:fixtures_regenerated` compares them with a rebuild (`kernel_outputs(lines = True)`); `held_check` in
+kernel with no loop. They hold `kernel.lines` beside the usual files (`kernel.lines`), and `//:checker_fixtures_built` lays them from the build (`kernel_outputs(lines = True)`); `held_check` in
 `examples/checker/` is the same kernel through `warpline_check(lines = ...)`. The loop's own work is one running sum, so the figure
 is what the loop *holds*: the registers it never reads, listed by the lines that made them. `warpline held` prints the same by group
 ([the command](checking.md#what-a-loop-holds)).
@@ -97,8 +96,8 @@ the rules above are natural loops, never the span a backward branch closes: a `t
 closes no loop, and a block laid out inside a loop's address range but outside the loop is not in it.
 
 Each of the stage-3 rules is also shown on the toolkit's own output: `examples/checker/stages.cu` (one small kernel a shape,
-`sm_90a`) and `examples/checker/collectives.cu` (`sm_80`), saved in `tests/checker/fixtures/stages/` and
-`tests/checker/fixtures/collectives/`, and read by `tests/checker/test_stage3.py` ([the model](../specs/checker/model.md#the-example-kernels-and-their-saved-outputs)).
+`sm_90a`) and `examples/checker/collectives.cu` (`sm_80`), laid out as the `stages` and
+`collectives` fixtures, and read by `tests/checker/test_stage3.py` ([the model](../specs/checker/model.md#the-example-kernels-and-their-saved-outputs)).
 Where the toolkit (13.5) did not produce a shape that fires a rule, the example shows the rule quiet on the real output and the
 fixtures under `tests/checker/fixtures/rules/` show it firing: a hot `convergence_call` (every outlined collective the
 toolkit emitted was guarded), a predicated step (the toolkit branches around a guarded step) and a `clock_uniform` sum (it
@@ -128,8 +127,8 @@ and the double-precision operations, so a wide store or a double is not read as 
 | `wait_all_with_work` | a `DEPBAR` 0 after which no instruction up to the next step reads or writes a register of the newest group (the steps back to the previous commit or wait), on any path, while a path holds work of substance (as `wait_after_issue`: loads, stores, atomics, copies, barriers, arrivals): a wait for fewer groups would let that work overlap | 1 a wait | `wait_all_work` 1; quiet: `wait_all_reads`, `serialized` |
 
 The fixtures are the toolkit's own output (`examples/checker/serialized.cu`, `fenced.cu`, `mixed_shapes.cu`, `wait_all_work.cu`,
-`wait_all_reads.cu`, 13.5, `sm_90a`), saved under `tests/checker/fixtures/rules/<rule>/<kernel>/` and compared with a rebuild by
-`//:fixtures_regenerated`:
+`wait_all_reads.cu`, 13.5, `sm_90a`), laid out under `tests/checker/fixtures/rules/<rule>/<kernel>/` by
+`//:checker_fixtures_built`:
 
 - `serialized.cu`: eight groups of eight loop-carried accumulator registers flow into two blocks of eight steps behind a
   branch each thread decides for itself, the `wgmma.fence` before the branch. ptxas reports `C7519` (`C7520` under 13.0) and issues a wait for every
@@ -194,8 +193,8 @@ with no `at` for the whole function. THE CLEAN FORMS are flagged by none: a shif
 element size or a runtime stride), and the fast intrinsics (`MUFU.RCP`, `MUFU.SQRT`, `MUFU.EX2`, `MUFU.LG2`, `MUFU.SIN` with
 no slow path behind them: `__fdividef`, `sqrt.approx`, `rcp.approx`, `__expf`, `__logf`, `__sinf`).
 
-The fixtures are the toolkit's own output: `examples/checker/expansions/<kernel>.cu` (`sm_90a`, with line information), saved
-under `tests/checker/fixtures/rules/expansion_*/<kernel>/` and compared with a rebuild by `//:fixtures_regenerated`:
+The fixtures are the toolkit's own output: `examples/checker/expansions/<kernel>.cu` (`sm_90a`, with line information), laid out
+under `tests/checker/fixtures/rules/expansion_*/<kernel>/` by `//:checker_fixtures_built`:
 `int_division` (a division and a modulo, 2), `wide_integer` (a 64-bit division and multiply, 2), `float_division`,
 `double_division` (a division and a root on doubles), `float_sqrt`, `float_reciprocal`, `transcendental` (a sine, an
 exponential and a logarithm, 3) and `slow_call` (a `__noinline__` function) fire; `int_clean`, `wide_clean` and `float_clean`
@@ -227,7 +226,7 @@ A refusal undeclared (a count rule, its default 0); a project opts a finding in 
 the toolkit's own output, `examples/checker/regions/marked.cu` (a helper's lines the region `load`, the kernel's `store`: quiet) and
 `gaps.cu` (the kernel's lines after an `@region end`, 14 instructions on four lines, and a marker over a helper the kernel never
 calls: 15), saved under `tests/checker/fixtures/rules/region_marks/<kernel>/` with a copy of the source in `kernel.sources/` (a
-fixture's `<stem>.sources/` is its sources' root), compared with a rebuild by `//:fixtures_regenerated`; `//examples/checker:regions_check`
+fixture's `<stem>.sources/` is its sources' root), laid out by `//:checker_fixtures_built`; `//examples/checker:regions_check`
 is `gaps` checked in the build (`warpline_check(lines = ..., sources = ...)`), its findings declared at their sites.
 
 ## Rules over a profile and over a build's notices
