@@ -22,7 +22,7 @@
  },
  "members": [
   {
-   "cell": "carry-alt-k4-256x256-T65536",
+   "cell": "carry-alt-k4-256x256-T65536-s6276",
    "cell_s": 0.7285962979999994,
    "executor": "measure.provider:timed",
    "id": "m0",
