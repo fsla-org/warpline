@@ -103,7 +103,7 @@ reads a copy whose `EIATTR_REGCOUNT` says 254 (`runner.listable`): the attribute
 `model.INSTRUCTION_CLASSES` is the one opcode table: each class one unit or one kind of overhead (tensor, shared load, shared
 store, shared atomic, control, shuffle, global, pack, conversion unit, float, select/compare, integer/address), matched by opcode
 prefix, the first match winning. `model.instruction_class(opcode)` is an opcode's class (`other` for none; a uniform-datapath
-opcode, `UIADD3`, has its vector opcode's). It is public: a consumer that budgets instructions by class reads this table, and a
+opcode, `UIADD3`, has its vector opcode's). It is public: a consumer that counts instructions by class (the floor's `issue` stream) reads this table, and a
 loop's `class/<name>` figures are its classes ([the manifest](manifest.md#a-kernels-figures)).
 Hopper's `VIADD` (an integer add with a wide immediate) is `integer/address` and `VIMNMX` (integer min or max) is `select/compare`;
 the prefix `VIADD` also holds `VIADDMNMX`, the fused add and clamp.
