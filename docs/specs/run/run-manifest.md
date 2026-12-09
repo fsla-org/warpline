@@ -122,7 +122,7 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
     profiler's key (`instances/sass__inst_executed_per_opcode/IMAD`, `instances/sass__inst_executed_per_opcode_category/Load/Store`;
     `instances/launch__registers_per_thread/0` for a launch-wide metric printed as one instance), as the details page prints
     them with `--print-metric-instances details` ([the exports](../checker/profile.md#the-exports-ncupy)): the executed
-    instructions by opcode that an instruction budget by class is judged on. A key is the profiler's text, kept whole (a
+    instructions by opcode that the floor's instruction counts by class are judged on. A key is the profiler's text, kept whole (a
     `/` in it is part of the path's last name). One launch's, as the counters are.
   - `regions` (the checker's, with `--lines LISTING`, from the profile's source page, the binary's line info and its sources'
     markers): the profiler's per-instruction samples summed by the region the kernel marks each instruction in, a key a region in the

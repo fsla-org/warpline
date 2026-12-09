@@ -252,7 +252,7 @@ streams and the work each covers:
 | `issue.<class>` | the class's, one pipe's alone | |
 
 - A shared L2 quantity at footprint F is priced by the `l2.shared` row of the largest footprint at most F (a smaller
-  footprint reads no slower: the probes' rows show it). THE FOOTPRINT RULE BELOW THE SMALLEST ROW (T283): a footprint under
+  footprint reads no slower: the probes' rows show it). THE FOOTPRINT RULE BELOW THE SMALLEST ROW: a footprint under
   the table's smallest row's is priced by that smallest row, never refused: a table that small reads no slower than the
   smallest probed one, so its rate is still a lower bound. The primitive's `prices` states it, so no caller clamps. The rates depend on the pattern and the footprint: the own lines of
   each SM past L1 read slower than one table every SM shares.
@@ -318,7 +318,7 @@ situation's rate).
 `floor` prints the rates' source, the clock it is asked at, a phase a line, each overlap set, the chain, the device and the
 launch, the floor at any clock (each piece's two TERMS, C cycles and N nanoseconds, never one time: the chain's cycles over a
 clock in GHz are nanoseconds, so a piece of 1.19 million cycles and 126 microseconds at 1.04 GHz floors at the chain's
-1.14 milliseconds; the listing prints each piece's floor at its ends and the term that binds there, T283) and the crossover, which phases the
+1.14 milliseconds; the listing prints each piece's floor at its ends and the term that binds there) and the crossover, which phases the
 binding stream's family is busy in (IDLE where neither its own work nor a declared overlap is, nor a `serial`), each
 counted stream's expected count and band, and the metrics to profile with; `--json` gives the same.
 
@@ -332,7 +332,7 @@ library's planning pass passes its computed USAGE per resource, each tagged with
 `hbm.read` to `issue`, its key, `{warpgroups, chain}`, its amount), and gets back the COST and WHAT BINDS (`price`: each row's
 cycles and nanoseconds into the caller's arrays where given, the largest of every row's, of the SM's own streams' and of
 the device's, each with its binding row; or the first usage refused, `kNoRow`, a stream with no probe, or `kNoSituation`, a
-situation no point holds). THE COSTS ARE KINDS OF WORK TOO (T283): a card's measured COSTS (`rates.costs`: an operation's
+situation no point holds). THE COSTS ARE KINDS OF WORK TOO: a card's measured COSTS (`rates.costs`: an operation's
 cycles a 128 bytes, `shared.port` and `global.reduce` on the H100) are rows of two more streams, `kSharedPort` and
 `kGlobalReduce`, an SM's own, each row one point of rate 128 over its cycles bytes a cycle an SM on the table's SMs
 (`Rates.priced`: the facts' rows, then one row a cost), priced as any row is: `kUseSharedPort` (`Usage::op`) and

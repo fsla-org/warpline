@@ -9,7 +9,7 @@
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "ac274e9a8c2c5d23", "target": "docs/specs/checker/model.md#source-lines"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "900d80e8820c791c", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
-{"pinned_at": "25268e5c3657", "reviewed": true, "sha256": "466c52c6945d819b", "target": "docs/specs/checker/model.md#the-opcode-table"}
+{"pinned_at": "94137bf68372", "reviewed": true, "sha256": "5e5caedee1cb578e", "target": "docs/specs/checker/model.md#the-opcode-table"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/notices.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker/held_many.cu"}

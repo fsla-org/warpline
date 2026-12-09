@@ -38,7 +38,7 @@ during a light probe beside the probe's reading"):
   was 0.55 of the card's: the card ran at its lock and the counter undercounted (settled above). A SATURATED count's
   disagreement is the card's reading lagging a throttle, and is logged ([saturation](#saturation)).
 
-SETTLED (the 2026-12-02 recordings, T252's `record_card --report`; T300): at every one of the 8 locks the `mma.sync` count of 2
+SETTLED (the 2026-12-02 recordings, `record_card --report`): at every one of the 8 locks the `mma.sync` count of 2
 accumulators read 0.56 to 0.58 of NVML's clock while NVML read the lock (0.9 at 900, 1.5 at 1500): THE CARD RAN AT ITS LOCK AND THE
 CYCLE COUNTER UNDERCOUNTED. The probe's clock measurement of a light load is the fault: `settle_clock` (`probes/common/core.cuh`)
 takes a launch's clock from NVML where the counter's mean reads below `kUndercount` (0.8) of it, its rate a cycle the work a
