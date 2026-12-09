@@ -1,6 +1,7 @@
 load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
+load("//bazel/private:checker_fixtures.bzl", "checker_fixtures")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_floor_test", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel/private:session.bzl", "staged_file")
@@ -16,6 +17,8 @@ exports_files([".bazelrc", ".bazelversion", "MODULE.bazel", "MODULE.bazel.lock",
 
 #: a card's facts file, which the floor's tests on its runs read (`//tests/floor`)
 exports_files(glob(["warpline/facts/cards/*.json"]))
+
+exports_files([".githooks/pre-commit", ".githooks/pre-push", ".claude/hooks/rules.py"])
 
 #: THE HARDWARE FACTS (`warpline/facts/`, docs/specs/facts/hardware-facts.md), public and generic: the schema, the architectures' and the cards'
 #: facts and a card's measured rates, versioned files and their reader. It imports nothing of warpline: the floor, the
@@ -214,11 +217,12 @@ py_test(
 ) for test in glob(["tests/recorder/test_*.py"], exclude = ["tests/recorder/test_host.py"])]
 
 #: THE CHECKER'S TESTS (`tests/checker/`, docs/guides/checking.md): readers, the kernel model, the rules on their fixtures. The fixtures are text
-#: a vendor tool printed (`tests/checker/fixtures/`), so no test needs a GPU or the CUDA toolkit. They import the checker alone.
+#: a vendor tool printed: the example kernels' (`//:checker_fixtures_built`, from the build on the pinned toolkit) and the saved ones
+#: (`tests/checker/fixtures/`). No test needs a GPU. They import the checker alone.
 [py_test(
     name = "checker_" + test[len("tests/checker/"):-len(".py")],
     srcs = [test] + glob(["tests/__init__.py", "tests/checker/__init__.py"]),
-    data = glob(["tests/checker/fixtures/**"]),
+    data = glob(["tests/checker/fixtures/**"]) + [":checker_fixtures_built"],
     imports = ["tests"],
     main = test,
     deps = [":checker"],
@@ -596,143 +600,7 @@ warpline_check_test(
     runs = [":run_example.run.manifest.json"],
 )
 
-#: the kernels the three step rules (`step_serialized`, `accumulator_moved`, `wait_all_with_work`) are shown on, each with the rules whose
-#: fixture directory (`tests/checker/fixtures/rules/<rule>/<kernel>/`) holds its saved outputs
-_STEP_RULE_KERNELS = {
-    "serialized": ["step_serialized", "accumulator_moved", "wait_all_with_work"],
-    "fenced": ["step_serialized", "accumulator_moved"],
-    "mixed_shapes": ["step_serialized", "accumulator_moved"],
-    "wait_all_work": ["wait_all_with_work"],
-    "wait_all_reads": ["wait_all_with_work"],
-}
-
-#: the kernels the rule `load_behind_load` is shown on (`examples/checker/<kernel>.cu`), each with its fixture directory under
-#: `tests/checker/fixtures/rules/load_behind_load/`
-_LOAD_KERNELS = {
-    "loads_together": "together",
-    "loads_split": "split",
-}
-
-#: the kernels the rule `loop_held` is shown on (`examples/checker/<kernel>.cu`, compiled with line information), each with its fixture
-#: directory under `tests/checker/fixtures/rules/loop_held/`
-_HELD_KERNELS = {
-    "held_few": "few",
-    "held_many": "many",
-    "held_none": "none",
-}
-
-#: the kernels the rule `region_marks` is shown on (`examples/checker/regions/<fixture>.cu`, compiled with line information), each
-#: with its fixture directory under `tests/checker/fixtures/rules/region_marks/` and a copy of its source in `kernel.sources/`
-_REGION_KERNELS = ["marked", "gaps"]
-
-#: the kernels the compiler-expansion rules (`expansion_*`) are shown on (`examples/checker/expansions/<kernel>.cu`, compiled with line
-#: information), each with the rules whose fixture directory (`tests/checker/fixtures/rules/<rule>/<kernel>/`) holds its saved outputs
-_EXPANSION_KERNELS = {
-    "int_division": ["expansion_integer_division"],
-    "int_clean": ["expansion_integer_division"],
-    "wide_integer": ["expansion_wide_integer"],
-    "wide_clean": ["expansion_wide_integer"],
-    "float_division": ["expansion_float_division", "expansion_slow_call"],
-    "double_division": ["expansion_float_division", "expansion_float_sqrt"],
-    "float_sqrt": ["expansion_float_sqrt"],
-    "float_reciprocal": ["expansion_float_reciprocal"],
-    "transcendental": ["expansion_transcendental"],
-    "float_clean": ["expansion_float_division", "expansion_float_sqrt", "expansion_float_reciprocal", "expansion_transcendental"],
-    "slow_call": ["expansion_slow_call"],
-}
-
-#: THE EXAMPLE KERNELS' TESTS, on the pinned toolkit (`examples/`, MODULE.bazel's `cuda_tools`): the checker's kernels, compiled,
-#: reproduce the committed fixtures (a regenerated one that differs fails: the committed files are the contract), and the stamp
-#: example's build holds no clock read with both switches off. Neither needs a GPU or a CUDA install.
-py_test(
-    name = "fixtures_regenerated",
-    size = "medium",
-    srcs = ["tests/checker/fixtures_regenerated.py"],
-    args = [
-        "%s:$(rootpath //examples/checker:%s.%s):$(rootpath tests/checker/fixtures/%s/kernel.%s)" % (kind, kernel, ext, fixture, kind_ext)
-        for kernel, fixture, files in [
-            ("steps", "example", [("sass", "sass", "sass"), ("dot", "cfg.dot", "cfg.dot"), ("res", "res", "res"), ("names", "names", "names"), ("ptxas", "ptxas", "ptxas")]),
-            ("stages", "stages", [("sass", "sass", "sass"), ("dot", "cfg.dot", "cfg.dot"), ("res", "res", "res"), ("names", "names", "names"), ("ptxas", "ptxas", "ptxas")]),
-            ("collectives", "collectives", [("sass", "sass", "sass"), ("dot", "cfg.dot", "cfg.dot"), ("res", "res", "res"), ("names", "names", "names")]),
-            ("mma", "mma", [("sass", "sass", "sass"), ("dot", "cfg.dot", "cfg.dot"), ("res", "res", "res"), ("names", "names", "names")]),
-        ]
-        for kind, ext, kind_ext in files
-    ] + [
-        "%s:$(rootpath //examples/checker:%s.%s):$(rootpath tests/checker/fixtures/rules/%s/%s/kernel.%s)" % (kind, kernel, ext, rule, kernel, ext)
-        for kernel, rules in _STEP_RULE_KERNELS.items()
-        for rule in rules
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names")]
-    ] + [
-        "%s:$(rootpath //examples/checker:%s.%s):$(rootpath tests/checker/fixtures/rules/loop_held/%s/kernel.%s)" % (kind, kernel, ext, fixture, ext)
-        for kernel, fixture in _HELD_KERNELS.items()
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("lines", "lines")]
-    ] + [
-        "%s:$(rootpath //examples/checker:regions_%s.%s):$(rootpath tests/checker/fixtures/rules/region_marks/%s/kernel.%s)" % (kind, kernel, ext, kernel, ext)
-        for kernel in _REGION_KERNELS
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("lines", "lines")]
-    ] + [
-        "source:$(rootpath //examples/checker:regions/%s.cu):$(rootpath tests/checker/fixtures/rules/region_marks/%s/kernel.sources/%s.cu)" % (kernel, kernel, kernel)
-        for kernel in _REGION_KERNELS
-    ] + [
-        "%s:$(rootpath //examples/checker:%s.%s):$(rootpath tests/checker/fixtures/rules/load_behind_load/%s/kernel.%s)" % (kind, kernel, ext, fixture, ext)
-        for kernel, fixture in _LOAD_KERNELS.items()
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names")]
-    ] + [
-        "%s:$(rootpath //examples/checker:expansion_%s.%s):$(rootpath tests/checker/fixtures/rules/%s/%s/kernel.%s)" % (kind, kernel, ext, rule, kernel, ext)
-        for kernel, rules in _EXPANSION_KERNELS.items()
-        for rule in rules
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("lines", "lines")]
-    ] + [
-        #: the kernel read by its registers' life ranges and its inline frames (`tests/checker/test_ranges.py`); the inline
-        #: listing names its sources as the lines listing does, so it is compared as one
-        "%s:$(rootpath //examples/checker:ranges.%s):$(rootpath tests/checker/fixtures/ranges/kernel.%s)" % (kind, ext, ext)
-        for kind, ext in [("sass", "sass"), ("dot", "cfg.dot"), ("res", "res"), ("names", "names"), ("ptxas", "ptxas"),
-                          ("lines", "lines"), ("life", "life"), ("lines", "inline")]
-    ] + [
-        #: the launch bound the assembler discards (`launch_bound_discarded`)
-        "ptxas:$(rootpath //examples/checker:bound.ptxas):$(rootpath tests/checker/fixtures/notices/bound.log)",
-    ],
-    data = [
-        "//examples/checker:%s.%s" % (kernel, ext)
-        for kernel in ["steps", "stages", "collectives", "mma"]
-        for ext in ["sass", "cfg.dot", "res", "names"] + (["ptxas"] if kernel in ["steps", "stages"] else [])
-    ] + [
-        "//examples/checker:%s.%s" % (kernel, ext)
-        for kernel in _STEP_RULE_KERNELS
-        for ext in ["sass", "cfg.dot", "res", "names"]
-    ] + [
-        "//examples/checker:%s.%s" % (kernel, ext)
-        for kernel in _HELD_KERNELS
-        for ext in ["sass", "cfg.dot", "res", "names", "lines"]
-    ] + [
-        "//examples/checker:%s.%s" % (kernel, ext)
-        for kernel in _LOAD_KERNELS
-        for ext in ["sass", "cfg.dot", "res", "names"]
-    ] + [
-        "//examples/checker:regions_%s.%s" % (kernel, ext)
-        for kernel in _REGION_KERNELS
-        for ext in ["sass", "cfg.dot", "res", "names", "lines"]
-    ] + [
-        "//examples/checker:regions/%s.cu" % kernel
-        for kernel in _REGION_KERNELS
-    ] + [
-        "//examples/checker:expansion_%s.%s" % (kernel, ext)
-        for kernel in _EXPANSION_KERNELS
-        for ext in ["sass", "cfg.dot", "res", "names", "lines"]
-    ] + [
-        "//examples/checker:ranges.%s" % ext
-        for ext in ["sass", "cfg.dot", "res", "names", "ptxas", "lines", "life", "inline"]
-    ] + [
-        "//examples/checker:bound.ptxas",
-        "tests/checker/fixtures/notices/bound.log",
-    ] + glob(["tests/checker/fixtures/ranges/kernel.*"]) + glob(["tests/checker/fixtures/rules/load_behind_load/*/kernel.*"]) + glob(["tests/checker/fixtures/%s/kernel.*" % d for d in ["example", "stages", "collectives", "mma"]]) + glob(["tests/checker/fixtures/rules/loop_held/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/expansion_*/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/region_marks/*/kernel.*"]) + glob(["tests/checker/fixtures/rules/region_marks/*/kernel.sources/*"]) + [
-        "tests/checker/fixtures/rules/%s/%s/kernel.%s" % (rule, kernel, ext)
-        for kernel, rules in _STEP_RULE_KERNELS.items()
-        for rule in rules
-        for ext in ["sass", "cfg.dot", "res", "names"]
-    ],
-    main = "tests/checker/fixtures_regenerated.py",
-)
+checker_fixtures()
 
 #: THE CHECKER'S MANIFEST FROM THE GRAPH (`warpline_check`, `examples/checker/`): the manifest the build's first action wrote for each
 #: example kernel is the manifest of the committed fixtures, and the declarations that pass in the build refuse when they are
@@ -751,7 +619,7 @@ py_test(
     ] + [
         "//examples/checker:%s.declarations.json" % kernel
         for kernel in ["steps", "mma", "collectives"]
-    ] + glob(["tests/checker/fixtures/%s/kernel.*" % d for d in ["example", "mma", "collectives"]]),
+    ] + [":checker_fixtures_built"],
     main = "tests/checker/graph_manifest.py",
     deps = [":checker"],
 )

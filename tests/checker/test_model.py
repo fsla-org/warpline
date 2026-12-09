@@ -107,7 +107,7 @@ class ExampleModel(unittest.TestCase):
 
     def test_fields(self):
         k = self.kernel
-        self.assertEqual(k.demangled, "example::main(float*, unsigned int*, int, int)")
+        self.assertEqual(k.demangled, "example::main(float *, unsigned int *, int, int)")
         self.assertEqual((k.registers, k.stack_bytes, k.shared_bytes), (34, 0, 3088))
         self.assertEqual(len(k.instructions), 148)
         self.assertEqual(len(k.steps), 5)

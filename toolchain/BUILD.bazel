@@ -40,6 +40,8 @@ filegroup(
 #: checks are `//docs`, its stray files none (a package a workspace that depends on warpline loads cannot load a tracked tree)
 repo_checks(
     version = "//:.bazelversion",
+    hooks = "//:.githooks",
+    rules_hook = "//:.claude/hooks/rules.py",
     skip = ["ruff", "declarations", "rules", "docrefs", "stray_files", "results"],
     starlark = {
         "srcs": [":starlark"],
@@ -58,7 +60,7 @@ repo_checks(
         ":pinned_ncu",
         "//:checker_cli",
         "//:cli",
-        "//:fixtures_regenerated",
+        "//:checker_fixtures_built",
         "//:graph_manifest_test",
         "//:graph_shifted_test",
         "//:launch_set",
