@@ -360,7 +360,7 @@ class PricedSession(Run):
         card = self.tmp / "card.json"
         card.write_text(json.dumps(CARD))
         spec = self.tmp / "counters.spec.json"
-        spec.write_text(json.dumps({"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters",
+        spec.write_text(json.dumps({"format": session.FORMAT, "identity": "tests/sample@usage", "place": PLACE, "name": "counters",
                                     "binary": str(STUB), "command": [sys.executable, str(STUB), "task"], "profile": ["SourceCounters"],
                                     "lines": str(USAGE / "kernel.lines"), "source_root": str(USAGE), "launch": 0,
                                     "rates": str(card), "unit": {"name": "window", "count": 2}}))
@@ -395,7 +395,7 @@ class Cards(unittest.TestCase):
 
 class Spec(unittest.TestCase):
     def test_a_priced_session_collects_what_its_floor_reads(self):
-        doc = {"format": session.FORMAT, "kernel": "sample::usage_kernel", "place": PLACE, "name": "counters", "binary": "k.so",
+        doc = {"format": session.FORMAT, "identity": "tests/sample@usage", "place": PLACE, "name": "counters", "binary": "k.so",
                "command": ["true"], "profile": ["SourceCounters"], "rates": "h100-80gb-hbm3", "unit": {"name": "window", "count": 64}}
         spec = session.read_spec(json.dumps(doc))
         self.assertEqual(spec.unit, ("window", 64.0))

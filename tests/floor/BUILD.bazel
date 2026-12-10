@@ -9,10 +9,12 @@ load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//bazel/private:recording.bzl", "floor_recording")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
-#: the floor's synthetic inputs, which the `//tests` package's tests and run manifests read
+#: the floor's synthetic inputs, which the `//tests` package's tests and run manifests read: the run of `sample::tile()`, its counters
+#: and its source page (the conflicted cut of the profile rules' fixtures, its kernel `sample::tile()`)
 exports_files(
     [
         "tile.counters.csv",
+        "tile.source.csv",
         "tile.rates.json",
         "tile.work.json",
         "test_floor_fixtures.py",

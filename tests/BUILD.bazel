@@ -50,9 +50,16 @@ warpline_py_test(
     size = "medium",
     srcs = ["test_run_manifest.py"],
     data = [
+        "//tests/checker/fixtures:builds",
+        "//tests/checker/fixtures:exports",
         "//tests/checker/fixtures:profile_rules",
+        "//tests/checker/fixtures:regions",
         "//tests/checker/fixtures:stack_memory_spill",
+        "//tests/checker/fixtures:usage",
         "//tests/floor:tile.counters.csv",
+        "//tests/floor:tile.rates.json",
+        "//tests/floor:tile.source.csv",
+        "//tests/floor:tile.work.json",
     ],
     imports = ["."],
     main = "test_run_manifest.py",
@@ -169,7 +176,7 @@ warpline_py_test(
 )
 
 #: THE FLOOR IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#in-the-build-graph): the graph's stamped run of `sample::tile()` and a
-#: profiled one (its counters, `tests/floor/tile.counters.csv`) judged by the bound the floor of its work writes as a build
+#: profiled one (its counters, `tests/floor/tile.counters.csv`; its place read from the profile, what ran) judged by the bound the floor of its work writes as a build
 #: action: the work's file (`tests/floor/tile.work.json`) and its work function (`tests/tile_work.py`), at
 #: `tests/floor/tile.rates.json`
 run_manifest(
@@ -182,7 +189,6 @@ run_manifest(
 run_manifest(
     name = "run_manifest_profiled",
     out = "run_example.profiled.run.manifest.json",
-    place = "sample::tile()",
     profiles = ["//tests/floor:tile.counters.csv"],
 )
 
@@ -387,11 +393,11 @@ warpline_py_test(
 
 #: AN OVERLAP IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped sessions of one run (the
 #: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`: one
-#: kernel, its two builds at places that differ in the template argument their instruments are (the plain build's 0, the
-#: stamped one's 1). No GPU, no profiler.
+#: identity, the caller's own name, its two builds at places that differ in the template argument their instruments are (the
+#: plain build's 0, the stamped one's 1). No GPU, no profiler.
 stub_session(
     name = "plain",
-    kernel = "sample::tile_kernel",
+    identity = "tests/sample@tile",
     label_name = "plain",
     place = "sample::tile_kernel<0>(Params)",
     plain = True,
@@ -401,7 +407,7 @@ stub_session(
 
 stub_session(
     name = "coarse",
-    kernel = "sample::tile_kernel",
+    identity = "tests/sample@tile",
     label_name = "coarse",
     place = "sample::tile_kernel<1>(Params)",
     record = "//tests/recorder:run_example.record.json",
@@ -434,13 +440,12 @@ warpline_py_test(
 warpline_session(
     name = "profiled_example",
     entry = "//:cli",
-    kernel = "sample::tile_kernel",
+    identity = "tests/sample@tile",
     needs = [
         "sm_90a",
         "gpu_counters",
         "gpu_exclusive",
     ],
-    place = "sample::tile_kernel<0>(Params)",
     profile = ["SourceCounters"],
     rates = "//warpline/facts/cards:h100-80gb-hbm3.json",
     tags = [
@@ -493,14 +498,14 @@ warpline_py_test(
     tier = "integration",
 )
 
-#: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and the
-#: profile fixtures' source page) written by `run-manifest` as a build action, then judged by `warpline_compare_test` alone and by
-#: `warpline_check_test` with the kernel's saved tool outputs, against one declarations file. No GPU, no toolkit.
+#: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and its
+#: source page, `tests/floor/tile.source.csv`; its place read from the profile, what ran) written by `run-manifest` as a build action, then judged
+#: by `warpline_compare_test` alone and by `warpline_check_test` with the kernel's saved tool outputs, against one declarations file. No GPU,
+#: no toolkit.
 run_manifest(
     name = "run_manifest_example",
     out = "run_example.run.manifest.json",
-    place = "sample::tile()",
-    profiles = ["//tests/checker/fixtures:profile_rules/shared_wavefronts_excess/conflicted/source.csv"],
+    profiles = ["//tests/floor:tile.source.csv"],
     records = ["//tests/recorder:run_example.record.json"],
 )
 

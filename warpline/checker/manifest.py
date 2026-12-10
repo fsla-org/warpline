@@ -194,6 +194,26 @@ def match_profile(profile: Profile, kernels: list[Kernel]) -> Kernel | None:
     return found[0] if len(found) == 1 else None
 
 
+def run_place(texts: list[str], place: str | None) -> tuple[str, tuple[str, ...]]:
+    """A RUN'S PLACE IS WHAT RAN: the kernel a profile's exports `texts` are of, and the lines said. With no `place` given, the
+    profile's one kernel in the static manifest's form (`ncu.kernels_of`), refused where the profile holds several (naming
+    them: the caller names the one it wants) or none. With a `place`, the place given, where the profile's kernel is it
+    (`same_kernel`): a profile of one kernel that is not the place is refused by name, both names given; a profile of several
+    is read as ever, a kernel the place is not a place of its own."""
+    kernels = ncu.kernels_of(texts)
+    if not kernels:
+        raise ReaderError("the profile holds no kernel: no details page names a result, and no source page is given")
+    if place is None:
+        if len(kernels) > 1:
+            raise ReaderError(f"the profile holds {len(kernels)} kernels ({'; '.join(repr(k) for k in kernels)}): name the one "
+                              f"the run is of (--place)")
+        return kernels[0], (f"note: place: {kernels[0]!r}, the profile's one kernel",)
+    if len(kernels) == 1 and not same_kernel(kernels[0], place):
+        raise ReaderError(f"the place {place!r} is not the kernel the profile holds, {kernels[0]!r}: the run is of what ran "
+                          f"(name it, or give no place)")
+    return place, ()
+
+
 def _lowest(defaults: list[int | None]) -> int | None:
     """The strictest of several default allowances (null, accepted, is the loosest)."""
     counts = [d for d in defaults if d is not None]
@@ -275,9 +295,9 @@ def collect(kernels: list[Kernel], rules: dict[str, Rule], *, notices: list[noti
 
 
 def run_rules(profiles: list[Profile], place: str, profile_rules: dict[str, ProfileRule]) -> RunPart:
-    """A run manifest's rules: every profile rule on every profile. A profile of the kernel `place` (`same_kernel`; a lone
-    profile is paired whatever it is called) gives the rules at the place; any other profile gives a place of its own, under
-    the profiler's kernel name, said to match no place. A rule whose page a profile has not got is not run on it, and said;
+    """A run manifest's rules: every profile rule on every profile. A profile of the kernel `place` (`same_kernel`, whatever
+    the profile holds besides: a lone profile of another kernel is refused before, `run_place`) gives the rules at the place;
+    any other profile gives a place of its own, under the profiler's kernel name, said to match no place. A rule whose page a profile has not got is not run on it, and said;
     a rule over the details page's rule results is not run on a details page that carries none (a profile of metrics alone
     collected no section, so no rule of the profiler's ran: `Profile.has_rules`), and said. A site keeps its rule's `where`
     (an instruction's offset in the kernel, a profiler's rule name)."""
@@ -285,7 +305,7 @@ def run_rules(profiles: list[Profile], place: str, profile_rules: dict[str, Prof
     others: dict[str, dict[str, RuleFindings]] = {}
     said = []
     for profile in profiles:
-        matched = len(profiles) == 1 or same_kernel(profile.kernel, place)
+        matched = same_kernel(profile.kernel, place)
         where = place if matched else profile.kernel
         if not matched:
             said.append(f"note: the profile of {profile.kernel!r} matches no place ({place!r})")
@@ -312,7 +332,7 @@ _METRIC = re.compile(r"^[a-z0-9]+__[a-z0-9_]+(?:\.[a-z0-9_]+)*$")
 def run_counters(texts: list[str], place: str) -> tuple[dict[str, int | float] | None, dict[str, dict[str, int | float]] | None,
                                                  tuple[str, ...]]:
     """A run manifest's COUNTERS and INSTANCES: each raw metric the details pages among `texts` hold for the one launch of the
-    kernel `place` (`same_kernel`; the one kernel a page holds is paired whatever it is called), by name, an instanced
+    kernel `place` (`same_kernel`), by name, an instanced
     metric's its aggregate; each instanced raw metric's instances by the profiler's key (`ncu.details_instances`); and the
     lines said. None where no page holds a launch of it, or where the pages hold several (a run manifest's counters are one
     launch's: `one_launch` narrows the pages to the one a caller selects)."""
@@ -321,9 +341,7 @@ def run_counters(texts: list[str], place: str) -> tuple[dict[str, int | float] |
         if ncu.kind_of(text) != "details":
             continue
         found = ncu.details_values(text)
-        names = {ncu.kernel_key(k) for _, k, _, _ in found}
-        launches += [(metrics, instanced) for _, kernel, metrics, instanced in found
-                     if len(names) == 1 or same_kernel(kernel, place)]
+        launches += [(metrics, instanced) for _, kernel, metrics, instanced in found if same_kernel(kernel, place)]
     if len(launches) != 1:
         return None, None, ((f"note: counters not written: the profile holds {len(launches)} launches of {place!r} (a run "
                              f"manifest's counters are one launch's: profile one, or select one with --launch)",)
@@ -338,19 +356,19 @@ def _exact(v: float) -> int | float:
     return int(v) if float(v).is_integer() else v
 
 
-def one_launch(texts: list[str], place: str, launch: int) -> list[str]:
+def one_launch(texts: list[str], place: str | None, launch: int) -> list[str]:
     """THE LAUNCH SELECTED: the exports `texts` narrowed to the `launch`-th launch (0 the first) of the kernel `place` in the
-    details pages, in the order given and each page's own (the results the region captured, in the order they ran; a page
-    of one kernel is paired whatever it is called): its details rows alone of that kernel's (another kernel's are kept, a
+    details pages (`same_kernel`), in the order given and each page's own (the results the region captured, in the order they
+    ran): its details rows alone of that kernel's (another kernel's are kept, a
     place of its own), and of the kernel's source pages, given in the report's order, the launch's own. A launch the pages
     do not hold is refused; so are source pages of the kernel that are neither none nor one a launch (`warpline run`
-    exports one a result, `source.<I>.csv`)."""
+    exports one a result, `source.<I>.csv`). With no `place`, the profile's one kernel (`run_place`)."""
+    if place is None:
+        place = run_place(texts, None)[0]
     found = []
     for t, text in enumerate(texts):
         if ncu.kind_of(text) == "details":
-            results = ncu.details_results(text)
-            names = {ncu.kernel_key(k) for _, k in results}
-            found += [(t, rid, kernel) for rid, kernel in results if len(names) == 1 or same_kernel(kernel, place)]
+            found += [(t, rid, kernel) for rid, kernel in ncu.details_results(text) if same_kernel(kernel, place)]
     if not 0 <= launch < len(found):
         held = f" (0 to {len(found) - 1})" if found else ""
         raise ReaderError(f"--launch {launch}: the profile's details pages hold {len(found)} launch(es) of {place!r}{held}")

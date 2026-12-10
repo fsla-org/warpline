@@ -197,10 +197,13 @@ class Collecting(Run):
         (place,) = manifest.loads((self.out / "run.manifest.json").read_text()).places
         self.assertEqual(place.figures["counters"], {"dram__bytes_read.sum": 200})
         self.assertEqual(place.rules["shared_wavefronts_excess"].count, 0)
-        code, _, err = call(["run", "--profile", "SourceCounters", "--launch", "0", "-o", str(self.tmp / "other"),
-                             *self.task()])
-        self.assertEqual(code, 2)
-        self.assertIn("--launch selects a launch of the kernel --place names", err)
+        #: no place: the launch of the profile's one kernel, what ran
+        code, _, err = call(["run", "--profile", "SourceCounters,dram__bytes_read.sum", "--launch", "0",
+                             "-o", str(self.tmp / "other"), *self.task()])
+        self.assertEqual(code, 0, err)
+        (place,) = manifest.loads((self.tmp / "other" / "run.manifest.json").read_text()).places
+        self.assertEqual((place.place, place.figures["counters"]), ("void sample::tile_kernel<0>(Params)",
+                                                                    {"dram__bytes_read.sum": 100}))
 
     def test_without_the_source_section_no_source_page_is_exported_and_its_rule_is_said_not_run(self):
         code, _, err = call(["run", "--profile", "SpeedOfLight", "--place", PLACE, "-o", str(self.out), *self.task()])
@@ -218,10 +221,17 @@ class Collecting(Run):
         (place, *_) = manifest.loads((self.out / "run.manifest.json").read_text()).places
         self.assertEqual({k: v["samples"] for k, v in place.figures["regions"].items()},
                          {"fold": 50, "load": 40, "store": 20, "other": 16})
-        code, _, err = call(["run", "--profile", "SourceCounters",
-                             "--lines", str(fixtures / "kernel.lines"), "-o", str(self.tmp / "r2"), *self.task()])
+        #: no place, and a profile of two kernels: the files are collected, no run manifest is written, and the kernels named
+        code, out, err = call(["run", "--profile", "SourceCounters", "--lines", str(fixtures / "kernel.lines"),
+                               "--source-root", str(fixtures), "-o", str(self.tmp / "r2"), *self.task()])
+        self.assertEqual(code, 0, err)
+        self.assertFalse((self.tmp / "r2" / "run.manifest.json").exists())
+        self.assertIn("no run manifest written: the profile holds 2 kernels ('void sample::tile_kernel<0>(Params)'; "
+                      "'void sample::edge_kernel<0, 1>(Params)'): name the one the run is of (--place)", out)
+        code, _, err = call(["run", "--stamps", "--lines", str(fixtures / "kernel.lines"), "-o", str(self.tmp / "r3"),
+                             *self.task()])
         self.assertEqual(code, 2)
-        self.assertIn("give --profile and --place", err)
+        self.assertIn("--lines groups the profile's samples into the run manifest's regions: give --profile", err)
 
     def test_stamped_and_profiled_in_one_run(self):
         code, _, err = call(["run", "--stamps", "--profile", "SourceCounters", "--place", PLACE, "-o", str(self.out),
@@ -231,11 +241,31 @@ class Collecting(Run):
         self.assertEqual(place.figures["window"]["period"], 1000)
         self.assertEqual(place.rules["shared_wavefronts_excess"].count, 98304)
 
-    def test_without_a_place_the_files_are_collected_and_no_manifest_is_written(self):
+    def test_a_stamped_run_nothing_names_is_collected_and_no_manifest_is_written(self):
         code, out, err = call(["run", "--stamps", "-o", str(self.out), *self.task("--record", self.record("a"), "a")])
         self.assertEqual(code, 0, err)
         self.assertFalse((self.out / "run.manifest.json").exists())
+        self.assertIn("no run manifest written: a record does not name its kernel", out)
         self.assertIn(f"warpline run-manifest --record {self.out.resolve() / 'records' / 'a.record.json'} --place NAME", out)
+
+    def test_a_stamped_run_whose_conditions_name_its_kernel_is_at_that_kernel(self):
+        """The task (a harness) writes the run's conditions (`WARPLINE_CONDITIONS`) naming the launched kernel: the run
+        manifest is of it, and says so."""
+        code, _, err = call(["run", "--stamps", "-o", str(self.out),
+                             *self.task("--record", self.record("a"), "a", "--kernel", PLACE)])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads((self.out / "conditions.json").read_text())["kernel"], PLACE)
+        m = manifest.loads((self.out / "run.manifest.json").read_text())
+        self.assertEqual([p.place for p in m.places], [PLACE])
+        self.assertIn(f"note: place: {PLACE!r}, the kernel the run's conditions name", m.said)
+
+    def test_a_profiled_run_with_no_place_is_at_the_profiles_one_kernel(self):
+        os.environ["STUB_NCU_DETAILS"] = str(PROFILES / "profiler_verdicts" / "informational" / "details.csv")
+        code, _, err = call(["run", "--profile", "SourceCounters", "-o", str(self.out), *self.task()])
+        self.assertEqual(code, 0, err)
+        (place,) = manifest.loads((self.out / "run.manifest.json").read_text()).places
+        self.assertEqual((place.place, place.rules["shared_wavefronts_excess"].count),
+                         ("void sample::tile_kernel<0>(Params)", 98304))
 
     def test_a_compressed_report_is_the_report_nsight_compute_2026_writes(self):
         os.environ["STUB_NCU_SUFFIX"] = ".ncu-repz"

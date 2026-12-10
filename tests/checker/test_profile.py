@@ -263,9 +263,18 @@ class Refusals(unittest.TestCase):
         self.assertIs(collection.match_profile(ncu.Profile("void sample::tile()"), [k]), k)
         self.assertIs(collection.match_profile(ncu.Profile("void sample::tile(float*)"), [k]), k)
         self.assertTrue(collection.same_kernel("void sample::tile_kernel<0>(Params)", TILE))
-        made = run_manifest([p], "sample::tile()")                     # one profile: paired with the place whatever its name
-        self.assertEqual([(q.place, q.kernel) for q in made.places], [("sample::tile()", True)])
-        self.assertTrue(made.said[0].startswith("note: profile rule profiler_verdicts not run"))
+        #: one profile of another kernel is never paired with the place: the run is refused by name before (`run_place`), and
+        #: its rules, read anyway, are a place of its own
+        with self.assertRaisesRegex(collection.ReaderError, r"the place 'sample::tile\(\)' is not the kernel the profile holds, "
+                                                            r"'void sample::tile_kernel<0>\(Params\)'"):
+            collection.run_place(texts("shared_wavefronts_excess", "conflicted"), "sample::tile()")
+        made = run_manifest([p], "sample::tile()")
+        self.assertEqual([(q.place, q.kernel) for q in made.places],
+                         [("sample::tile()", True), ("void sample::tile_kernel<0>(Params)", False)])
+        self.assertEqual(made.places[0].rules, {})
+        self.assertEqual(collection.run_place(texts("shared_wavefronts_excess", "conflicted"), None),
+                         ("void sample::tile_kernel<0>(Params)",
+                          ("note: place: 'void sample::tile_kernel<0>(Params)', the profile's one kernel",)))
 
     def test_a_profile_of_another_kernel_is_a_place_of_its_own_and_said(self):
         made = run_manifest(profiles("profiler_verdicts", "fired"))   # the page holds two kernels

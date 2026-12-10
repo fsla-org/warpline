@@ -18,10 +18,10 @@ one JSON file a run of a kernel that holds them, in the same family as the stati
 [checkers](../checker/manifest.md#the-checkers-in-the-declarations). It is the one form a consumer keeps of what warpline learned
 from a run, whether the run was stamped, profiled or both.
 
-    python -m warpline run --stamps --profile SourceCounters --place NAME -o DIR -- ./task   # a run made and written: DIR/run.manifest.json
-    python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--binary FILE]
+    python -m warpline run --stamps --profile SourceCounters -o DIR -- ./task   # a run made and written: DIR/run.manifest.json
+    python -m warpline run-manifest [--record R]... [--profile CSV]... [--place NAME] [--launch I] [--binary FILE]
         [--lines LISTING [--source-root DIR]] [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] -o run.manifest.json
-    python -m warpline run-manifest ... --place NAME --text          # every field, a line each, then the lines said
+    python -m warpline run-manifest ... --text                      # every field, a line each, then the lines said
     python -m warpline compare run.manifest.json --declare declarations.json
     python -m warpline check <binary> --declare declarations.json --run run.manifest.json   # the binary and its run, judged as one
 
@@ -33,10 +33,31 @@ other way.
   a detail each, read together as `summary A B C` reads them ([summary](../../guides/commands.md)).
 - `--profile CSV` (the checker's): a Nsight Compute export, the details page or the source page ([the exports](../checker/profile.md#the-exports-ncupy));
   repeat it for both.
-- `--place NAME`: the kernel the run is of. A record does not name its kernel, so the caller gives it: the static manifest's
-  `place`, the demangled kernel name (`sample::tile()`). A profile's kernel is matched to it by the name before the parameter
-  list (`warpline.checker.manifest.same_kernel`, the rule a profile is matched to a binary's kernel by); a lone profile is paired
-  with the place whatever it is called, and a profile of another kernel is a place of its own, said to match no place.
+- `--place NAME`: the kernel the run is of, the static manifest's `place`, the demangled kernel name (`sample::tile()`). A RUN'S
+  PLACE IS WHAT RAN (`warpline.cli.run_place`), so the flag is needed only where what ran does not name one kernel:
+  - a profile of ONE kernel and no `--place`: the place is that kernel's name in the static manifest's form
+    (`warpline.checker.ncu.static_place`: `c++filt`'s, so a run manifest and the static manifest of one binary name one place),
+    and a line of `said` says so (`note: place: 'void sample::tile_kernel<0>(Params)', the profile's one kernel`). The
+    profiler's casts before template arguments are written as `c++filt` writes the literals (`(int)900` as `900`, `(unsigned
+    int)2` as `2u`, `(bool)1` as `true`) and its `void ` is dropped from a function that is no template's instance
+    (`sample::tile()`); a source page's spelling is taken where the profile has one, its casts naming each argument's type.
+    Two spellings differ from `c++filt`'s, being what the profiler left out: a bool template argument on a details page alone
+    (`two_roles<1, 1>`, where `c++filt` writes `two_roles<true, true>`) and the namespaces Nsight Compute 2026 leaves off on
+    some pages. There the name is the profiler's, and `same_kernel` stays the join of a profile and a kernel: give `--place`
+    to name the static manifest's place;
+  - a profile of SEVERAL kernels and no `--place`: refused, naming them (`the profile holds 2 kernels (...): name the one the
+    run is of (--place)`);
+  - a `--place` given: a profile's kernel is matched to it by the name before the parameter list
+    (`warpline.checker.manifest.same_kernel`, the rule a profile is matched to a binary's kernel by); a profile of ONE kernel
+    is paired with the place ONLY where it is the place's kernel, and where it is not the run is refused by name, both names
+    given (`the place 'sample::tile()' is not the kernel the profile holds, 'void sample::tile_kernel<0>(Params)'`): every
+    reader of the profile pairs by that rule alone (the rules, the counters, a launch, the regions, the floor's usage), so a
+    profile of another kernel is never labelled with the place. In a profile of several, a kernel that is not the place is a
+    place of its own, said to match no place;
+  - records alone (a stamped-only run): a record does not name its kernel, so the place is `--place`, else the `kernel` the
+    run's conditions name (`warpline run`'s and a session's: the launched kernel's name a harness wrote into
+    `WARPLINE_CONDITIONS`, [the run layer](../../guides/run-layer.md)), else a session's identity, said; `run-manifest` of
+    records alone with none of them is refused.
 - `--launch I`: the kernel's I-th launch in the profile, 0 the first ([one launch](#one-launch)).
 - `--binary FILE`: the binary the kernel ran from (the library, program or cubin whose instructions the profile's pages list):
   the manifest's BUILD (`build`, below), the sha256 of its bytes.
@@ -184,8 +205,8 @@ A profile holds every launch its regions captured: a task that warms a kernel up
 variants that launch the same kernel profiles it several times, and its details page holds a result a launch. Then the
 manifest's counters are not written (a line of `said`), and `--launch I` selects one:
 
-- the launches of the place are the details pages' results of its kernel (`same_kernel`; a page of one kernel is paired
-  whatever it is called), counted from 0 in the order the pages are given and each page's own: the order the regions
+- the launches of the place are the details pages' results of its kernel (`same_kernel`; with no `--place`, the profile's
+  one kernel), counted from 0 in the order the pages are given and each page's own: the order the regions
   captured them. A launch the pages do not hold is refused (`--launch 2: the profile's details pages hold 2 launch(es) of
   'sample::tile()' (0 to 1)`).
 - the details pages are read with that result's rows alone of the kernel's (`warpline.checker.manifest.one_launch`,
@@ -197,7 +218,7 @@ manifest's counters are not written (a line of `said`), and `--launch I` selects
 - `--launch` is refused without `--profile`: a record is one launch's already.
 
 So a task makes ONE run and every launch it profiled has its manifest: `run-manifest --profile DIR/details.csv --profile
-DIR/source.<I>.csv... --place K --launch I` a launch, beside the launch's record (`--record DIR/records/<name>.record.json`).
+DIR/source.<I>.csv... --launch I` a launch, beside the launch's record (`--record DIR/records/<name>.record.json`).
 Without the flag, a profile of one launch of the kernel reads as before, and a profile of several writes its rules over all of
 them and no counters.
 
@@ -259,4 +280,11 @@ against `tests/run_manifest.declarations.json`.
 
 ## Why
 
-No why is stated beyond the what.
+Blake (2026-12-10), on a run's kernel being declared by the caller (`--place`, a session's `place`) where the profile names
+what ran: "why is that needed to be declared up front vs just reading what was done at runtime?"
+
+Blake (2026-12-10), on a session's name being a kernel's (its `kernel`): "and why does the warpline session name to be couple dot
+a kernel. why cant it just be the cell name"
+
+Blake (2026-12-10), shown the two jobs separated -- a session's identity whatever the caller passes, a run's place read from
+what ran: "ok".

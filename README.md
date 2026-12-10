@@ -26,10 +26,10 @@ rule](docs/guides/writing-a-rule.md), [the manifest and its checkers](docs/specs
 
 What a run of a kernel showed, stamped, profiled or both, is kept as one file and judged by the same checkers. The RUN
 LAYER makes it from a run of your task ([the run layer](docs/guides/run-layer.md)): `python -m warpline run --stamps --profile
-SourceCounters --place 'ns::kernel()' -o DIR -- ./task` runs the command once, under Nsight Compute where profiled, collects
-the records it wrote and the profiler's exports into DIR and writes `DIR/run.manifest.json`; the readers run nothing, the
-runner does. From files made any other way: `python -m warpline run-manifest --record <record> --profile <csv> --place
-'ns::kernel()' -o run.manifest.json`. Then `python -m warpline compare run.manifest.json --declare <file>` or `check <binary>
+SourceCounters -o DIR -- ./task` runs the command once, under Nsight Compute where profiled, collects the records it wrote and
+the profiler's exports into DIR and writes `DIR/run.manifest.json`, of the kernel that ran (the profile's one kernel; `--place
+'ns::kernel()'` names one where it holds several); the readers run nothing, the runner does. From files made any other way:
+`python -m warpline run-manifest --record <record> --profile <csv> -o run.manifest.json`. Then `python -m warpline compare run.manifest.json --declare <file>` or `check <binary>
 --declare <file> --run run.manifest.json` ([the run manifest](docs/specs/run/run-manifest.md)).
 
 A kernel's FLOOR is its lower bound on a card: its WORK, the design's model of a CTA as a black box (what crosses it at each

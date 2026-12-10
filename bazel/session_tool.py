@@ -1,11 +1,11 @@
 """A SESSION'S TOOL (`warpline_session`, bazel/private/session.bzl): run by fsla-devtools' instrument in its tree, the entry's
 runfiles laid out at their runfiles paths (the tree's root their runfiles directory). It writes the session's spec
-(`warpline-session/4`), its binary the entry's own compiled module (`warpline.session.entry_binary`: the one the entry binds
+(`warpline-session/5`), its binary the entry's own compiled module (`warpline.session.entry_binary`: the one the entry binds
 its worker to load from inside its bundle, the file the kernel runs from), whose command is fsla-devtools' reps runner over the entry (`python -m fsla_devtools.timing.reps`: set
 up, warmed, each rep's reset, prepare and flush, the reps inside the profiler's region, the entry's collect), runs `warpline
 session` on it into `DIR` (the session's directory, the instrument's kept one), and writes the session's record as its JSON.
 
-    session_tool.py --kernel K --place P --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]]
+    session_tool.py --identity I [--place P] --name N [--plain] [--stamps] [--profile SPEC]... [--lines F [--source-root D]]
                     [--launch I] --reps R [--warmup W] [--flush] [--clock-mhz M] [--rates CARD [--unit NAME=COUNT]]
                     --entry DESCRIPTION [--cell NAME] --dir DIR --json OUT
 """
@@ -37,8 +37,10 @@ def profiler_home(tree: Path) -> str | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--kernel", required=True, help="the kernel: one name for every build of it an overlap composes")
-    ap.add_argument("--place", required=True, help="this build's name as the profiler prints it (`run --place`)")
+    ap.add_argument("--identity", required=True,
+                    help="the session's identity: the caller's own name for what its sessions are of, one for every build an "
+                         "overlap composes, never read as a kernel's name")
+    ap.add_argument("--place", help="the kernel the run is of, where the profile holds several (`run --place`); default: what ran")
     ap.add_argument("--name", required=True)
     ap.add_argument("--plain", action="store_true")
     ap.add_argument("--stamps", action="store_true")
@@ -72,8 +74,10 @@ def main() -> int:
     conditions = {"warmup": a.warmup, "cache": "l2 flushed before each rep" if a.flush else
                   ("the profiler's own (all caches, each pass)" if a.profile else "as the previous rep left it"),
                   "clock_mhz": a.clock_mhz}
-    spec = {"format": session.FORMAT, "kernel": a.kernel, "place": a.place, "binary": str(binary.absolute()), "name": a.name,
+    spec = {"format": session.FORMAT, "identity": a.identity, "binary": str(binary.absolute()), "name": a.name,
             "plain": a.plain, "stamps": a.stamps, "profile": a.profile, "command": command, "reps": a.reps, "conditions": conditions}
+    if a.place:
+        spec["place"] = a.place
     if a.lines:
         spec |= {"lines": a.lines} | ({"source_root": a.source_root} if a.source_root else {})
     if a.launch is not None:

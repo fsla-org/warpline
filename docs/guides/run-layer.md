@@ -76,18 +76,22 @@ rec.write_to_run("tile");                                   // DIR/records/tile.
 ```
 
 `examples/two_roles.cu` is a whole program built so; outside the runner it writes the record to the path it is given. One such
-program serves both runs: `warpline run --profile SourceCounters --place <plain variant> ...` takes the region's samples and
-writes no record (`write_to_run` does nothing without `--stamps`); `warpline run --stamps --place <stamped variant> ...` takes the
-record and its twin and profiles nothing.
+program serves both runs: `warpline run --profile SourceCounters ...` takes the region's samples, its run manifest at the
+kernel the profile holds, and writes no record (`write_to_run` does nothing without `--stamps`); `warpline run --stamps --place
+<stamped variant> ...` takes the record and its twin and profiles nothing (a record does not name its kernel: the place is given,
+or the run's conditions name it, below).
 
 THE CONTRACT, for a task that is not C++: the runner gives a stamped run's task the variable `WARPLINE_RECORD_DIR`, a directory
 it writes each record into as `<name>.record.json` ([the format](../specs/record/format.md), its `twin` timed by the task beside it); and a profiled run captures what the task launches
 between the CUDA runtime's `cudaProfilerStart` and `cudaProfilerStop`. Any task that does those two things is run as this one
-is. warpline has no Python host piece: its Python reads records and exports.
+is. A task may also write the CONDITIONS it ran under to the file the runner names in `WARPLINE_CONDITIONS` (`DIR/conditions.json`,
+one JSON object: a harness's reps, warm-up, flush); its `kernel`, where it writes one, is THE LAUNCHED KERNEL'S NAME as the task
+learned it at run time (the static manifest's form, the demangled name), the place of a run no profile names
+(`warpline.run.conditions`). warpline has no Python host piece: its Python reads records and exports.
 
 ## The runner
 
-    warpline run [--stamps] [--profile SPEC]... [--place NAME [--launch I]] -o DIR -- <command> [<argument>...]
+    warpline run [--stamps] [--profile SPEC]... [--place NAME] [--launch I] -o DIR -- <command> [<argument>...]
 
 - `--stamps` (the recorder's): the task is told where its records go (`WARPLINE_RECORD_DIR=DIR/records`), and after it every
   `DIR/records/*.record.json` is collected, each loaded; several are read together, in the order of their names, as
@@ -106,13 +110,15 @@ is. warpline has no Python host piece: its Python reads records and exports.
   `@nsight_compute` by its archive's digest: `ncu` at the root, `@nsight_compute//:ncu`), so a run names one Nsight Compute
   version; `CUDA_HOME` set to the root of that repository runs it. The repository is this module's own, so a workspace that
   depends on warpline resolves the profiler from warpline's repository and declares none.
-- `--lines LISTING`, with `--source-root DIR` (the checker's, with `--profile` and `--place`): the profile's samples
+- `--lines LISTING`, with `--source-root DIR` (the checker's, with `--profile`): the profile's samples
   grouped into the kernel's regions -- the `@region` markers of its sources -- and written into the run manifest as `figures/regions` ([below](#the-breakdown-the-profilers-samples-in-the-kernels-regions)).
-- `--place NAME`: the kernel the run is of, as `run-manifest` takes it. With it the run manifest is written to
-  `DIR/run.manifest.json` from the collected files by `run-manifest`'s code (the same bytes as `run-manifest` on those files,
-  with the profiler's version said after the profile's lines); without it the files are collected and the `run-manifest`
-  command that writes it is printed. `--launch I` (with `--place`): the manifest is of the kernel's I-th launch in the profile,
-  as `run-manifest --launch` reads it ([one launch](../specs/run/run-manifest.md#one-launch)). A task that launches several kernels, or one
+- THE RUN MANIFEST is written to `DIR/run.manifest.json` from the collected files by `run-manifest`'s code (the same bytes as
+  `run-manifest` on those files, with the profiler's version said after the profile's lines), of THE KERNEL THAT RAN
+  ([the run manifest](../specs/run/run-manifest.md)): the profile's one kernel, else the `kernel` the run's conditions name.
+  `--place NAME` (as `run-manifest` takes it) names it where the profile holds several, and is held to a profile of one kernel
+  (refused by name where it is another); where nothing names one kernel (records alone and no conditions' `kernel`, or a
+  profile of several and no place) the files are collected, the reason is said, and the `run-manifest` command that writes it
+  is printed. `--launch I`: the manifest is of the kernel's I-th launch in the profile, as `run-manifest --launch` reads it ([one launch](../specs/run/run-manifest.md#one-launch)). A task that launches several kernels, or one
   kernel from several variants, makes one run and its manifests are `run-manifest` over its directory's files, one a launch.
 - `-o DIR`: the run's directory, made; one that exists and holds anything is refused, so nothing of another run is collected.
 - `--`, then the command and its arguments, given to the task untouched. The command is the task's own; it runs in the
@@ -136,9 +142,15 @@ the plain kernel's, from a run without `--profile`, and the breakdown from the p
 
 A SESSION is ONE build of a kernel run under ONE setting of the instruments -- plain or stamped, profiled or not -- its call
 `reps` times back to back, everything its instruments yield collected with the CONDITIONS it ran under. The spec
-(`warpline-session/4`, `warpline/session.py`) names THE KERNEL (`kernel`: one name for every build of it an overlap composes,
-whatever instruments are compiled into each: the caller's words, never read as a profiler's name) apart from THIS BUILD (`place`:
-its name as the profiler prints it, as `--place` takes it, the place its run manifest is of) and THE BINARY it runs the kernel from
+(`warpline-session/5`, `warpline/session.py`) names ITS IDENTITY (`identity`: the caller's own name for what its sessions are of,
+any text -- a kernel's package and a cell, `csrc/fsla/src/carry@carry-alt-k4-256x256-T65536-s6276` -- one for every build an
+overlap composes, whatever instruments are compiled into each, never read as a kernel's name). Its run manifest's PLACE IS WHAT
+RAN (`warpline.cli.run_place`, [the run manifest](../specs/run/run-manifest.md)): the profile's one kernel, in the static
+manifest's form; with no profile, the `kernel` the run's conditions name (a harness that learned the launched kernel's name
+writes it to `WARPLINE_CONDITIONS`), else the identity, and a line of `said` says the place is the caller's identity because
+nothing named the kernel. `place` (as `--place` takes it) names the kernel only where the profile holds several, and is held to
+what ran. A `warpline-session/4` spec (the identity under the key `kernel`, its `place` required) is read as its `/5` equal. The
+spec names THE BINARY it runs the kernel from
 (`binary`: the library, program or cubin whose instructions the profiler's pages list; the session records THE BUILD, the sha256
 of its bytes, in every file it writes, and refuses a `lines` listing of another build before it runs), the session's `name`, its `command`
 (the user's, running the build; told its repetitions by `WARPLINE_REPS`), its instruments (`stamps`, `profile` with the specs `run
@@ -148,20 +160,21 @@ card's best rates, [the floor](../specs/floor/floor.md#the-runs-floor), and its 
 `warpline.floor.run_metrics`) and the unit of work its instructions are counted a (`unit`, `{"name": "window", "count": 64}`), and
 `conditions` (what the caller ran the reps under: an L2 flush, a clock, a warm-up; recorded, never interpreted).
 
-    {"format": "warpline-session/4", "kernel": "k", "place": "void k<0>(Args)", "binary": "lib/k.so", "name": "plain_counters",
+    {"format": "warpline-session/5", "identity": "csrc/k@cell-64", "binary": "lib/k.so", "name": "plain_counters",
      "plain": true, "reps": 30, "command": ["./task"], "profile": ["SourceCounters,PmSampling"], "lines": "k.lines", "source_root": ".",
      "launch": 0, "conditions": {"cache": "the profiler's own"}}
 
 The session is one run (the runner above) into `DIR`, with its run manifest (of the launch `launch` names, where the profile holds
 several, and of the build: `build`, [the run manifest](../specs/run/run-manifest.md)); a profile that collected a sampling section
 (`PmSampling`) also exports each launch's raw page there (`raw.<I>.csv`), and a stamped task writes a record a rep.
-`DIR/session.json` (`warpline-session-dir/3`) is the session's record of itself: its kernel, place, build, name, reps,
-instruments, conditions, and its records and raw pages by their paths. A failed run fails the session. A `warpline-session-dir/2`
-directory, written before sessions named their build, is read as one of none: a reader says `no build digest recorded`.
+`DIR/session.json` (`warpline-session-dir/4`) is the session's record of itself: its identity, THE PLACE ITS RUN WAS OF (what
+ran), build, name, reps, instruments, conditions (the spec's, and the run's own where its task wrote them), and its records and
+raw pages by their paths. A failed run fails the session. A `warpline-session-dir/3` directory is read with its `kernel` as its
+identity; a `/2` one, written before sessions named their build, also as one of none: a reader says `no build digest recorded`.
 
 A SESSION PRINTS ITS SUMMARY when it finishes, whatever its instruments, and writes it as `DIR/summary.txt` (`session.summary`):
-its kernel, its binary's build on the second line (`binary: sha256 <its first 12 hex digits>`, so a copied directory says what it
-is of), its build's place, its reps and instruments and the conditions it ran under (the SM clock, locked or the card's own;
+its identity, its binary's build on the second line (`binary: sha256 <its first 12 hex digits>`, so a copied directory says what it
+is of), the place that ran (`ran: ...`), its reps and instruments and the conditions it ran under (the SM clock, locked or the card's own;
 the cache; what else the caller recorded); then a section for each thing it has, each computed by the code that computes it
 elsewhere, and none for what it has not got. From its stamp records (the recorder's, `SESSION_SUMMARY`): the launch's cycles,
 nanoseconds and clock, the median over its records (`launch_of`), its segments, and each role's phases at their place in a
@@ -170,14 +183,15 @@ length (`variants.launch_us`, the variant set's). From its counters priced at it
 own clock, the binding stream and each region's instructions and floor (`floor.run_report`, what `floor --run` prints with no
 time). In the build graph the summary is the action's output, so a build that runs the session shows it.
 
-An OVERLAP composes sessions of one kernel -- one `kernel`, its builds at their own places -- into one view: the recorder's
-variant set built from them (`DIR/set.manifest.json`, a variant a session; exactly one plain) and read by the recorder ([the
+An OVERLAP composes sessions of one identity -- the caller's own name, its builds at their own places -- into one view: the
+recorder's variant set built from them (`DIR/set.manifest.json`, a variant a session, its `kernel` the identity; exactly one plain) and read by the recorder ([the
 variant set](../specs/record/sampling.md)): each session's launch against the plain one's (the promise), the stamped sessions that
 keep it merged where their records merge, and the segment overlay -- every kept session's samples folded over its own segments,
-beside every record's phases (`set.txt`, `set.json`) -- with every session's conditions and place beside it (`DIR/sessions.json`).
-Builds of one kernel that differ in how they are instrumented are one `kernel` at different places (a kernel whose stamp level is
-a template argument: `k<0>` plain, `k<1>` coarse-stamped), and compose; sessions of more than one `kernel` are refused, whatever
-their places. An overlap's sessions are ONE BUILD: its plain and stamped sessions are ARMS of one binary (the stamp level a
+beside every record's phases (`set.txt`, `set.json`) -- with the identity and every session's conditions and place beside it
+(`DIR/sessions.json`: each session's place the one its run was of, what ran). Builds of one kernel that differ in how they are
+instrumented are three compiled names at one identity (a kernel whose stamp level is a template argument: `k<0>` plain, `k<1>`
+coarse-stamped, `k<2>` detail), and compose: no build's name is derived from another's; sessions of more than one identity are
+refused, whatever their places. An overlap's sessions are ONE BUILD: its plain and stamped sessions are ARMS of one binary (the stamp level a
 template argument of one library), so one build is the binary's digest, never the arm's place, and sessions of different builds are
 refused, naming each session's (`an overlap's sessions (arms of one binary) are of different builds, refused: session plain is of
 build sha256 ...; session coarse is of build sha256 ...`); a session that names none is said and composed. A session outside the profiler (stamps alone) keeps no promise the recorder can check: it is shown beside the
@@ -186,8 +200,9 @@ overlay, the timeline of a real run.
 In the build graph a session is a device action of its own (`warpline_session`, `bazel/private/session.bzl`): fsla-devtools'
 instrument over the build's TIMING ENTRY, its reps run by fsla-devtools' harness (`fsla_devtools.timing.reps`: set up, warmed,
 each rep's reset, prepare and, with `flush`, an L2 flush, the reps inside the profiler's region, the entry's collect), so an
-inspected rep is run as a timed rep is. It names its kernel and its build as the spec does (`kernel`, `place`: a kernel whose
-stamp level is a template argument gives every session one `kernel` and each its build's place). Its BINARY is found, never
+inspected rep is run as a timed rep is. It names its identity as the spec does (`identity`: every session of a kernel whose stamp
+level is a template argument one identity), and its place is what ran (`place` only where its profile holds several kernels). Its
+BINARY is found, never
 named: the session's tool reads the timing entry's description and takes the one compiled module among the modules the entry
 binds its worker to load from inside its bundle (`binds`), at its path under the bundle's root (`warpline.session.entry_binary`):
 the file the worker imports and runs the kernel from. An entry that binds none or several is refused. It is routed by its own needs
@@ -206,12 +221,12 @@ A profiled session takes its profiler from this repository (`PROFILER`, `bazel/p
 `:profiler`, which resolve from warpline's repository in any workspace), so it declares none; a workspace may pass its own `ncu`
 (labels) to run another. `//tests:test_session_profiler` holds a profiled session declared with no `ncu` to it. An overlap is a CPU
 action (`warpline_overlap`) over the sessions' directories.
-`//tests:overlap_example` is one over two sessions on the runner's stub task, one kernel at two places that differ in a template
+`//tests:overlap_example` is one over two sessions on the runner's stub task, one identity at two places that differ in a template
 argument, checked by `//tests:test_session_graph`.
 
 ## The breakdown: the profiler's samples in the kernel's regions
 
-    warpline run --profile SourceCounters --place NAME --lines kernel.lines [--source-root DIR] -o DIR -- <command>
+    warpline run --profile SourceCounters [--place NAME] --lines kernel.lines [--source-root DIR] -o DIR -- <command>
     warpline regions --profile DIR/source.0.csv --lines kernel.lines [--source-root DIR] [--place NAME] [--launch I]
     warpline lines --profile DIR/source.0.csv --lines kernel.lines [--source-root DIR] [--place NAME] [--launch I]
         [--region NAME] [--instructions] [--top N]
@@ -314,7 +329,8 @@ module may import the other, so neither can hold a verb that uses both. Each mod
 `cli`, as it gives `run-manifest` its part: `RUN_TAKES`, a flag to a `run.Takes` (`start` before the task: a command prefix and
 environment variables; `collect` after it: the files, read as the `run-manifest` input `gives`, and the lines said). The
 recorder takes `--stamps` (`recorder/cli.py`), the checker `--profile` (`checker/cli.py`, which runs the profiler through
-`checker/runner.py`, the checker's one module that starts a process) and gives the regions' part of a run manifest
+`checker/runner.py`, the checker's one module that starts a process) and gives the place, the kernel the profile holds
+(`RUN_PLACE`, `checker/manifest.py`'s `run_place`), the regions' part of a run manifest
 (`RUN_REGIONS`, `checker/regions.py`) and what a launch executed, which its floor prices (`RUN_USAGE`, `checker/usage.py`). A
 tree with one module's directory runs `warpline run`
 with that module's instrument and refuses the other's by name.

@@ -123,17 +123,21 @@ by the source line that made it ([the checker](checking.md#what-a-loop-holds)). 
 
 ## The common `run`, `run-manifest` and `compare`
 
-`python -m warpline run [--stamps] [--profile SPEC]... [--place NAME [--launch I]] -o DIR -- <command> [<argument>...]` runs the user's
+`python -m warpline run [--stamps] [--profile SPEC]... [--place NAME] [--launch I] -o DIR -- <command> [<argument>...]` runs the user's
 command once, stamped (`--stamps`: the records it writes through `Record::write_to_run` are collected from `DIR/records/`),
 profiled (`--profile SPEC`: under Nsight Compute, limited to the task's marked regions, the sections and metrics of SPEC and its clock item
-`clock-control=base|none`, the report's pages exported into DIR) or both, and with `--place` writes `DIR/run.manifest.json` from the collected files by
+`clock-control=base|none`, the report's pages exported into DIR) or both, and writes `DIR/run.manifest.json` from the collected files by
 `run-manifest`'s code (of the kernel's I-th launch in the profile with `--launch`), the profiler's version said in it ([the run
-layer](run-layer.md)). It prints what each instrument
+layer](run-layer.md)), of the kernel that ran: the profile's one kernel, else the `kernel` the run's conditions name (what the
+task wrote to `WARPLINE_CONDITIONS`), else `--place`, which names one where the profile holds several and is held to a profile
+of one. Where nothing names one kernel it writes none, says why and prints the `run-manifest` command. It prints what each instrument
 collected and the manifest it wrote. Exit 0; 2 when refused (no instrument, no command, DIR not empty, an absent module's
 instrument, a task that exited nonzero, nothing collected, an export a reader refuses).
 
-`python -m warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--binary FILE] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]` writes the RUN
-MANIFEST of one launch of the kernel NAME ([the run manifest](../specs/run/run-manifest.md)): its `figures` are the records' `summary` (the
+`python -m warpline run-manifest [--record R]... [--profile CSV]... [--place NAME] [--launch I] [--binary FILE] [--lines LISTING [--source-root DIR]] [-o FILE] [--text]` writes the RUN
+MANIFEST of one launch of the kernel that ran ([the run manifest](../specs/run/run-manifest.md)): its place is the profile's one
+kernel in the static manifest's form, or NAME, held to a profile of one kernel (refused by name where it is another) and needed
+where the profile holds several (refused without it, naming them) or where records alone are given (a record names no kernel); its `figures` are the records' `summary` (the
 same code, the same defaults; several records read as `summary A B C` reads them), under paths a `bound` names, its `counters`
 and `instances` the launch's metrics on a profiler's details page, and its `rules` the profile rules on a profiler's exports.
 `--launch I` reads the profile as the kernel's I-th launch in it, 0 the first in the order its regions captured them
@@ -145,7 +149,7 @@ absent figure and a line of the file's `said`. `--text` prints every field, `pat
 file the kernel ran from) gives the manifest its `build`, the sha256 of the binary's bytes.
 
 With `--lines LISTING` (the binary's `nvdisasm --print-line-info-inline` listing; `--source-root DIR` where its sources are read; `run` takes them too, with
-`--profile` and `--place`) the profile's samples are grouped into the kernel's regions, the `@region` markers of its sources, and written as `figures/regions` (each region's
+`--profile`) the profile's samples are grouped into the kernel's regions, the `@region` markers of its sources, and written as `figures/regions` (each region's
 `samples`, `share`, `executed`, `wavefronts` and `stalls` by reason): the breakdown of the kernel's time ([the run
 layer](run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions)). `python -m warpline regions --profile CSV --lines
 LISTING [--source-root DIR] [--place NAME] [--launch I]` prints them as text, the most sampled region first; it belongs to the checker module.

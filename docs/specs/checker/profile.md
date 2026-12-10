@@ -13,8 +13,8 @@ took, what the profiler's own rules concluded. The checker reads Nsight Compute'
 their findings are a run's: they are written into the kernel's [run manifest](../run/run-manifest.md), never into the binary's static
 manifest.
 
-    python -m warpline run --profile SourceCounters,SpeedOfLight --place 'sample::tile()' -o run -- ./task   # the run, profiled
-    python -m warpline run-manifest --profile details.csv --profile source.csv --place 'sample::tile()' -o run.manifest.json
+    python -m warpline run --profile SourceCounters,SpeedOfLight -o run -- ./task   # the run, profiled, at the kernel that ran
+    python -m warpline run-manifest --profile details.csv --profile source.csv -o run.manifest.json
     python -m warpline compare run.manifest.json --declare declarations.json
     python -m warpline check <binary> --declare declarations.json --run run.manifest.json     # with the binary's own rules
 
@@ -80,14 +80,20 @@ that stops exporting a column is a refusal, not a silent zero.
 - `profiles_of(texts)` groups both into a `Profile(kernel, rules, source, has_details, has_source, reasons, has_rules)` for
   each kernel name (`has_rules`: its details page carries the rule columns): the source pages of several results of one kernel are its rows together (a count over the profiled window).
 
-A profile is matched to the run manifest's place (`--place`, the binary's demangled kernel name) by the name before the
-parameter list, with the profiler's `void ` prefix, its casts before template arguments (`(bool)`, `(int)`), namespace
+THE RUN MANIFEST'S PLACE IS THE KERNEL THE PROFILE HOLDS (`warpline.checker.manifest.run_place`, [the run
+manifest](../run/run-manifest.md)): with no `--place`, the profile's one kernel in the static manifest's form
+(`ncu.kernels_of`, `ncu.static_place`: a source page's spelling where there is one, its casts written as `c++filt` writes the
+literals, the profiler's `void ` dropped from a function that is no template's instance), and a profile of several kernels
+refused, naming them. A profile is matched to a place given (`--place`, the binary's demangled kernel name) by the name before
+the parameter list, with the profiler's `void ` prefix, its casts before template arguments (`(bool)`, `(int)`), namespace
 qualifiers (Nsight Compute 2026 drops them on some pages), integer suffixes and spaces removed and a bool template argument read as `1`/`0` (`warpline.checker.ncu.kernel_key`, which also pairs a
 profile's two pages: Nsight Compute 2026 prints `k<1>` on the details page and `k<(bool)1>` on the source page, `c++filt`
 `k<true>`; it prints `k<Build{(int)900}>` where `c++filt` prints `k<Build{900}>`; `warpline.checker.manifest.same_kernel`;
-`match_profile(profile, kernels)` is the same rule over a binary's kernels); a lone profile is paired with the place whatever
-it is called, and a profile that matches it not is named in a note and judged under the profiler's own kernel name, a place of
-its own. A declaration's regex is searched over that place. A rule needs one of the pages (`needs`): where the profile has not
+`match_profile(profile, kernels)` is the same rule over a binary's kernels). A profile is paired with the place ONLY by that
+rule, at every reader of it (the rules, `run_rules`; the counters, `run_counters`; a launch, `one_launch`; the regions' source
+page, `regions._page`): a profile of one kernel that is not the place's is refused by name, both names given, and in a
+profile of several a kernel that matches no place is named in a note and judged under the profiler's own kernel name, a place
+of its own. A declaration's regex is searched over that place. A rule needs one of the pages (`needs`): where the profile has not
 got it, the run manifest says `profile rule X not run on 'K': the profile has no source page`, never a silent zero; a rule
 over the rule results (`needs = "details"`) on a details page of metrics alone says `... not run on 'K': its details page
 carries no rule results`.
@@ -112,3 +118,12 @@ declares a count states it for its own window.
 ## Why
 
 Blake (approved 2026-11-27): generic SASS and profiler reading and checking belong to warpline.
+
+Blake (2026-12-10), on a run's kernel being declared by the caller where the profile names what ran: "why is that needed to be
+declared up front vs just reading what was done at runtime?"
+
+Blake (2026-12-10), on a session's name being a kernel's: "and why does the warpline session name to be couple dot a kernel. why
+cant it just be the cell name"
+
+Blake (2026-12-10), shown the two jobs separated -- a session's identity whatever the caller passes, a run's place read from
+what ran: "ok".

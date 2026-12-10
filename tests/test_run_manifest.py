@@ -22,7 +22,8 @@ HERE = Path(__file__).parent
 PROFILES = HERE / "checker" / "fixtures" / "profile_rules"
 SOURCE = str(PROFILES / "shared_wavefronts_excess" / "conflicted" / "source.csv")
 DETAILS = str(PROFILES / "profiler_verdicts" / "fired" / "details.csv")
-SPILL = str(HERE / "checker" / "fixtures" / "rules" / "stack_memory" / "spill" / "kernel")   # `sample::tile()`
+REAL = HERE / "checker" / "fixtures"
+SPILL = str(REAL / "rules" / "stack_memory" / "spill" / "kernel")                           # `sample::tile()`
 PLACE = "sample::tile_kernel<0>(Params)"                                                   # the exports' kernel
 
 
@@ -58,9 +59,9 @@ class Files(unittest.TestCase):
         return path
 
     def run_manifest(self, *inputs, place=PLACE, modules=None):
-        """`run-manifest` on the inputs: the file it wrote, read back (and its text)."""
+        """`run-manifest` on the inputs (`--place` where `place` is not None): the file it wrote, read back (and its text)."""
         out = self.path("run.manifest.json")
-        code, _, err = call(["run-manifest", *inputs, "--place", place, "-o", out], modules)
+        code, _, err = call(["run-manifest", *inputs, *(("--place", place) if place is not None else ()), "-o", out], modules)
         self.assertEqual(code, 0, err)
         text = Path(out).read_text()
         return manifest.loads(text), text
@@ -423,7 +424,8 @@ class Judging(Files):
         self.assertIn("differs from an earlier file's", err)
 
     def test_check_judges_a_binary_and_its_run_against_one_declarations_file(self):
-        run = self.made("--record", self.record(), "--profile", SOURCE, place="sample::tile()")   # the binary's kernel
+        #: a profile of the binary's kernel, `sample::tile()` (the conflicted page, its kernel's name the binary's)
+        run = self.made("--record", self.record(), "--profile", str(HERE / "floor" / "tile.source.csv"), place="sample::tile()")
         entries = [{"rule": "stack_memory", "allow": 128}, {"rule": "shared_wavefronts_excess", "allow": 98304},
                    {"check": "bound", "figure": "kernel/registers", "at_most": 255},
                    {"check": "bound", "figure": "window/period", "at_most": 1100}]
@@ -448,6 +450,127 @@ class Judging(Files):
         got = declare.compare(m, [])
         self.assertEqual([(r.kernel, r.rule) for r in got.refusals], [(PLACE, "shared_wavefronts_excess")])
         self.assertEqual(got.said, m.said)
+
+
+class Placing(Files):
+    """A RUN'S PLACE IS WHAT RAN: with no place, the profile's one kernel in the static manifest's form (`ncu.static_place`),
+    refused where it holds several; a place given is held to a profile of one kernel, refused by name where it is another;
+    records alone name no kernel. Over the real exports of `tests/checker/fixtures/`."""
+
+    def placed(self, *inputs, place=None):
+        m, _ = self.run_manifest(*inputs, place=place)
+        (mine,) = [p for p in m.places if p.kernel]
+        return mine.place, m
+
+    def test_one_kernel_and_no_place_is_that_kernel_in_the_static_manifests_form(self):
+        cases = {
+            SOURCE: "void sample::tile_kernel<0>(Params)",
+            #: a source page's casts, written as `c++filt` writes the literals
+            str(REAL / "builds" / "new" / "source.0.csv"):
+                "void sample::carry::detail::carry_cta_kernel<sample::arch::BuildTag<sample::arch::Build{900}>, 2, 64, 1024, 1, "
+                "0>(sample::carry::detail::Args)",
+            #: no template's instance: `c++filt` writes no return type, the profiler's `void ` dropped
+            str(REAL / "usage" / "details.csv"): "sample::usage_kernel(Params)",
+            str(HERE / "floor" / "tile.counters.csv"): "sample::tile()",
+            #: a details page alone (Nsight Compute 2026.4) prints a bool argument as `1`, which `c++filt` writes `true`: what
+            #: the profile does not say is not restored
+            str(REAL / "exports" / "metrics_only" / "details.csv"): "void two_roles<1, 1>(Entry *, float *)",
+        }
+        for page, want in cases.items():
+            place, m = self.placed("--profile", page)
+            self.assertEqual(place, want, page)
+            self.assertIn(f"note: place: {want!r}, the profile's one kernel", m.said)
+        #: a source page beside it names each argument's type: its spelling is the place's
+        source = self.write("two_roles.source.csv", Path(SOURCE).read_text().replace(
+            "void sample::tile_kernel<0>(Params)", "void two_roles<(bool)1, (bool)1>(Entry *, float *)"))
+        place, _ = self.placed("--profile", str(REAL / "exports" / "metrics_only" / "details.csv"), "--profile", source)
+        self.assertEqual(place, "void two_roles<true, true>(Entry *, float *)")
+
+    def test_several_kernels_and_no_place_are_refused_naming_them(self):
+        code, _, err = call(["run-manifest", "--profile", DETAILS, "-o", self.path("x.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("the profile holds 2 kernels ('void sample::tile_kernel<0>(Params)'; "
+                      "'void sample::edge_kernel<0, 1>(Params)'): name the one the run is of (--place)", err)
+        place, m = self.placed("--profile", DETAILS, place=PLACE)                  # named: the one the caller wants
+        self.assertEqual(place, PLACE)
+        self.assertIn("note: the profile of 'void sample::edge_kernel<0, 1>(Params)' matches no place", "\n".join(m.said))
+
+    def test_a_place_that_matches_is_kept(self):
+        for page, given in ((SOURCE, PLACE), (str(REAL / "builds" / "new" / "source.0.csv"),
+                                              "void sample::carry::detail::carry_cta_kernel<sample::arch::BuildTag<"
+                                              "sample::arch::Build{900}>, 2, 64, 1024, 1, 0>(sample::carry::detail::Args)")):
+            place, m = self.placed("--profile", page, place=given)
+            self.assertEqual(place, given)
+            self.assertFalse([line for line in m.said if "place" in line])
+
+    def test_a_place_that_does_not_match_fails_by_name(self):
+        """A lone profile is paired with the place only where it is the place's kernel: another kernel's profile is never
+        labelled with the place, at every reader of it (the rules, the counters, a launch, the regions, the floor's usage)."""
+        regions = REAL / "regions"
+        for extra in ((), ("--launch", "0"), ("--lines", str(regions / "kernel.lines"), "--source-root", str(regions)),
+                      ("--rates", "h100-80gb-hbm3")):
+            code, _, err = call(["run-manifest", "--profile", SOURCE, "--place", "sample::tile()", *extra,
+                                 "-o", self.path("x.json")])
+            self.assertEqual(code, 2, extra)
+            self.assertIn("the place 'sample::tile()' is not the kernel the profile holds, 'void sample::tile_kernel<0>(Params)'",
+                          err)
+        from warpline.checker import manifest as checker_manifest, ncu, regions as regions_mod
+        texts = [Path(SOURCE).read_text()]
+        self.assertEqual(checker_manifest.run_rules(ncu.profiles_of(texts), "sample::tile()", {}).rules, {})
+        self.assertEqual(checker_manifest.run_counters([Path(DETAILS).read_text()], "sample::other()")[0], None)
+        with self.assertRaisesRegex(Exception, "no source page is of 'sample::tile\\(\\)'"):
+            regions_mod._page(texts, "sample::tile()")
+
+    def test_records_alone_name_no_kernel(self):
+        code, _, err = call(["run-manifest", "--record", self.record(), "-o", self.path("x.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("a record does not name its kernel: give --place", err)
+        place, m = self.placed("--record", self.record(), place="sample::tile()")
+        self.assertEqual(place, "sample::tile()")
+
+
+class ReadFromTheProfile(Files):
+    """WHAT JUDGES BY A KERNEL'S PLACE KEEPS WORKING ON THE REAL NAME, on a run manifest whose place was read from the profile
+    (`tests/floor/tile.counters.csv`, the run of `sample::tile()`): a declaration's kernel pattern, the floor's bound (`--kernel`
+    and the work's `kernel`) and `check --run` of the binary, whose static manifest's place is the same name."""
+
+    def profiled(self, *more):
+        m, _ = self.run_manifest("--profile", str(HERE / "floor" / "tile.counters.csv"), *more, place=None)
+        self.assertEqual([p.place for p in m.places], ["sample::tile()"])
+        return self.write("profiled.run.manifest.json", manifest.dumps(m))
+
+    def test_a_declarations_kernel_pattern(self):
+        run = self.profiled()
+        declared = self.declarations({"check": "bound", "figure": "counters/dram__bytes_read.sum", "at_most": 100},
+                                     base_kernel="^sample::tile\\(")
+        code, out, _ = call(["compare", run, "--declare", declared])
+        self.assertEqual(code, 1, out)
+        self.assertIn("sample::tile(): bound: counters/dram__bytes_read.sum is 110016, at most 100 declared", out)
+
+    def test_the_floors_bound_by_its_kernel_and_the_works(self):
+        run = self.profiled()
+        for kernel in ((), ("--kernel", "^sample::tile\\(")):
+            bound = self.path("bound.json")
+            code, _, err = call(["floor", str(HERE / "floor" / "tile.work.json"), "--rates", str(HERE / "floor" / "tile.rates.json"),
+                                 "--clock", "1.0", "--param", "n=10", "--bound", bound, "--factor", "1.15", *kernel])
+            self.assertEqual(code, 0, err)
+            entries = json.loads(Path(bound).read_text())["declarations"]
+            counted = [e for e in entries if e.get("check") == "present" or e.get("figure", "").startswith("counters/")]
+            self.assertTrue(any(e.get("figure", "").startswith("counters/") for e in counted))
+            held = self.write("counted.json", {"declarations": counted})
+            code, out, _ = call(["compare", run, "--declare", held])
+            self.assertEqual(code, 0, out)                        # present, and every counter in its band, at the real name
+            self.assertNotIn("names no", out)
+
+    def test_check_of_the_binary_with_its_run(self):
+        run = self.profiled("--record", self.record())
+        entries = [{"rule": "stack_memory", "allow": 128}, {"check": "bound", "figure": "kernel/registers", "at_most": 255},
+                   {"check": "bound", "figure": "window/period", "at_most": 1100},
+                   {"check": "bound", "figure": "counters/dram__bytes_read.sum", "at_most": 200000}]
+        code, out, _ = call(["check", SPILL, "--fixture", "--declare", self.declarations(*entries, base_kernel="^sample::tile\\("),
+                             "--run", run])
+        self.assertEqual(code, 0, out)                 # one kernel: the binary's place and the run's are one name, each bound held
+        self.assertIn("1 kernel(s)", out)
 
 
 class OneModuleTree(Files):
