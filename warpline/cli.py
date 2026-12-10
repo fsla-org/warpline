@@ -45,6 +45,11 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
 - `warpline card-header <card> [--source TEXT] [-o FILE]`: a card's GENERATED FACTS HEADER (`pricing.header`,
   docs/specs/floor/floor.md#the-pricing-primitive): its facts and rates as the pricing primitive (`include/warpline/pricing.hpp`) reads
   them, a `constexpr` value callable on the host and the device.
+- `warpline card [--card NAME|FILE] [--format text|markdown] [--section rows|costs|measures|all] [-o FILE] [KEY ...]`: a card
+  READ FOR A PERSON (`card.py`): its identity and facts, then each priced row with its points, each cost and each measure under
+  its key as code and docs cite it, with its value, its unit and the meaning the facts' schema states, nothing derived; with
+  KEYs, those entries alone, a key the card does not hold refused with the nearest keys (exit 2). `--card` is a shipped card's
+  name, a card's facts file or a rates table; absent, the one shipped card.
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
 manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--lines` to a function `(profile paths,
@@ -65,7 +70,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import checkers, declare, facts, floor as floor_mod, manifest as manifest_mod, pricing, run as run_mod
+from . import card as card_mod, checkers, declare, facts, floor as floor_mod, manifest as manifest_mod, pricing, run as run_mod
 from . import session as session_mod
 
 HEADING = "common: a run of a task, its manifest, a kernel's floor, and manifests judged against the project's declarations"
@@ -80,7 +85,8 @@ NOT_GIVEN = {"--record": "note: no record given: the run's figures are not measu
 #: gives that launch's record)
 SELECTED = "--profile"
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, manifest_mod.ManifestError, manifest_mod.InputError,
-                run_mod.RunError, session_mod.SessionError, floor_mod.FloorError, facts.FactsError, pricing.PricingError, OSError)
+                run_mod.RunError, session_mod.SessionError, floor_mod.FloorError, facts.FactsError, pricing.PricingError,
+                card_mod.CardError, OSError)
 
 
 class _Refused(Exception):
@@ -570,6 +576,25 @@ def write_card_header(a) -> int:
     return 0
 
 
+def write_card(a) -> int:
+    """`card`: a card read for a person (`card.render`), or the entries of the keys given."""
+    try:
+        given = a.card
+        if given is None:
+            shipped = list(facts.cards())
+            if len(shipped) != 1:
+                raise card_mod.CardError(f"name the card (--card): warpline ships {', '.join(shipped) or 'none'}")
+            given = shipped[0]
+        text = card_mod.render(given, a.format, a.section, a.key)
+        if a.out:
+            Path(a.out).write_text(text)
+        else:
+            sys.stdout.write(text)
+    except (_Refused, *_USER_ERRORS) as e:
+        return _fail(e)
+    return 0
+
+
 def execute(a) -> int:
     return a.fn(a)
 
@@ -714,3 +739,16 @@ def register(sub) -> None:
     ch.add_argument("--source", metavar="TEXT", help="the name the header's first line gives its source (default: CARD)")
     ch.add_argument("-o", "--out", metavar="FILE", help="write the header here (default: stdout)")
     ch.set_defaults(fn=write_card_header)
+    cd = sub.add_parser("card", help="a CARD READ FOR A PERSON: its identity, its priced rows, costs and measures, each under "
+                                     "its key with its value, unit and the schema's meaning, nothing derived")
+    cd.add_argument("key", nargs="*", metavar="KEY",
+                    help="print only these entries (`issue.float`, `shared.port cp.async.cg`, `issue.placed LDS 4 1 8`); a key the "
+                         "card does not hold is refused, naming the nearest keys")
+    cd.add_argument("--card", metavar="NAME|FILE",
+                    help="a shipped card's name or its device's, a card's facts file (`warpline-facts/1`) or a rates table "
+                         f"(default: the one shipped card; shipped: {', '.join(facts.cards()) or 'none'})")
+    cd.add_argument("--format", default="text", choices=card_mod.FORMATS, help="text (default) or markdown")
+    cd.add_argument("--section", default="all", choices=(*card_mod.SECTIONS, "all"),
+                    help="the facts and this section's entries (default all)")
+    cd.add_argument("-o", "--out", metavar="FILE", help="write it here (default: stdout)")
+    cd.set_defaults(fn=write_card)

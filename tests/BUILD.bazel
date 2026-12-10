@@ -80,6 +80,30 @@ warpline_py_test(
     ],
 )
 
+#: A CARD READ FOR A PERSON's tests (`test_card.py`, `warpline card`): every key of the shipped card printed once in each format, the
+#: sections and keys asked for, an unknown key refused with the nearest, the markdown well formed and stable, and each shipped card's
+#: committed page (`//docs/cards:pages`) what the verb writes, fsla-devtools' freshness check refusing it once a card value changes.
+warpline_py_test(
+    name = "test_card",
+    size = "small",
+    srcs = ["test_card.py"],
+    data = [
+        "//docs/cards:pages",
+        "@fsla_devtools//fsla_devtools/checks:committed_file.py",
+    ],
+    env = {
+        "CARD_PAGES": "$(rootpaths //docs/cards:pages)",
+        "COMMITTED_FILE_CHECK": "$(rootpath @fsla_devtools//fsla_devtools/checks:committed_file.py)",
+    },
+    imports = ["."],
+    main = "test_card.py",
+    tier = "unit",
+    deps = [
+        ":init",
+        "//warpline",
+    ],
+)
+
 #: THE FLOOR's tests (`test_floor.py`, docs/specs/floor/floor.md): the work format and its refusals, a phase's floor and
 #: its binding row, overlap sets, the SMs and the footprints a row is chosen by, the bound written and judged over run manifests
 #: (the `bound`s, the `present`, the `idle` and the `twin` check), the counters' shares and the verb. Synthetic inputs, no GPU.

@@ -281,7 +281,7 @@ at once (`warpgroups`, a warpgroup 4 warps), whether its steps form a dependent 
 FROM (`a_registers`: true, from registers, a warp-level MMA's fragments or a warpgroup MMA's register-A form; false, from a
 shared tile, a warpgroup MMA's descriptor): the probe keeps its whole sweep of situations, every point, not only its best
 (a step of m64n8k16 is 18 cycles in one warpgroup's chain, its 4 warp instructions 0.222 a cycle; four warpgroups'
-independent accumulators reach the pipe's peak). THE OPERAND SOURCE IS A SITUATION KEY OF THE TENSOR ROWS (Blake, 2026-12-02,
+independent accumulators reach the pipe's peak: [the card's `tensor`](../../cards/h100-80gb-hbm3.md#tensor)). THE OPERAND SOURCE IS A SITUATION KEY OF THE TENSOR ROWS (Blake, 2026-12-02,
 "t266 1 ok"): the probes cover both forms of the warpgroup MMA, so a kernel that folds with A in registers (the carry's)
 prices at its own points, never at the shared-A form's; the warp-level MMA's fragments are registers, its rows `a_registers`
 true. THE IN-FLIGHT COUNT IS NOT A SITUATION (Blake, 2026-12-02, "2 ok"): the count of independent accumulators or loads a
@@ -815,7 +815,7 @@ exists until one is recorded), on every build. A run under its floor would be he
 the kept runs, by name on a fresh recording), its floor's own bound left out of its held declarations; on the H100's card
 recorded at 8 locked clocks none is: at the clock each ran at, `stream` is 1.013 of its floor, `shared` 1.003, `mma` 1.101
 (the recorded run is the kernel before it reached the pipe: 4 accumulators, its fragments rebuilt every trip, 0.606 MMA a
-cycle where the tensor row's points reach 0.6645), `serial` 1.34. The `mma` kernel now reaches the pipe (16 accumulators,
+cycle where the `tensor m16n8k16 f16.f32` row's points reach the pipe's peak, [the card's `tensor`](../../cards/h100-80gb-hbm3.md#tensor)), `serial` 1.34. The `mma` kernel now reaches the pipe (16 accumulators,
 fragments read once); its `CLOSE` stays 1.15 until a recording of it proves 1.1, and `tests/floor/fixtures/` holds the old
 run with its own `work.json`.
 

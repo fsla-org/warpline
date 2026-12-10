@@ -53,7 +53,8 @@ rates in their native units (an SM's own a cycle, the device's a nanosecond), on
 points (the clock each recording ran at and, for the tensor pipe, the warpgroups issuing at once and whether the steps form
 a chain; its rate there), and the floor, a function of the SM clock, is tested on the
 card by its own kernels (`//tests/floor:h100_test`, the device test, and the recorded runs it keeps as test data,
-[the floor's tests](docs/specs/floor/floor.md#the-floors-tests)).
+[the floor's tests](docs/specs/floor/floor.md#the-floors-tests)). `python -m warpline card [KEY ...]` prints a card for a person, each
+key with its value, unit and meaning, and each shipped card's page is its markdown ([the H100's](docs/cards/h100-80gb-hbm3.md)).
 
 The documents are in [docs/](docs/README.md): guides (how to do a thing), specs (what something is, and why) and rules (what every
 change must do).

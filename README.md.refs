@@ -1,5 +1,6 @@
 {"python": "3.14"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/README.md"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "", "target": "docs/cards/h100-80gb-hbm3.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/checking.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/commands.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/declaring.md"}
@@ -12,7 +13,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/facts/hardware-facts.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
-{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "44e701dbe2e60995", "target": "docs/specs/floor/floor.md#the-floors-tests"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "357e5681a2827b62", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "49869b614cf5d5d4", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/record/format.md"}

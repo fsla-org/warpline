@@ -40,7 +40,9 @@ they came from:
   card's best rates ([the run's floor](../floor/floor.md#the-runs-floor));
 - `warpline/pricing.py`: the pricing primitive's binding, the header `include/warpline/pricing.hpp` loaded as `warpline/_pricing.so`
   (built from `warpline/pricing.cc`), which the floor prices through, and a card's generated facts header;
-- `warpline/cli.py`: the common verbs, `compare`, `run-manifest`, `run`, `floor` and `card-header`.
+- `warpline/card.py`: a card read for a person, its keys, values, units and the schema's meanings in text or markdown
+  ([the cards' page](../facts/hardware-facts.md#the-cards-page)), read through the hardware facts;
+- `warpline/cli.py`: the common verbs, `compare`, `run-manifest`, `run`, `session`, `overlap`, `floor`, `card-header` and `card`.
 
 The common part imports neither module. The checker writes the static manifest and gives a run manifest its `rules` (the profile
 rules on a profiler's exports); the recorder gives a run manifest its `figures` (its `summary` of the records). Each gives what it
@@ -78,7 +80,7 @@ toolchain-specific binary appears. `//tests:test_wheel` holds the wheel's name a
 
 - recorder: `summary`, `diff`, `sql`, `verify` (the record's own tier-0 checks), `path`, `step`, `perfetto`, `window`, `rates`, `merge`, `set`
 - checker: `check` (a kernel against the rules and the declarations, with its run manifests), `manifest` (what the rules found and a kernel's figures; `--text` lists every field), `held` (what each loop of a kernel holds at its top, by where it was made), `census` (static manifests' kernels by function: registers, the CTAs an SM by registers, spills), `regions` (a profile's samples by the kernel's regions), `lines` (a region's source lines and instructions with their samples)
-- common: `compare` (manifests against the declarations), `run-manifest` (a run's manifest from its records and a profiler's exports), `run` (a run of the user's task, stamped, profiled or both, collected with its run manifest), `floor` (a kernel's floor from its declared work and a card's rates, and the bound declarations; `--run`, a run's floor from what it executed)
+- common: `compare` (manifests against the declarations), `run-manifest` (a run's manifest from its records and a profiler's exports), `run` (a run of the user's task, stamped, profiled or both, collected with its run manifest), `floor` (a kernel's floor from its declared work and a card's rates, and the bound declarations; `--run`, a run's floor from what it executed), `card-header` (a card's generated facts header for the pricing primitive), `card` (a card read for a person: its keys, values, units and meanings)
 
 A verb is in one module or in the common part. Each module's command alone is `python -m warpline.recorder` /
 `python -m warpline.checker` (`//:recorder_cli`, `//:checker_cli`), with the common verbs.

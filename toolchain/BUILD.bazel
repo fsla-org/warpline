@@ -88,6 +88,8 @@ repo_checks(
         "//:wheel",
         "//docs:docrefs",
         "//docs:rules",
+        "//docs/cards:h100-80gb-hbm3",
+        "//docs/cards:h100-80gb-hbm3_update",
         "//examples:two_roles",
         "//tests/checker:directory_manifest_test",
         "//examples/checker:collectives_check",

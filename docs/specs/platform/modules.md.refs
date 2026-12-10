@@ -6,6 +6,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/stamping.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/facts/hardware-facts.md"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "2a7777cfb018af95", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "70454d82a8c77c1f", "target": "docs/specs/floor/floor.md#the-runs-floor"}
@@ -20,6 +21,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "tests/test_run.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "tests/test_run_manifest.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/__init__.py"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "", "target": "warpline/card.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checker"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checkers.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/cli.py"}

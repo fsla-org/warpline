@@ -1,11 +1,18 @@
 {"python": "3.14"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "", "target": "docs/cards/h100-80gb-hbm3.md"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "c86aa97ce5748f1e", "target": "docs/cards/h100-80gb-hbm3.md#hbmread"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "7164d160fd8a7197", "target": "docs/cards/h100-80gb-hbm3.md#issue"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "77b05607f34b1cf2", "target": "docs/cards/h100-80gb-hbm3.md#l2own"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "029631049b8a526f", "target": "docs/cards/h100-80gb-hbm3.md#l2shared"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "937f166601a0dde0", "target": "docs/cards/h100-80gb-hbm3.md#tensor"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "43843543f2a4ff95", "target": "docs/guides/commands.md#the-common-card"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
 {"pinned_at": "58eb354fa908", "reviewed": true, "sha256": "2d3c372a9ddeaed5", "target": "docs/specs/floor/floor.md#points-by-situation"}
-{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "44e701dbe2e60995", "target": "docs/specs/floor/floor.md#the-floors-tests"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "357e5681a2827b62", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "68506324abfb", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "49869b614cf5d5d4", "target": "docs/specs/floor/floor.md#the-probes"}
-{"pinned_at": "94137bf68372", "reviewed": true, "sha256": "e270df1524f5e30d", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "673f8c03b0f98949", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
 {"pinned_at": "48c7c5bcca9c", "reviewed": true, "sha256": "389156b19fb1ae6f", "target": "docs/specs/probes/clocks.md#saturation"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes"}
