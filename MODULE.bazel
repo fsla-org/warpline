@@ -6,6 +6,9 @@ module(name = "warpline", version = "0.1.0")
 bazel_dep(name = "rules_python", version = "2.4.6")
 bazel_dep(name = "rules_cc", version = "0.2.28")
 
+#: the constraints (`@platforms//os`, `//cpu`) the wheel's platform selection (rules_python's `py_wheel`) reads, visible to this module so a query of every target resolves
+bazel_dep(name = "platforms", version = "1.0.0")
+
 #: THE HERMETIC CUDA TOOLKIT, a dev dependency: only warpline's own build sees these lines, so a workspace that depends on
 #: warpline never resolves the module below or fetches the toolkit. NVIDIA's redistributable components, by the digest of the
 #: release manifest (fsla-devtools' `pins/cuda_toolkit_pin.json`: CUDA 13.5, nvcc V13.5.37), unpacked into one repository that the
