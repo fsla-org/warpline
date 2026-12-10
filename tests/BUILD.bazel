@@ -10,6 +10,7 @@ load("//bazel/private:session.bzl", "SESSION_INPUTS", "staged_file")
 load("//bazel/private:stub_session.bzl", "stub_session")
 load("//bazel/private:tool_imports.bzl", "runfiles_files", "tool_imports_test")
 load("//bazel/private:test.bzl", "warpline_py_test")
+load("@fsla_devtools//bazel:defs.bzl", "cell", "timing_bundle", "timing_entry")
 
 py_library(
     name = "init",
@@ -438,9 +439,29 @@ warpline_py_test(
 #: with no `ncu` attribute carries warpline's own pinned Nsight Compute among its inputs. The query reads the session's inputs in the graph
 #: without running it (a session is a device action: no GPU here), and the test holds them to the profiler of warpline's own repository,
 #: the one `@nsight_compute` of its MODULE.bazel, whichever workspace builds it.
+cell(
+    name = "sample_cell",
+    src = "sample.cell.json",
+)
+
+timing_bundle(
+    name = "sample_bundle",
+    binds = ["tests.sample_entry"],
+    data = ["sample_entry.py"],
+    python = "@warpline_env//:python",
+    venv = "@warpline_env//:venv",
+)
+
+timing_entry(
+    name = "sample_entry",
+    bundle = ":sample_bundle",
+    cells = [":sample_cell"],
+    executor = "tests.sample_entry:build",
+)
+
 warpline_session(
     name = "profiled_example",
-    entry = "//:cli",
+    entry = ":sample_entry",
     identity = "tests/sample@tile",
     needs = [
         "sm_90a",
