@@ -1,11 +1,29 @@
 """warpline's graph machinery: the front door stub (`bazel/bazel`, which bazelisk runs in Bazel's place) and the build rules'
 Starlark (`private/`: the public families the root `defs.bzl` re-exports, the dev-only ones loaded where they are used)."""
 
+load("@rules_python//python:defs.bzl", "py_library")
+load("//bazel/private:tool_imports.bzl", "runfiles_files")
+
 #: the Starlark of the build rules, which the hermetic check and the layout lint read
 filegroup(
     name = "starlark",
     srcs = ["//bazel/private:starlark"],
     visibility = ["//:__subpackages__"],
+)
+
+#: THE FILES A SESSION'S ACTION DECLARES (`warpline_session`): the tool and every module it imports with the files they read, the
+#: one command's (`//warpline`) runfiles laid out as files; `//tests:test_tool_imports_session` imports each in a tree of them alone
+runfiles_files(
+    name = "session_files",
+    tools = [":session_tool"],
+    visibility = ["//visibility:public"],
+)
+
+#: the session's tool as a library: its imports are the one command's
+py_library(
+    name = "session_tool",
+    srcs = ["session_tool.py"],
+    deps = ["//warpline"],
 )
 
 #: the stub, which `//toolchain:checks.stub` holds to fsla-devtools' own
