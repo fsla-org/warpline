@@ -140,7 +140,7 @@ The same figures are in the file, in each kernel's `figures`:
   innermost source FILE of the loop's header (its base name) and the loop's POSITION, its rank by line among the loops of that file at
   the same nesting: `held_many.cu/2.1` is the first loop inside the second loop of that file's loops. `loops_keyed_by` is
   `source file and position`. A line number moves the rank only if a loop is added or removed above it in its file (that is a
-  change); a blank line or a comment above moves nothing (`//:graph_shifted_test` builds `examples/checker/shifted/held_many.cu`, the
+  change); a blank line or a comment above moves nothing (`//tests/checker:graph_shifted_test` builds `examples/checker/shifted/held_many.cu`, the
   kernel with lines inserted above its loops, and compares the two manifests: the same paths and values, the same hash). Several
   compiled copies of one source loop (an unrolled or inlined one: the same file and line) are ONE entry: `copies` is how many and
   every other figure is the most of any copy. Without a listing, or if a loop of the kernel has no line, every loop of the kernel
@@ -282,7 +282,7 @@ content, say) is left out by the `kernel` pattern.
 fails the build and prints itself. The manifest is a side output, the output group `manifest`:
 
     load("@warpline//:defs.bzl", "warpline_check")
-    warpline_check(name = "tile_check", binary = ":tile.cubin", declarations = "tile.declarations.json",
+    warpline_check(name = "tile_check", binary = ":tile.cubin", declarations = ["tile.declarations.json"],
                    toolkit = "@cuda_tools//:toolkit", notices = [":tile.ptxas"], lines = ":tile.lines")
     filegroup(name = "tile_manifest", srcs = [":tile_check"], output_group = "manifest")     # tile_check.manifest.json
 
@@ -294,14 +294,14 @@ fails on a refusal, and returns the manifest's and the comparison's files (`stru
 comparison refused or not (Bazel shows an action's output whenever the action runs) and failing only where a file is not usable;
 `warpline_check` gives it as its output group `summary`, and `warpline_compare_test(summary = True)` opens its log with it.
 
-A program of several compilation units is checked a unit at a time: `binaries=` (a list of Files, in place of `binary`; the macro's `binaries`) makes a manifest action of each unit (`<name>.units/<unit>.manifest.json`), independent of the others, one cheap merge of them into the program's manifest (`warpline merge-manifests`, `<name>.manifest.json`) and one comparison of that, so the verdict is the whole program's and a change to one unit re-reads that unit alone, the units in parallel (`//examples/checker:units_check`); UNITS THE BUILD LEARNS ONLY WHEN IT RUNS (a kernel's arms compiled by dynamic actions, one compile a file of a generated directory) are given as directories, `binary_directories=` (each `struct(units = the directory, notices = a directory of the units' saved messages or None)`; the macro's `binary_directories`, labels of directories): a manifest a file of the directory, each its own action declared once the directory is built (`ctx.actions.map_directory`), merged with the rest, so a directory of units is checked as the same units listed (`//examples/checker:directory_check`, held to `units_check`'s manifest by `//:directory_manifest_test`); A RULE THAT BUILDS ITS BINARY WHATEVER THE CHECKER FINDS keeps the comparison's report out of its default outputs: the manifest is then the build's and the comparison an action nothing asks for, the project judging the manifest with a test (`warpline_compare_test` over the rule's manifest and the declarations), a refusal a test's failure, and only what must not exist unchecked (a package that ships) asks for the report; a unit that holds no kernel (a host half) is an empty manifest (`manifest --allow-empty`), and a program no unit of which holds one is refused by the merge.
+A program of several compilation units is checked a unit at a time: `binaries=` (a list of Files, in place of `binary`; the macro's `binaries`) makes a manifest action of each unit (`<name>.units/<unit>.manifest.json`), independent of the others, one cheap merge of them into the program's manifest (`warpline merge-manifests`, `<name>.manifest.json`) and one comparison of that, so the verdict is the whole program's and a change to one unit re-reads that unit alone, the units in parallel (`//examples/checker:units_check`); UNITS THE BUILD LEARNS ONLY WHEN IT RUNS (a kernel's arms compiled by dynamic actions, one compile a file of a generated directory) are given as directories, `binary_directories=` (each `struct(units = the directory, notices = a directory of the units' saved messages or None)`; the macro's `binary_directories`, labels of directories): a manifest a file of the directory, each its own action declared once the directory is built (`ctx.actions.map_directory`), merged with the rest, so a directory of units is checked as the same units listed (`//examples/checker:directory_check`, held to `units_check`'s manifest by `//tests/checker:directory_manifest_test`); A RULE THAT BUILDS ITS BINARY WHATEVER THE CHECKER FINDS keeps the comparison's report out of its default outputs: the manifest is then the build's and the comparison an action nothing asks for, the project judging the manifest with a test (`warpline_compare_test` over the rule's manifest and the declarations), a refusal a test's failure, and only what must not exist unchecked (a package that ships) asks for the report; a unit that holds no kernel (a host half) is an empty manifest (`manifest --allow-empty`), and a program no unit of which holds one is refused by the merge.
 
 A declarations file belongs to a build target, which is one architecture: a declaration carries none. `declarations` may
 name several files, read as one (`compare --declare A --declare B`): the declarations every architecture shares beside one
 architecture's own (`probes/BUILD.bazel`'s checks: the warpgroup MMA's primitives and the two-wide reduction's are sm_90a's alone). `toolkit` is a label
 whose files hold `bin/cuobjdump`, `bin/nvdisasm` and `bin/cu++filt` (the actions run them; without it they must be on PATH,
 which a sandboxed action does not have). `examples/checker/` has several: `steps_check`, `mma_check` and `collectives_check`,
-over the example kernels the graph compiles, and `//:graph_manifest_test` reads their manifests.
+over the example kernels the graph compiles, and `//tests/checker:graph_manifest_test` reads their manifests.
 
 The toolkit's `cu++filt` writes `float *` where GNU `c++filt` writes `float*`: a declaration's regex over a parameter list
 should not depend on the spacing (`^ns::kernel\(` and not the whole signature).

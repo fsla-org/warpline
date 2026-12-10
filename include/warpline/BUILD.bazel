@@ -1,0 +1,81 @@
+"""THE IN-KERNEL HALF AND THE PRICING PRIMITIVE: the headers a kernel library includes (`warpline/<header>`, `includes = [".."]` puts
+`include/` on the path of a cc target that depends on it). `warpline/entry.hpp` and `warpline/host.hpp` are plain C++17 (`:host` needs
+no CUDA); `warpline/stamp.cuh` and `warpline/sink.cuh` (what keeps a measured kernel's work in its SASS) are for nvcc and
+`warpline/run.hpp` is host code over the CUDA runtime: the example that includes both is built by `//examples:two_roles`, with the
+pinned toolkit."""
+
+load("@rules_cc//cc:defs.bzl", "cc_library")
+
+#: THE PRICING PRIMITIVE (`pricing.hpp`, docs/specs/floor/floor.md#the-pricing-primitive): a usage of a card's resources, each tagged
+#: with its situation, priced at the card's facts, and what binds: header-only, host and device, no allocation, no standard library.
+#: A kernel library's planning pass depends on it with a card's generated facts header (`warpline_card_header`, `defs.bzl`);
+#: warpline's Python floor binds the same functions (`warpline/pricing.py`) through `//warpline:_pricing.so`: one implementation.
+cc_library(
+    name = "pricing",
+    hdrs = ["pricing.hpp"],
+    includes = [".."],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE DEVICE-SIDE COMPOSERS (`compose.hpp`, docs/specs/floor/floor.md#composing-the-work): `piece`, `overlap`, `serial` and `then`
+#: over the pricing primitive, header-only, for a composer that runs on the device; the Python's are `warpline/compose.py`.
+cc_library(
+    name = "compose",
+    hdrs = ["compose.hpp"],
+    includes = [".."],
+    visibility = ["//:__subpackages__"],
+    deps = [":pricing"],
+)
+
+#: THE IN-KERNEL HALF's headers, for a workspace whose own rules compile its kernels: the files are there as data for a tool that
+#: calls a compiler itself.
+cc_library(
+    name = "stamp",
+    hdrs = [
+        "entry.hpp",
+        "sink.cuh",
+        "stamp.cuh",
+    ],
+    includes = [".."],
+    visibility = ["//:__subpackages__"],
+)
+
+cc_library(
+    name = "host",
+    hdrs = [
+        "entry.hpp",
+        "host.hpp",
+    ],
+    includes = [".."],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE RUN LAYER's header (`run.hpp`, docs/guides/run-layer.md): the stamp buffer and the marked region around the user's own
+#: launch, over the CUDA runtime, which the consumer's own CUDA rules provide (cuda_runtime.h, cuda_profiler_api.h, cudart); with
+#: `:host`'s headers. `//examples:two_roles` is built with it by the pinned toolkit.
+cc_library(
+    name = "run",
+    hdrs = [
+        "entry.hpp",
+        "host.hpp",
+        "run.hpp",
+    ],
+    includes = [".."],
+    visibility = ["//:__subpackages__"],
+)
+
+#: every header, as the files a compile of the pinned toolkit reads
+filegroup(
+    name = "headers",
+    srcs = glob(
+        ["*.hpp", "*.cuh"],
+        allow_empty = False,
+    ),
+    visibility = ["//:__subpackages__"],
+)
+
+#: the host header, which the host-writer's test reads as data
+exports_files(
+    ["host.hpp"],
+    visibility = ["//tests:__subpackages__"],
+)

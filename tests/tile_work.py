@@ -1,6 +1,6 @@
 """A WORK FUNCTION (docs/specs/floor/floor.md#the-work-function): the graph's `sample::tile()` as a function of its cell, `{"n": windows}`,
 the same work `tests/floor/tile.work.json` declares with expressions, here computed from the descriptor and the cell and composed with
-warpline's helpers (docs/specs/floor/floor.md#composing-the-work): `//:tile_floor_function_bound` and the floor's tests call it by its
+warpline's helpers (docs/specs/floor/floor.md#composing-the-work): `//tests:tile_floor_function_bound` and the floor's tests call it by its
 name, `tile_work:work`."""
 from warpline.compose import overlap, piece, serial, then, work as compose
 

@@ -14,6 +14,9 @@ failure, passing while the time is over the bound and failing once it is within.
 incompatible, so skipped, where no platform serves the device: it judges the tree where a GPU is served, and reads no store."""
 
 load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load(":test.bzl", "TIERS")
+
+_MAIN = Label("//warpline/checker:__main__.py")
 
 def _floor_bound_impl(ctx):
     bound = ctx.actions.declare_file(ctx.label.name + ".json")
@@ -79,37 +82,58 @@ _floor_bound = rule(
     },
 )
 
-def warpline_floor_bound(name, work = None, work_function = None, deps = [], **kwargs):
-    """A kernel's floor at a card's rates, written as the bound declarations its run manifests are judged by.
-
-    Args:
-      name: the target; its default output is `<name>.json`, the declarations.
-      work: the work declaration's file (`warpline-work/1`); or
-      work_function: the work function, `module.path:function`, imported from `deps` and called with the kernel's
-        descriptor (`descriptor`, a JSON file; none: `{}`) and the cell (`parameters` and `params`): its object is the work.
-      deps: the py_library targets the work function's module is in.
-      **kwargs: `rates` (mandatory), `clock_ghz` (mandatory), `parameters`, `params`, `descriptor`, `factor` (mandatory), `tolerance`,
-        `twin_tolerance`, `figure`,
-        `kernel`, `reason`, and the common attributes.
-    """
-    cli = None
+def _warpline_floor_bound_impl(name, visibility, work, work_function, deps, rates, clock_ghz, parameters, params, descriptor, factor, tolerance, twin_tolerance, figure, kernel, reason, tags):
+    cli = Label("//:checker_cli")
     if work_function:
-        cli = name + ".floor_cli"
+        cli = ":" + name + ".floor_cli"
         py_binary(
-            name = cli,
-            srcs = [Label("//:warpline/checker/__main__.py")],
-            main = Label("//:warpline/checker/__main__.py"),
+            name = name + ".floor_cli",
+            srcs = [_MAIN],
+            main = _MAIN,
             deps = [Label("//:checker")] + deps,
-            visibility = ["//visibility:private"],
-            tags = kwargs.get("tags", []),
+            tags = tags,
         )
     _floor_bound(
         name = name,
         work = work,
         work_function = work_function or "",
-        cli = (":" + cli) if cli else Label("//:checker_cli"),
-        **kwargs
+        cli = cli,
+        rates = rates,
+        clock_ghz = clock_ghz,
+        parameters = parameters,
+        params = params,
+        descriptor = descriptor,
+        factor = factor,
+        tolerance = tolerance,
+        twin_tolerance = twin_tolerance,
+        figure = figure,
+        kernel = kernel,
+        reason = reason,
+        tags = tags,
+        visibility = visibility,
     )
+
+warpline_floor_bound = macro(
+    implementation = _warpline_floor_bound_impl,
+    attrs = {
+        "work": attr.label(allow_single_file = [".json"], configurable = False, doc = "the work declaration's file (`warpline-work/1`); or `work_function`"),
+        "work_function": attr.string(configurable = False, doc = "the work function, `module.path:function`, imported from `deps` and called with the kernel's descriptor and the cell"),
+        "deps": attr.label_list(configurable = False, doc = "the py_library targets the work function's module is in"),
+        "rates": attr.label(mandatory = True, allow_single_file = [".json"], configurable = False, doc = "the card's rates (`warpline-rates/2`: the probes' table, or a card's facts with its rates)"),
+        "clock_ghz": attr.string(mandatory = True, configurable = False, doc = "the SM clock the floor is asked at, GHz (`1.98`)"),
+        "parameters": attr.label(allow_single_file = [".json"], configurable = False, doc = "the cell, a JSON object (`params` after it)"),
+        "params": attr.string_dict(configurable = False, doc = "fields of the cell: a name to a number's text (or a text)"),
+        "descriptor": attr.label(allow_single_file = [".json"], configurable = False, doc = "the kernel's descriptor, a JSON object: the work function's first argument"),
+        "factor": attr.string(mandatory = True, configurable = False, doc = "the bound's factor over the floor, the project's (`1.15`)"),
+        "tolerance": attr.string(default = "0.05", configurable = False),
+        "twin_tolerance": attr.string(default = "0.05", configurable = False),
+        "figure": attr.string(default = "launch/grid_ns", values = ["launch/grid_ns", "launch/ns", "launch/cycles"], configurable = False),
+        "kernel": attr.string(configurable = False, doc = "the kernel's pattern (default: the work's `kernel`)"),
+        "reason": attr.string(configurable = False, doc = "the project's words, written after the floor's in each bound's reason"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A kernel's floor at a card's rates, written as the bound declarations its run manifests are judged by; its default output is `<name>.json`, the declarations.",
+)
 
 def _output_impl(ctx):
     files = ctx.attr.src[DefaultInfo].files.to_list()
@@ -127,61 +151,64 @@ _output = rule(
                                doc = "the target: a timing session's action, a session, a run manifest, a file")},
 )
 
-def _floor_py_test(name, args, data, deps, owed, **kwargs):
+def _floor_py_test(name, args, data, deps, owed, tier, size, tags, visibility):
     args = args + (["--owed", "'%s'" % owed.replace("'", "")] if owed else [])
     py_test(
         name = name,
-        srcs = [Label("//:warpline/checker/__main__.py")],
-        main = Label("//:warpline/checker/__main__.py"),
+        srcs = [_MAIN],
+        main = _MAIN,
         args = args,
         data = data,
         deps = [Label("//:checker")] + deps,
-        **kwargs
+        size = size,
+        tags = tags + [tier],
+        visibility = visibility,
     )
 
-def warpline_floor_test(name, work_function, time, rates, factor, parameters = None, descriptor = None, deps = [], owed = None,
-                        **kwargs):
-    """A kernel's time against its floor: the test `<name>` judges the timing session's output `time` (`<name>.time`, its one
-    file or directory) against the work function's floor at the clock it ran at (`warpline floor --timing`).
-
-    Args:
-      name: the test.
-      work_function: the kernel's work function, `module.path:function`, imported from `deps`.
-      time: the kernel's timing session's output: the label of fsla-devtools' `device_session` action whose output is its sample
-        directory (a split session's `<name>.measured`). A device action: where no platform serves it, the test is skipped.
-      rates: the card's facts and rates (`@warpline//:warpline/facts/cards/<device>.json`).
-      factor: the project's factor over the floor (`1.15`).
-      parameters: the cell, a JSON file: the work function's second argument.
-      descriptor: the kernel's descriptor, a JSON file: its first (none: `{}`).
-      deps: the py_library targets the work function's module is in.
-      owed: why the kernel is known to be over its bound: the test then passes while it is over and fails once it is within
-        (`--owed`), so a kernel that meets its bound removes the mark.
-      **kwargs: passed to the test (`size`, `tags`).
-    """
-    _output(name = name + ".time", src = time, tags = kwargs.get("tags", []))
+def _warpline_floor_test_impl(name, visibility, work_function, time, rates, factor, parameters, descriptor, deps, owed, tier, size, tags):
+    _output(name = name + ".time", src = time, tags = tags)
     args = ["floor", work_function, "--rates", "$(rootpath %s)" % rates, "--timing", "$(rootpath :%s.time)" % name,
             "--factor", factor]
     args += ["--parameters", "$(rootpath %s)" % parameters] if parameters else []
     args += ["--descriptor", "$(rootpath %s)" % descriptor] if descriptor else []
-    _floor_py_test(name, args, [":%s.time" % name, rates] + [f for f in (parameters, descriptor) if f], deps, owed, **kwargs)
+    _floor_py_test(name, args, [":%s.time" % name, rates] + [f for f in (parameters, descriptor) if f], deps, owed, tier, size, tags, visibility)
 
-def warpline_run_floor_test(name, time, run, rates, factor, owed = None, **kwargs):
-    """A kernel's time against THE RUN'S FLOOR: the test `<name>` judges the timing session's output `time` against the run's
-    floor of the session `run` (its run manifest's `floor` part, priced again at the clock the time ran at), within `factor` and
-    not under it (`warpline floor --run --timing`), and prints the time, the floor, the ratio, the binding stream and each
-    region's floor, pass or fail.
+warpline_floor_test = macro(
+    implementation = _warpline_floor_test_impl,
+    attrs = {
+        "work_function": attr.string(mandatory = True, configurable = False, doc = "the kernel's work function, `module.path:function`, imported from `deps`"),
+        "time": attr.label(mandatory = True, allow_files = True, configurable = False, doc = "the kernel's timing session's output: the label of fsla-devtools' `device_session` action whose output is its sample directory (a split session's `<name>.measured`). A device action: where no platform serves it, the test is skipped"),
+        "rates": attr.label(mandatory = True, allow_single_file = True, configurable = False, doc = "the card's facts and rates"),
+        "factor": attr.string(mandatory = True, configurable = False, doc = "the project's factor over the floor (`1.15`)"),
+        "parameters": attr.label(allow_single_file = True, configurable = False, doc = "the cell, a JSON file: the work function's second argument"),
+        "descriptor": attr.label(allow_single_file = True, configurable = False, doc = "the kernel's descriptor, a JSON file: its first (none: `{}`)"),
+        "deps": attr.label_list(configurable = False, doc = "the py_library targets the work function's module is in"),
+        "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound: the test then passes while it is over and fails once it is within (`--owed`)"),
+        "tier": attr.string(default = "integration", values = TIERS, configurable = False),
+        "size": attr.string(default = "medium", values = ["small", "medium", "large", "enormous"], configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A kernel's time against its floor: the test `<name>` judges the timing session's output `time` (`<name>.time`, its one file or directory) against the work function's floor at the clock it ran at (`warpline floor --timing`).",
+)
 
-    Args:
-      name: the test.
-      time: the kernel's timing session's output, as `warpline_floor_test`'s (`<name>.time`).
-      run: a priced session (`warpline_session` with `rates`: its kept directory, `<name>.run`), or a run manifest with a `floor`.
-      rates: the card's facts and rates, the session's own (`@warpline//:warpline/facts/cards/<device>.json`).
-      factor: the project's factor over the run's floor.
-      owed: why the kernel is known to be over its bound (`--owed`): the test passes while it is over and fails once within.
-      **kwargs: passed to the test (`size`, `tags`).
-    """
-    _output(name = name + ".time", src = time, tags = kwargs.get("tags", []))
-    _output(name = name + ".run", src = run, tags = kwargs.get("tags", []))
+def _warpline_run_floor_test_impl(name, visibility, time, run, rates, factor, owed, tier, size, tags):
+    _output(name = name + ".time", src = time, tags = tags)
+    _output(name = name + ".run", src = run, tags = tags)
     args = ["floor", "--run", "$(rootpath :%s.run)" % name, "--rates", "$(rootpath %s)" % rates,
             "--timing", "$(rootpath :%s.time)" % name, "--factor", factor]
-    _floor_py_test(name, args, [":%s.time" % name, ":%s.run" % name, rates], [], owed, **kwargs)
+    _floor_py_test(name, args, [":%s.time" % name, ":%s.run" % name, rates], [], owed, tier, size, tags, visibility)
+
+warpline_run_floor_test = macro(
+    implementation = _warpline_run_floor_test_impl,
+    attrs = {
+        "time": attr.label(mandatory = True, allow_files = True, configurable = False, doc = "the kernel's timing session's output, as `warpline_floor_test`'s (`<name>.time`)"),
+        "run": attr.label(mandatory = True, allow_files = True, configurable = False, doc = "a priced session (`warpline_session` with `rates`: its kept directory, `<name>.run`), or a run manifest with a `floor`"),
+        "rates": attr.label(mandatory = True, allow_single_file = True, configurable = False, doc = "the card's facts and rates, the session's own"),
+        "factor": attr.string(mandatory = True, configurable = False, doc = "the project's factor over the run's floor"),
+        "owed": attr.string(configurable = False, doc = "why the kernel is known to be over its bound (`--owed`): the test passes while it is over and fails once within"),
+        "tier": attr.string(default = "integration", values = TIERS, configurable = False),
+        "size": attr.string(default = "medium", values = ["small", "medium", "large", "enormous"], configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A kernel's time against THE RUN'S FLOOR: the test `<name>` judges the timing session's output `time` against the run's floor of the session `run`, within `factor` and not under it (`warpline floor --run --timing`), and prints the time, the floor, the ratio, the binding stream and each region's floor, pass or fail.",
+)

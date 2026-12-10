@@ -1,0 +1,19 @@
+"""The cards' facts (`<slug>.json`: a product's own facts, its architecture and its measured rates)."""
+
+#: a card's facts file: the floor's tests and the probes' recording read it, and another repository's floors price at it
+exports_files(
+    glob(
+        ["*.json"],
+        allow_empty = False,
+    ),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "cards",
+    srcs = glob(
+        ["*.json"],
+        allow_empty = False,
+    ),
+    visibility = ["//warpline/facts:__pkg__"],
+)

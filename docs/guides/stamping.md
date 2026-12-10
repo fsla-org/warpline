@@ -211,7 +211,7 @@ cur.stamp(id);                                      // lands where it would have
 - The layout (`Cursor<CAP>::Parked`: `to` 8 bytes, `n`, `writers`) is checked in the header on the host, so a host
   program may size and place the slots. On the host `park` / `resume` are a one-lane copy (a test of the layout).
 - Park a cursor only across a region that peaks: it is a 16-byte store, a `__syncwarp` and a 16-byte load.
-  `examples/checker/park.cu` is two kernels around the same region; their SASS (`//:park_sass_test`) shows the parked
+  `examples/checker/park.cu` is two kernels around the same region; their SASS (`//tests/checker:park_sass_test`) shows the parked
   one needs fewer registers, with one 16-byte store and one 16-byte load and the region between them.
 
 ## What you still write yourself

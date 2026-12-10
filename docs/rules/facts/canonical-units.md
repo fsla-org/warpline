@@ -4,7 +4,7 @@ rule: A rate is stored in its canonical unit and reconciled at the clock: an SM'
 applies-to:
   - "warpline/facts/**"
   - "warpline/floor.py"
-enforced-by: //:test_facts (the schema names each stream's unit) and //:test_floor (the floor at a stated clock, the binding stream and the crossover clock named)
+enforced-by: //tests:test_facts (the schema names each stream's unit) and //tests:test_floor (the floor at a stated clock, the binding stream and the crossover clock named)
 ---
 Tensor, issue and shared streams are stored per cycle per SM with no clock; HBM, and L2 by measurement at two clocks, per
 nanosecond. `warpline.floor` computes a floor at a given SM clock, naming the binding stream and the crossover clock, and a

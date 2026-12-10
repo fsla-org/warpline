@@ -1,0 +1,6 @@
+"""The card writer's test inputs: a recording whose clocks the card throttled."""
+
+exports_files(
+    ["clock_throttled.json"],
+    visibility = ["//probes/record:__pkg__"],
+)

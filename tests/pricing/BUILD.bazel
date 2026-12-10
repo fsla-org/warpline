@@ -5,16 +5,13 @@ and the list scheduler (`test_pricing.py`); and `device.cu`, the primitive and t
 pinned toolkit. No GPU."""
 
 load("@rules_cc//cc:defs.bzl", "cc_binary")
-load("@rules_python//python:defs.bzl", "py_test")
 load("//:defs.bzl", "warpline_card_header")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-
-#: the hermetic check (`//toolchain:hermetic`) reads the device compile
-package(default_visibility = ["//toolchain:__pkg__"])
+load("//bazel/private:test.bzl", "warpline_py_test")
 
 warpline_card_header(
     name = "h100",
-    card = "//:warpline/facts/cards/h100-80gb-hbm3.json",
+    card = "//warpline/facts/cards:h100-80gb-hbm3.json",
 )
 
 cc_binary(
@@ -30,30 +27,32 @@ cc_binary(
     copts = ["-std=c++17"],
     deps = [
         ":h100",
-        "//:compose",
+        "//include/warpline:compose",
     ],
 )
 
 #: THE COMPOSERS ACROSS BOTH (docs/specs/floor/floor.md#composing-the-work): `compose.hpp` priced on the H100's header is the
 #: Python floor's floor of the same work composed with `warpline.compose`
-py_test(
+warpline_py_test(
     name = "test_compose_floor",
     size = "small",
     srcs = ["test_compose_floor.py"],
     args = ["$(rootpath :compose_floor)"],
     data = [":compose_floor"],
     main = "test_compose_floor.py",
-    deps = ["//:shared"],
+    tier = "integration",
+    deps = ["//warpline:shared"],
 )
 
-py_test(
+warpline_py_test(
     name = "test_pricing",
     size = "small",
     srcs = ["test_pricing.py"],
     args = ["$(rootpath :card_prices)"],
     data = [":card_prices"],
     main = "test_pricing.py",
-    deps = ["//:shared"],
+    tier = "integration",
+    deps = ["//warpline:shared"],
 )
 
 host_and_device_binary(
@@ -62,10 +61,11 @@ host_and_device_binary(
     archs = ["sm_90a"],
     hdrs = [
         ":h100_header",
-        "//:headers",
+        "//include/warpline:headers",
     ],
     includes = [
         "include",
         "$(GENDIR)/tests/pricing",
     ],
+    visibility = ["//:__subpackages__"],
 )

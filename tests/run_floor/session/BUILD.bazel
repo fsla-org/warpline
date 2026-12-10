@@ -1,0 +1,15 @@
+"""A priced session's run manifest, its floor part alone, on the H100, and its session file."""
+
+filegroup(
+    name = "session",
+    srcs = [
+        "run.manifest.json",
+        "session.json",
+    ],
+    visibility = ["//tests:__subpackages__"],
+)
+
+exports_files(
+    ["session.json"],
+    visibility = ["//tests:__subpackages__"],
+)

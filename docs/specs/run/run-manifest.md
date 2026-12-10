@@ -248,13 +248,13 @@ neither names no field. `check --run` refuses a file that is not a run manifest.
 `defs.bzl` judges a run manifest in a consumer's graph the way `warpline_check_test` judges a binary:
 
     load("@warpline//:defs.bzl", "warpline_check_test", "warpline_compare_test")
-    warpline_compare_test(name = "tile_run", manifests = ["tile.run.manifest.json"], declare = "tile.declarations.json")
+    warpline_compare_test(name = "tile_run", manifests = ["tile.run.manifest.json"], declare = ["tile.declarations.json"])
     warpline_check_test(name = "tile_check", binary = ":tile.cubin", declare = "tile.declarations.json",
                         runs = ["tile.run.manifest.json"])
 
 The run manifest is a file the project keeps (a run on a GPU wrote it, `warpline run`); the tests read it and run no GPU. `warpline_check`'s
-comparison action takes `runs` as well. `//:run_manifest_example` writes one in this repository's graph from a record the
-recorder's test helpers make and a profile fixture, and `//:run_manifest_compare_test` and `//:run_manifest_check_test` judge it
+comparison action takes `runs` as well. `//tests:run_manifest_example` writes one in this repository's graph from a record the
+recorder's test helpers make and a profile fixture, and `//tests:run_manifest_compare_test` and `//tests:run_manifest_check_test` judge it
 against `tests/run_manifest.declarations.json`.
 
 ## Why

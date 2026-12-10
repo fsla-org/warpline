@@ -1,0 +1,10 @@
+"""The architectures' facts (`<sm_XY>.json`: a compute capability's facts, whatever card has it)."""
+
+filegroup(
+    name = "architectures",
+    srcs = glob(
+        ["*.json"],
+        allow_empty = False,
+    ),
+    visibility = ["//warpline/facts:__pkg__"],
+)

@@ -1,0 +1,172 @@
+"""THE CHECKER'S FIXTURES: the saved vendor tools' outputs the checker's tests read (`<rule>/<kernel>/kernel.sass`, `kernel.cfg.dot`, `kernel.res`,
+`kernel.names`, ...), a tree of data files the tests walk by path, and the ones the graph builds (`:built`) from the example kernels
+(`//examples/checker`, on the pinned toolkit), laid out beside the saved ones. Each top-level folder of the saved ones is a group of its own,
+so a test names what it reads."""
+
+load("//bazel/private:fixtures.bzl", "checker_fixtures")
+
+#: THE BUILT FIXTURES: each example kernel's disassembly, graph, resources, names, build messages and line listing is the build's own
+#: output, laid out where the checker's tests read their fixtures (`<folder>/kernel.<ext>`); a kernel is shown on each rule whose folder
+#: lists it, and a source or a saved message is copied beside its kernel
+checker_fixtures(
+    name = "built",
+    copies = {
+        "//examples/checker/regions:marked.cu": "rules/region_marks/marked/kernel.sources/marked.cu",
+        "//examples/checker/regions:gaps.cu": "rules/region_marks/gaps/kernel.sources/gaps.cu",
+        "//examples/checker:bound.ptxas": "notices/bound.log",
+    },
+    exts = {
+        "//examples/checker:steps": "sass cfg.dot res names ptxas",
+        "//examples/checker:stages": "sass cfg.dot res names ptxas",
+        "//examples/checker:collectives": "sass cfg.dot res names",
+        "//examples/checker:mma": "sass cfg.dot res names",
+        "//examples/checker:step_rules.serialized": "sass cfg.dot res names",
+        "//examples/checker:step_rules.fenced": "sass cfg.dot res names",
+        "//examples/checker:step_rules.mixed_shapes": "sass cfg.dot res names",
+        "//examples/checker:step_rules.wait_all_work": "sass cfg.dot res names",
+        "//examples/checker:step_rules.wait_all_reads": "sass cfg.dot res names",
+        "//examples/checker:loads.loads_together": "sass cfg.dot res names",
+        "//examples/checker:loads.loads_split": "sass cfg.dot res names",
+        "//examples/checker:held.held_few": "sass cfg.dot res names lines",
+        "//examples/checker:held.held_many": "sass cfg.dot res names lines",
+        "//examples/checker:held.held_none": "sass cfg.dot res names lines",
+        "//examples/checker/regions:kernels.marked": "sass cfg.dot res names lines",
+        "//examples/checker/regions:kernels.gaps": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.int_division": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.int_clean": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.wide_integer": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.wide_clean": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.float_division": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.double_division": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.float_sqrt": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.float_reciprocal": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.transcendental": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.float_clean": "sass cfg.dot res names lines",
+        "//examples/checker/expansions:kernels.slow_call": "sass cfg.dot res names lines",
+        "//examples/checker:ranges": "sass cfg.dot res names ptxas lines life inline",
+    },
+    folders = {
+        "//examples/checker:steps": "example",
+        "//examples/checker:stages": "stages",
+        "//examples/checker:collectives": "collectives",
+        "//examples/checker:mma": "mma",
+        "//examples/checker:step_rules.serialized": "rules/step_serialized/serialized rules/accumulator_moved/serialized rules/wait_all_with_work/serialized",
+        "//examples/checker:step_rules.fenced": "rules/step_serialized/fenced rules/accumulator_moved/fenced",
+        "//examples/checker:step_rules.mixed_shapes": "rules/step_serialized/mixed_shapes rules/accumulator_moved/mixed_shapes",
+        "//examples/checker:step_rules.wait_all_work": "rules/wait_all_with_work/wait_all_work",
+        "//examples/checker:step_rules.wait_all_reads": "rules/wait_all_with_work/wait_all_reads",
+        "//examples/checker:loads.loads_together": "rules/load_behind_load/together",
+        "//examples/checker:loads.loads_split": "rules/load_behind_load/split",
+        "//examples/checker:held.held_few": "rules/loop_held/few",
+        "//examples/checker:held.held_many": "rules/loop_held/many",
+        "//examples/checker:held.held_none": "rules/loop_held/none",
+        "//examples/checker/regions:kernels.marked": "rules/region_marks/marked",
+        "//examples/checker/regions:kernels.gaps": "rules/region_marks/gaps",
+        "//examples/checker/expansions:kernels.int_division": "rules/expansion_integer_division/int_division",
+        "//examples/checker/expansions:kernels.int_clean": "rules/expansion_integer_division/int_clean",
+        "//examples/checker/expansions:kernels.wide_integer": "rules/expansion_wide_integer/wide_integer",
+        "//examples/checker/expansions:kernels.wide_clean": "rules/expansion_wide_integer/wide_clean",
+        "//examples/checker/expansions:kernels.float_division": "rules/expansion_float_division/float_division rules/expansion_slow_call/float_division",
+        "//examples/checker/expansions:kernels.double_division": "rules/expansion_float_division/double_division rules/expansion_float_sqrt/double_division",
+        "//examples/checker/expansions:kernels.float_sqrt": "rules/expansion_float_sqrt/float_sqrt",
+        "//examples/checker/expansions:kernels.float_reciprocal": "rules/expansion_float_reciprocal/float_reciprocal",
+        "//examples/checker/expansions:kernels.transcendental": "rules/expansion_transcendental/transcendental",
+        "//examples/checker/expansions:kernels.float_clean": "rules/expansion_float_division/float_clean rules/expansion_float_sqrt/float_clean rules/expansion_float_reciprocal/float_clean rules/expansion_transcendental/float_clean",
+        "//examples/checker/expansions:kernels.slow_call": "rules/expansion_slow_call/slow_call",
+        "//examples/checker:ranges": "ranges",
+    },
+    visibility = ["//:__subpackages__"],
+)
+
+filegroup(
+    name = "builds",
+    srcs = glob(["builds/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "exports",
+    srcs = glob(["exports/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "lines",
+    srcs = glob(["lines/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "notices",
+    srcs = glob(["notices/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "profile_rules",
+    srcs = glob(["profile_rules/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "regions",
+    srcs = glob(["regions/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "rules",
+    srcs = glob(["rules/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+#: the stack-memory rule's spill kernel, whose outputs a run manifest's check reads
+filegroup(
+    name = "stack_memory_spill",
+    srcs = glob(["rules/stack_memory/spill/kernel.*"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "usage",
+    srcs = glob(["usage/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+filegroup(
+    name = "usage_real",
+    srcs = glob(["usage_real/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
+#: every fixture a checker test reads: the saved ones and the built
+filegroup(
+    name = "all",
+    srcs = [
+        ":builds",
+        ":built",
+        ":exports",
+        ":lines",
+        ":notices",
+        ":profile_rules",
+        ":regions",
+        ":rules",
+        ":usage",
+        ":usage_real",
+    ],
+    visibility = ["//tests:__subpackages__"],
+)
+
+#: the files a test of another package names one by one
+exports_files(
+    [
+        "profile_rules/shared_wavefronts_excess/conflicted/source.csv",
+        "rules/stack_memory/spill/kernel.cfg.dot",
+        "rules/stack_memory/spill/kernel.names",
+        "rules/stack_memory/spill/kernel.res",
+        "rules/stack_memory/spill/kernel.sass",
+        "usage/details.csv",
+        "usage/source.csv",
+    ],
+    visibility = ["//tests:__pkg__"],
+)

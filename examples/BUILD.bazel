@@ -1,6 +1,6 @@
 load("//bazel/private:cuda.bzl", "host_and_device_binary", "host_compiler")
 
-#: nvcc's host compiler, the build's C++ toolchain (`bazel/private/cuda.bzl`'s `$(HOST_CC)`), for every compile of the examples, the
+#: nvcc's host compiler, the build's C++ toolchain (`bazel/private/cuda.bzl`'s `host_compiler`), for every compile of the examples, the
 #: probes' SASS (`//probes`) and the floor's test kernels (`//tests/floor`)
 host_compiler(
     name = "host_cc",
@@ -9,12 +9,12 @@ host_compiler(
 
 #: THE STAMP EXAMPLE, built with the pinned toolkit (`@cuda_tools`): `two_roles.cu`, a producer warp and a consumer warp
 #: (README.md). `bazel build //examples:two_roles` writes the program (`two_roles.bin`, for a machine with a GPU to run) and
-#: its SASS; `//:stamp_example_test` reads the SASS for the compiled-out claim. Nothing here needs a GPU or a CUDA install.
+#: its SASS; `//tests/recorder:stamp_example_test` reads the SASS for the compiled-out claim. Nothing here needs a GPU or a CUDA install.
 host_and_device_binary(
     name = "two_roles",
     src = "two_roles.cu",
     archs = ["sm_80", "sm_90a"],
-    hdrs = ["//:headers"],
+    hdrs = ["//include/warpline:headers"],
     includes = ["include"],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )

@@ -356,7 +356,7 @@ key, a shared L2 usage the row of the largest footprint at most its own), a row'
 parts), and the cost. READERS OF RATES GO THROUGH IT (Blake, 2026-12-02, "5 ok"): the facts hold the data and select nothing
 (`Rate` has no `rate_at`), and a reader's rate at a clock and a situation is the binding's (`warpline.pricing.rate_at`,
 `warpline.pricing.speed`), one implementation. WARPLINE'S PYTHON FLOOR BINDS THE SAME C++ (`warpline/pricing.py`, entry points version 4, by ctypes over
-`//:warpline/_pricing.so`, built from `warpline/pricing.cc`; `WARPLINE_PRICING_LIB` names another): `floor`'s phases, groups,
+`//warpline:_pricing.so`, built from `warpline/pricing.cc`; `WARPLINE_PRICING_LIB` names another): `floor`'s phases, groups,
 the device's term, the counters' bands and the streams the counters show are priced through it, and `//tests/pricing:test_pricing`
 holds the H100's generated header, priced at compile time (a `static_assert`) and at run time, to the binding's prices over
 the card's facts file, the header's streams, scopes and covers to the facts' schema and the binding's rate at a clock and a
@@ -564,7 +564,7 @@ a run stamped in more detail is a detail run, read beside the coarse ones and no
 
 `defs.bzl`'s `warpline_floor_bound` is the floor as a build action: the work (`work`, a declaration's file, or
 `work_function`, `module.path:function`, with the `deps` its module is in, and the kernel's `descriptor`, a JSON file), the rates (a file: the project's own table, or a
-shipped card's facts, `@warpline//:warpline/facts/cards/h100-80gb-hbm3.json`), the SM clock the floor is asked at
+shipped card's facts, `@warpline//warpline/facts/cards:h100-80gb-hbm3.json`), the SM clock the floor is asked at
 (`clock_ghz`: the bound judges each run at its own, and this one prices the counters' bands), the cell (`parameters`, a
 JSON file, and `params`, a name to a value's text), the project's `factor`, the counters' `tolerance`, the twin's
 `twin_tolerance` and the `figure`; its default output is the declarations
@@ -573,12 +573,12 @@ file, and its output group `floor` the floor's text. A project's gate is then th
 
     load("@warpline//:defs.bzl", "warpline_compare_test", "warpline_floor_bound")
     warpline_floor_bound(name = "tile_bound", work_function = "my.kernels:tile_work", deps = [":kernels"],
-                         rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json", clock_ghz = "1.98",
+                         rates = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json", clock_ghz = "1.98",
                          params = {"n": "10"}, factor = "1.15")
     warpline_compare_test(name = "tile_floor", manifests = ["tile.stamped.run.manifest.json",
-                                                           "tile.profiled.run.manifest.json"], declare = ":tile_bound")
+                                                           "tile.profiled.run.manifest.json"], declare = [":tile_bound"])
 
-`declare` takes the bound alone or a list read as one, `declare = [":tile_bound", "tile.coverage.json"]` (`compare
+`declare` is a list of files read as one, `declare = [":tile_bound", "tile.coverage.json"]` (`compare
 --declare A --declare B`, `declare.joined`): the project's own declarations beside the bound, such as `{"coverage": true, "declarations": [{"check": "waive", ...}]}`, which asks that every
 field of the run manifests be held by a bound or waived with its reason (the coverage check, [the manifest's
 checkers](../checker/manifest.md)). The bound holds the time and every counter; the project waives what it does not hold.
@@ -606,16 +606,16 @@ incompatible where no platform serves the device, so a gate that serves none SKI
 it is.
 
     warpline_floor_test(name = "floor", work_function = "tile_work:work", deps = [":works"], time = ":time.measured",
-                        rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json", parameters = ":tile.cell.json",
+                        rates = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json", parameters = ":tile.cell.json",
                         factor = "1.15", owed = "restored as it was, 7x its floor")
     warpline_run_floor_test(name = "run_floor", time = ":time.measured", run = ":inspect.counters",
-                            rates = "@warpline//:warpline/facts/cards/h100-80gb-hbm3.json", factor = "1.15")
+                            rates = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json", factor = "1.15")
 
-`//:timed_floor_test`, `//:run_floor_test` and `//:run_floor_owed_test` are both tests in this repository, over a cut of a timing
+`//tests:timed_floor_test`, `//tests:run_floor_test` and `//tests:run_floor_owed_test` are both tests in this repository, over a cut of a timing
 session's output (`tests/run_floor/timing/session.json`) and a run manifest the graph prices from the checker's usage fixture.
 
-`//:tile_floor_bound` and `//:tile_floor_function_bound` (the file and the function, `tests/tile_work.py`), judged by
-`//:run_manifest_floor_test` and `//:run_manifest_floor_function_test`, are that pair in this repository, over the graph's
+`//tests:tile_floor_bound` and `//tests:tile_floor_function_bound` (the file and the function, `tests/tile_work.py`), judged by
+`//tests:run_manifest_floor_test` and `//tests:run_manifest_floor_function_test`, are that pair in this repository, over the graph's
 stamped run of `sample::tile()` and a profiled one (`tests/floor/tile.counters.csv`), at `tests/floor/tile.rates.json`.
 
 ### The probes
@@ -635,7 +635,7 @@ parameters, or says why it is not measurable there:
         ...};
     int main(int argc, char** argv) { return probes::run<kSm90a>(argc, argv, {"probes/sm90a.cu", 9, 0}); }
 
-The facts list is `probes/common/facts.cuh` (`//:test_probes` holds it to the schema's every fact, in its order), and the
+The facts list is `probes/common/facts.cuh` (`//tests:test_probes` holds it to the schema's every fact, in its order), and the
 program (`probes/common/program.cuh`'s `run`) refuses to COMPILE a descriptor that leaves a fact unanswered, answers one
 twice or answers one the list does not hold (`static_assert`, the compiler's message naming the fact's index,
 `Unanswered<I>`). A fact the schema gains is so a fact every descriptor answers, measured or not measurable with why. The
@@ -807,10 +807,10 @@ Two targets run it:
 
     bazel test //tests/floor:h100_test                  # THE DEVICE TEST: the kernels run on an H100 (the recording), judged
     bazel run //tests/floor:record -- --from .bazel/bin/tests/floor/h100_recording   # that recording kept as the fixtures
-    bazel test //tests/floor:fixtures_h100-80gb-hbm3    # the kept runs, judged with no GPU
+    bazel test //tests/floor/fixtures:fixtures.h100-80gb-hbm3    # the kept runs, judged with no GPU
 
 `//tests/floor:h100_test` judges the recording the same build made on the card (`--fresh`). The recording kept as test data,
-`tests/floor/fixtures/<device>/`, is judged by `//tests/floor:fixtures_<device>`, generated for each recorded device (none
+`tests/floor/fixtures/<device>/`, is judged by `//tests/floor/fixtures:fixtures.<device>`, generated for each recorded device (none
 exists until one is recorded), on every build. A run under its floor would be held by name (`REFUTED`; by name and run on
 the kept runs, by name on a fresh recording), its floor's own bound left out of its held declarations; on the H100's card
 recorded at 8 locked clocks none is: at the clock each ran at, `stream` is 1.013 of its floor, `shared` 1.003, `mma` 1.101

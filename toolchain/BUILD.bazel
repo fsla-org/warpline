@@ -3,9 +3,9 @@ this workspace's Bazel release is the one fsla-devtools' shared pins are tested 
 package a workspace that depends on warpline never loads, so the dev dependency's rules are loaded here and not in the root
 package."""
 
-load("@rules_python//python:defs.bzl", "py_test")
 load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
 load("//:defs.bzl", "warpline_cuda_toolchain")
+load("//bazel/private:test.bzl", "warpline_py_test")
 
 exports_files(["cuda_tools.BUILD", "nsight_compute.BUILD", "requirements.lock"])
 
@@ -58,32 +58,32 @@ repo_checks(
     },
     targets = [
         ":pinned_ncu",
-        "//:checker_cli",
-        "//:cli",
-        "//:checker_fixtures_built",
-        "//:graph_manifest_test",
-        "//:graph_shifted_test",
-        "//:launch_set",
-        "//:recorder_cli",
-        "//:recorder_test_host",
-        "//:run_manifest_check_test",
-        "//:run_manifest_compare_test",
-        "//:run_manifest_floor_function_test",
-        "//:run_manifest_floor_test",
-        "//:stamp_example_test",
-        "//:test_command",
-        "//:test_floor",
-        "//:test_listing",
-        "//:timed_floor_test",
-        "//:run_floor_test",
-        "//:run_floor_owed_test",
-        "//:test_run",
-        "//:test_run_manifest",
+        "//warpline/checker:checker_cli",
+        "//warpline:cli",
+        "//tests/checker/fixtures:built",
+        "//tests/checker:graph_manifest_test",
+        "//tests/checker:graph_shifted_test",
+        "//tests/recorder:launch_set",
+        "//warpline/recorder:recorder_cli",
+        "//tests/recorder:test_host",
+        "//tests:run_manifest_check_test",
+        "//tests:run_manifest_compare_test",
+        "//tests:run_manifest_floor_function_test",
+        "//tests:run_manifest_floor_test",
+        "//tests/recorder:stamp_example_test",
+        "//tests:test_command",
+        "//tests:test_floor",
+        "//tests:test_listing",
+        "//tests:timed_floor_test",
+        "//tests:run_floor_test",
+        "//tests:run_floor_owed_test",
+        "//tests:test_run",
+        "//tests:test_run_manifest",
         "//:wheel",
         "//docs:docrefs",
         "//docs:rules",
         "//examples:two_roles",
-        "//:directory_manifest_test",
+        "//tests/checker:directory_manifest_test",
         "//examples/checker:collectives_check",
         "//examples/checker:directory_check",
         "//examples/checker:held_check",
@@ -109,9 +109,10 @@ repo_checks(
 )
 
 #: the profiler the run layer runs is the pin's release
-py_test(
+warpline_py_test(
     name = "pinned_ncu",
     size = "small",
+    tier = "integration",
     srcs = ["pinned_ncu_test.py"],
     args = [
         "$(rootpath @nsight_compute//:ncu)",

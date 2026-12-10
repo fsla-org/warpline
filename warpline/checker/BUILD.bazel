@@ -1,0 +1,65 @@
+"""THE CHECKER (`warpline/checker/`, docs/guides/checking.md): the vendor tools' outputs (SASS, the control-flow graph, resource usage, the
+build's notices) read into the kernel model, the rules and the static manifest's collection, and a profiler's exports read into a
+run manifest's rules. Depends on `//warpline:shared` and on nothing of the recorder. `bazel/private/checker.bzl`'s macros depend on
+`:checker` and on `:checker_cli` alone. `:core` is the model, its readers and the rule's form, which the rules (`//warpline/checker/rules`)
+read and `:checker` completes: the rules read `:core` and `:checker` reads the rules."""
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+#: the command's entry, for a target in another package (`bazel/private/checker.bzl`'s tests run it)
+exports_files(
+    ["__main__.py"],
+    visibility = ["//visibility:public"],
+)
+
+py_library(
+    name = "core",
+    srcs = [
+        "__init__.py",
+        "base_ledger.py",
+        "flow.py",
+        "held.py",
+        "loops.py",
+        "manifest.py",
+        "model.py",
+        "ncu.py",
+        "notices.py",
+        "readers.py",
+        "regions.py",
+        "rule.py",
+    ],
+    visibility = ["//warpline/checker/rules:__pkg__"],
+    deps = [
+        "//warpline:shared",
+        "//warpline/facts",
+    ],
+)
+
+py_library(
+    name = "checker",
+    srcs = [
+        "__main__.py",
+        "census.py",
+        "cli.py",
+        "lines.py",
+        "runner.py",
+        "usage.py",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":core",
+        "//warpline:shared",
+        "//warpline/checker/rules",
+        "//warpline/facts",
+    ],
+)
+
+#: `bazel run //:checker_cli -- check|manifest|compare|run-manifest ...`: the checker's verbs, with the common ones (what
+#: `bazel/private/checker.bzl` runs)
+py_binary(
+    name = "checker_cli",
+    srcs = ["__main__.py"],
+    main = "__main__.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":checker"],
+)

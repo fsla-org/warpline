@@ -195,8 +195,8 @@ An architecture is a file under `architectures/` stating every required fact wit
 its facts, and holding its rates once its recording has measured them (a recording target under `probes/record/`). A fact the
 schema lacks is added to `schema.json` first (its name, unit and doc, `optional` where some hardware has no such part), in a
 change that adds it to every file that must state it, to the probes' facts list (`probes/common/facts.cuh`, which
-`//:test_probes` holds to the schema) and to every descriptor's answers; a change that breaks a reader is `warpline-facts/2`.
-`tests/test_facts.py` (`//:test_facts`, in the gate) reads every shipped file against the schema and holds that the module
+`//tests:test_probes` holds to the schema) and to every descriptor's answers; a change that breaks a reader is `warpline-facts/2`.
+`tests/test_facts.py` (`//tests:test_facts`, in the gate) reads every shipped file against the schema and holds that the module
 imports nothing of warpline.
 
 ## Why

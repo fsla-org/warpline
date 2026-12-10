@@ -1,0 +1,25 @@
+"""THE FLOOR ON A CARD'S RECORDED RUNS: the runs `//tests/floor:record` kept under `<device>/<kernel>/` (a data tree the test walks by path), and
+one test a device whose runs are kept, `fixtures.<device>`, at its shipped facts (`warpline/facts/cards/<device>.json`); none recorded, no
+test. No GPU."""
+
+load("//bazel/private:floor_tests.bzl", "warpline_floor_fixtures")
+
+_DEVICES = sorted({path.split("/")[0]: None for path in glob(["*/*/run.manifest.json"], allow_empty = True)})
+
+filegroup(
+    name = "runs",
+    srcs = glob(["**/*.json", "**/*.csv"], allow_empty = True),
+    visibility = ["//tests/floor:__pkg__"],
+)
+
+warpline_floor_fixtures(
+    name = "fixtures",
+    cards = ["//warpline/facts/cards:%s.json" % device for device in _DEVICES],
+    data = [":runs"],
+    deps = ["//warpline"],
+    devices = _DEVICES,
+    script = "//tests/floor:test_floor_fixtures.py",
+    size = "small",
+    work = "//tests/floor:work",
+    visibility = ["//:__subpackages__"],
+)

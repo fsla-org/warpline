@@ -1,0 +1,135 @@
+"""THE RECORDER'S TESTS (`tests/recorder/`): on synthetic records and launches; they import the recorder alone. The synthetic launch
+(`launch_set`), the stamped run's record the graph's run manifest is made from (`run_example.record.json`) and the host header's
+and the cursor's programs the tests read."""
+
+load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("//bazel/private:cuda.bzl", "host_and_device_binary")
+load("//bazel/private:test.bzl", "warpline_py_test", "warpline_py_tests")
+
+py_library(
+    name = "helpers",
+    srcs = [
+        "__init__.py",
+        "helpers.py",
+    ],
+    visibility = ["//tests:__subpackages__"],
+    deps = [
+        "//tests:init",
+        "//warpline/recorder",
+    ],
+)
+
+py_library(
+    name = "launch_gen",
+    srcs = ["launch_gen.py"],
+    visibility = ["//tests:__subpackages__"],
+    deps = [":helpers"],
+)
+
+#: `bazel run //tests/recorder:launch_set -- /tmp/set_synth`: a synthetic launch (a plain variant and a stamped variant, three runs
+#: each, the stamped record carrying the launch's two edges) written under a directory; the tests use the same generator
+py_binary(
+    name = "launch_set",
+    srcs = ["launch_gen.py"],
+    main = "launch_gen.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":helpers"],
+)
+
+#: one test a file, `tests.<file's stem>`
+warpline_py_tests(
+    name = "tests",
+    size = "medium",
+    imports = [".."],
+    srcs = ["__init__.py"],
+    tests = glob(
+        ["test_*.py"],
+        allow_empty = False,
+        exclude = ["test_host.py"],
+    ),
+    tier = "unit",
+    deps = [
+        ":helpers",
+        ":launch_gen",
+        "//tests:init",
+        "//warpline/recorder",
+        "//warpline/recorder/importers",
+    ],
+)
+
+#: hand-made rows written as records through the host header, for `test_host.py` (no GPU)
+cc_binary(
+    name = "host_gen",
+    srcs = ["host_gen.cc"],
+    copts = ["-std=c++17"],
+    deps = ["//include/warpline:host"],
+)
+
+warpline_py_test(
+    name = "test_host",
+    size = "medium",
+    srcs = ["test_host.py"],
+    args = ["$(rootpath :host_gen)"],
+    data = [
+        ":host_gen",
+        "//include/warpline:host.hpp",
+    ],
+    imports = [".."],
+    main = "test_host.py",
+    tier = "unit",
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/recorder"],
+)
+
+#: A STAMPED RUN, written by the recorder's helpers (`run_record_gen.py`): the record of the graph's run manifest
+py_binary(
+    name = "run_record_gen",
+    srcs = ["run_record_gen.py"],
+    main = "run_record_gen.py",
+    deps = [":helpers"],
+)
+
+genrule(
+    name = "run_record_example",
+    outs = ["run_example.record.json"],
+    cmd = "$(execpath :run_record_gen) $@",
+    tools = [":run_record_gen"],
+    visibility = ["//tests:__pkg__"],
+)
+
+host_and_device_binary(
+    name = "park_host",
+    src = "park_host.cu",
+    archs = ["sm_80"],
+    hdrs = ["//include/warpline:headers"],
+    includes = ["include"],
+)
+
+#: THE CURSOR'S PARK / RESUME on the host (`park_host.cu`, built with nvcc, no GPU): a parked cursor resumes to the same row and count
+warpline_py_test(
+    name = "park_host_test",
+    size = "small",
+    srcs = ["park_host.py"],
+    args = ["$(rootpath :park_host.bin)"],
+    data = [":park_host.bin"],
+    main = "park_host.py",
+    tier = "integration",
+)
+
+warpline_py_test(
+    name = "stamp_example_test",
+    size = "small",
+    srcs = ["stamp_example.py"],
+    args = ["$(rootpath //examples:two_roles.sass)"],
+    data = ["//examples:two_roles.sass"],
+    main = "stamp_example.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+)
+
+#: the variants' tests, which the session's tests run again over a session's records
+exports_files(
+    ["test_variants.py"],
+    visibility = ["//tests:__pkg__"],
+)

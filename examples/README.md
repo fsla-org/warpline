@@ -11,7 +11,7 @@ Build, from the repository root, with its pinned toolkit (CUDA 13.5, fetched by 
 
     bazel build //examples:two_roles           # bazel-bin/examples/two_roles.bin, and two_roles.sass beside it (sm_80)
 
-`bazel test //:stamp_example_test` reads that build's SASS for the claim below. With your own nvcc instead (CUDA 11+; change
+`bazel test //tests/recorder:stamp_example_test` reads that build's SASS for the claim below. With your own nvcc instead (CUDA 11+; change
 `sm_80` to your GPU's architecture; no other dependency):
 
     nvcc -std=c++17 -arch=sm_80 -I../include two_roles.cu -o two_roles

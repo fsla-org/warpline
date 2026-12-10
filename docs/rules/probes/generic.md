@@ -3,7 +3,7 @@ id: probes/generic
 rule: Probes are generic: the primitives are in probes/common, one descriptor an architecture answers every fact of the facts list, and one recording target a card writes that card's facts.
 applies-to:
   - "probes/**"
-enforced-by: the descriptor's `static_assert` in probes/common/program.cuh (a fact left unanswered, answered twice or not in the list does not compile) and //:test_probes (the facts list is the schema's facts, in its order)
+enforced-by: the descriptor's `static_assert` in probes/common/program.cuh (a fact left unanswered, answered twice or not in the list does not compile) and //tests:test_probes (the facts list is the schema's facts, in its order)
 ---
 `probes/common/` holds the measurement primitives, arch-guarded where an instruction needs it. A descriptor per
 architecture (`probes/sm90a.cu`, ...) maps each fact of warpline's facts list to a primitive with its parameters, or

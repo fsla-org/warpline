@@ -1,0 +1,12 @@
+"""THE SAME KERNEL WITH LINES INSERTED ABOVE ITS LOOPS (`held_many.cu`: a header comment and blank lines before the code): its manifest
+has the same field paths and values as `//examples/checker:held_many`'s (only the loops' `at` notes differ)."""
+
+load("//bazel/private:cuda.bzl", "kernel_outputs")
+
+kernel_outputs(
+    name = "held_many",
+    src = "held_many.cu",
+    arch = "sm_90a",
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)

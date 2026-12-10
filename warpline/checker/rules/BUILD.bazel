@@ -1,0 +1,17 @@
+"""THE CHECKER'S RULES (`warpline/checker/rules/`, docs/guides/writing-a-rule.md): one module a rule, over the kernel model."""
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "rules",
+    srcs = glob(
+        ["*.py"],
+        allow_empty = False,
+    ),
+    visibility = ["//warpline/checker:__pkg__"],
+    deps = [
+        "//warpline:shared",
+        "//warpline/checker:core",
+        "//warpline/facts",
+    ],
+)

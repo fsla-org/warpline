@@ -4,22 +4,24 @@ device action routed by fsla-devtools' rules (a development dependency), so a wo
 this package. Nothing here needs a GPU to build but a card's recording."""
 
 load("@fsla_devtools//bazel:defs.bzl", "store_samples")
-load("@rules_python//python:defs.bzl", "py_binary", "py_test")
+load("@rules_python//python:defs.bzl", "py_binary")
 load("@warpline_env//:flags.bzl", "VENV")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//bazel/private:recording.bzl", "probe_recording", "probe_recording_sample")
-
-#: the hermetic check (`//toolchain:hermetic`) reads the recordings
-package(default_visibility = ["//toolchain:__pkg__"])
+load("//bazel/private:recording.bzl", "probe_recording_sample", "probe_recordings")
+load("//bazel/private:test.bzl", "warpline_py_test")
 
 #: THE WRITER: `--from` recordings' directories into the checkout's card (several locked clocks': its points); on a machine with the
 #: card, `--probe-bin probes/sm90a.bin` runs the probe and writes it at once
 py_binary(
     name = "card",
     srcs = ["record_card.py"],
-    data = ["//probes:sm80", "//probes:sm90a"],
+    data = [
+        "//probes:sm80",
+        "//probes:sm90a",
+    ],
     main = "record_card.py",
-    deps = ["//:facts"],
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/facts"],
 )
 
 #: THE RECORDING AS A SAMPLE OF THE RESULTS STORE (`h100.sample` below): the recordings' directories laid out as the store step's sample
@@ -28,7 +30,7 @@ py_binary(
     name = "sample",
     srcs = ["sample.py"],
     main = "sample.py",
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE TABLE A PROBE WRITES, with no card: the sweeps over made-up counts, written by the probes' own writer
@@ -37,21 +39,38 @@ host_and_device_binary(
     name = "table_test",
     src = "table_test.cu",
     archs = ["sm_80"],
-    hdrs = ["//:headers", "//probes:common"],
-    includes = ["include", "."],
+    hdrs = [
+        "//include/warpline:headers",
+        "//probes/common",
+    ],
+    includes = [
+        "include",
+        ".",
+    ],
 )
 
 #: THE WRITER'S READING of the table a probe writes (its sweeps, the rows that reached their plateau and the ones that did
 #: not), and its refusal of a row under the hardware's peak, on the shipped H100 card's own table. No GPU
-py_test(
+warpline_py_test(
     name = "test_record_card",
     size = "small",
-    srcs = ["record_card.py", "sample.py", "test_record_card.py"],
+    srcs = [
+        "record_card.py",
+        "sample.py",
+        "test_record_card.py",
+    ],
     args = ["$(rootpath :table_test.bin)"],
-    data = [":table_test.bin", "fixtures/clock_throttled.json"],
+    data = [
+        ":table_test.bin",
+        "//probes/record/fixtures:clock_throttled.json",
+    ],
     imports = ["."],
     main = "test_record_card.py",
-    deps = ["//:facts", "//:shared"],
+    tier = "unit",
+    deps = [
+        "//warpline:shared",
+        "//warpline/facts",
+    ],
 )
 
 #: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (the card to
@@ -59,25 +78,30 @@ py_test(
 #: 900 to 1980 MHz (the H100 SXM's default) 150 MHz apart, its commit the checkout's HEAD; `h100` is all 8:
 #: `bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)`, then
 #: `bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*` writes their points into the card
-_H100_MHZ = [900, 1050, 1200, 1350, 1500, 1650, 1800, 1980]
-
-[probe_recording(
-    name = "h100_" + ("0" if mhz < 1000 else "") + str(mhz),
-    clock_mhz = mhz,
+probe_recordings(
+    name = "h100",
+    clocks_mhz = [
+        900,
+        1050,
+        1200,
+        1350,
+        1500,
+        1650,
+        1800,
+        1980,
+    ],
     needs = [
         "sm_90a",
         "gpu_exclusive",
         "gpu_clock_lock",
     ],
     probe = "//probes:sm90a",
-    tags = ["manual"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
     timeout_s = 900,
-) for mhz in _H100_MHZ]
-
-filegroup(
-    name = "h100",
-    srcs = [":h100_" + ("0" if mhz < 1000 else "") + str(mhz) for mhz in _H100_MHZ],
-    tags = ["manual"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE H100's RECORDING AS A SAMPLE OF THE RESULTS STORE, at the label `@warpline//probes/record:h100` (fsla-results' `records/warpline/probes/record/h100/<run>`):
@@ -88,7 +112,11 @@ probe_recording_sample(
     name = "h100.sample",
     recording = "h100",
     recordings = [":h100"],
-    tags = ["manual"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
 )
 
 store_samples(

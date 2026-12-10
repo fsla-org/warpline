@@ -196,18 +196,18 @@ sessions on one box), cached on its own inputs, and its kept directory (`<name>.
 the built LIBRARY its entry runs (`library`, with the workspace's `toolkit`) groups its samples into the kernel's regions (the
 `@region` markers of its `sources`) by the library's line listing, which it makes itself (`<name>.listing`: `warpline_listing`,
 `bazel/private/listing.bzl`, below). A profiled session given its card's facts file (`rates`, a label of any repository: a
-shipped card's `@warpline//:warpline/facts/cards/h100-80gb-hbm3.json`, a workspace's own file) and its unit (`unit =
+shipped card's `@warpline//warpline/facts/cards:h100-80gb-hbm3.json`, a workspace's own file) and its unit (`unit =
 "window=64"`) writes the run's floor into its run manifest; the session stages the file into its own package (`<name>.rates`,
 `staged_file`), since the instrument's tree holds another repository's file at a path of its own and a file of the package at
-the path its `$(rootpath)` names (`//:test_session_rates`); `warpline floor --run <name>.dir --rates ...` compares a time with it,
+the path its `$(rootpath)` names (`//tests:test_session_rates`); `warpline floor --run <name>.dir --rates ...` compares a time with it,
 and `warpline_run_floor_test` judges a kernel's timing session's output against it ([a kernel's
 time](../specs/floor/floor.md#a-kernels-time)).
 A profiled session takes its profiler from this repository (`PROFILER`, `bazel/private/session.bzl`: `@nsight_compute//:ncu` and
 `:profiler`, which resolve from warpline's repository in any workspace), so it declares none; a workspace may pass its own `ncu`
-(labels) to run another. `//:test_session_profiler` holds a profiled session declared with no `ncu` to it. An overlap is a CPU
+(labels) to run another. `//tests:test_session_profiler` holds a profiled session declared with no `ncu` to it. An overlap is a CPU
 action (`warpline_overlap`) over the sessions' directories.
-`//:overlap_example` is one over two sessions on the runner's stub task, one kernel at two places that differ in a template
-argument, checked by `//:test_session_graph`.
+`//tests:overlap_example` is one over two sessions on the runner's stub task, one kernel at two places that differ in a template
+argument, checked by `//tests:test_session_graph`.
 
 ## The breakdown: the profiler's samples in the kernel's regions
 

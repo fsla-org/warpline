@@ -6,7 +6,7 @@ family leads the counters' shares of the rows' rates), every counter its work ex
 a deliberately wrong work is refused by the counters naming the stream, and the idle check passes it as declared (the
 `serial` kernel refused without its declaration).
 
-Two targets run it. `//tests/floor:fixtures_<device>` reads the runs recorded once on the card and kept as test data
+Two targets run it. `//tests/floor/fixtures:fixtures.<device>` reads the runs recorded once on the card and kept as test data
 (`tests/floor/fixtures/<device>/`), with no GPU: a refuted floor is held by its run, exactly. `//tests/floor:h100_test`, the
 device test, reads the runs its recording made on an H100 that build (`--fresh`): a refuted floor is held by name alone.
 

@@ -5,95 +5,86 @@ fails on a refusal). Each may judge the kernels' RUN MANIFESTS with the binary's
 declarations file; `warpline_compare_test` judges manifest files alone (a run manifest the project keeps)."""
 
 load("@rules_python//python:defs.bzl", "py_test")
+load(":test.bzl", "TIERS")
+
+#: the checker's command, a test's `main`: `warpline/checker/__main__.py`, exported by the checker's package
+_MAIN = Label("//warpline/checker:__main__.py")
 
 def _data_args(args, data, flag, label):
     args.extend([flag, "$(rootpath %s)" % label])
     if label not in data:
         data.append(label)
 
-def warpline_check_test(name, declare, binary = None, fixture = None, arch = None, toolkit = None, notices = None, ledger = None, runs = None, notes = None, lines = None, sources = None, **kwargs):
-    """Runs `warpline check` on a kernel and fails on a refusal.
-
-    Args:
-      name: the test's name.
-      declare: the project's declarations file (JSON): per kernel, the findings a rule may report, and why; it may
-        also carry `notes`, the project's own text per rule, printed after a refusal's fix.
-      binary: a label whose single file is the compiled kernel (an executable, a library, a fatbin or a cubin); the
-        test needs the CUDA toolkit's `cuobjdump`, `nvdisasm` and `c++filt` (see `toolkit`).
-      fixture: instead of `binary`, the stem, in this package, of saved tool outputs (`<stem>.sass`, `<stem>.cfg.dot`,
-        `<stem>.res`, optionally `<stem>.names`): no toolkit, no GPU.
-      arch: the architecture to read from a fat binary (`sm_90a`).
-      toolkit: the toolkit's root, when it is not CUDA_HOME or on PATH.
-      notices: a list of labels of the build's saved messages (ptxas and nvcc output, a file a compile): each notice is
-        read against the notice ledger, and one with no row is a refusal.
-      ledger: a label of the project's ledger file (JSON), whose rows override or add to the module's base ledger.
-      runs: a list of labels of run manifests of the binary's kernels (`warpline run-manifest`, docs/specs/run/run-manifest.md):
-        judged with the binary's manifest against `declare`.
-      notes: a label of a file of notes per rule, when they are not in `declare`.
-      lines: a label of the binary's disassembly with source-line marks (`nvdisasm --print-line-info` of its cubin, built with
-        `--generate-line-info`, e.g. `kernel_outputs(lines = True)`'s `<name>.lines`): a finding then names source lines.
-        With a `fixture`, `<stem>.lines` is read when it exists.
-      sources: labels of the sources `lines` names (the kernel's `.cu` and headers): their `@region` markers are its regions, which
-        the rule `region_marks` judges (`--source-root`). With a `fixture`, `<stem>.sources/` is read when it exists.
-      **kwargs: passed to the test (`tags`, `size`).
-    """
+def _warpline_check_test_impl(name, visibility, declare, binary, fixture, data, arch, toolkit, notices, ledger, runs, notes, lines, sources, tier, size, tags):
     if (binary == None) == (fixture == None):
         fail("warpline_check_test %s: give exactly one of binary and fixture" % name)
     args = ["check"]
-    data = [declare]
+    files = [declare]
     if binary:
         args.append("$(rootpath %s)" % binary)
-        data.append(binary)
+        files.append(binary)
         if arch:
             args += ["--arch", arch]
         if toolkit:
             args += ["--toolkit", toolkit]
     else:
-        args += ["$(rootpath :%s.sass)" % fixture, "--fixture"]
-        data += native.glob([fixture + ".*"])
+        sass = [f for f in data if f.name == fixture + ".sass"]
+        if len(sass) != 1:
+            fail("warpline_check_test %s: `data` holds the fixture's saved outputs (`%s.sass`, ...)" % (name, fixture))
+        args += ["$(rootpath %s)" % sass[0], "--fixture"]
+        files += data
     args += ["--declare", "$(rootpath %s)" % declare]
     for flag, label in (("--ledger", ledger), ("--notes", notes), ("--lines", lines)):
         if label:
-            _data_args(args, data, flag, label)
+            _data_args(args, files, flag, label)
     for flag, labels in (("--notices", notices), ("--run", runs)):
         for label in labels or []:
-            _data_args(args, data, flag, label)
+            _data_args(args, files, flag, label)
     if sources:
         args += ["--source-root", "."]
-        data += [label for label in sources if label not in data]
+        files += [label for label in sources if label not in files]
     py_test(
         name = name,
-        srcs = [Label("//:warpline/checker/__main__.py")],
-        main = Label("//:warpline/checker/__main__.py"),
+        srcs = [_MAIN],
+        main = _MAIN,
         args = args,
-        data = data,
+        data = files,
         deps = [Label("//:checker")],
-        **kwargs
+        size = size,
+        tags = tags + [tier, "check"],
+        visibility = visibility,
     )
 
-def warpline_compare_test(name, manifests, declare, notes = None, ledger = None, summary = False, **kwargs):
-    """Runs `warpline compare` on manifest files and fails on a refusal: a run manifest the project keeps (a file a run of
-    the kernel wrote, `warpline run-manifest`), alone or with others, judged against its declarations. No GPU, no toolkit.
-    With `summary`, its log opens with the comparison's summary (`compare --summary`: a line a kernel).
+warpline_check_test = macro(
+    implementation = _warpline_check_test_impl,
+    attrs = {
+        "declare": attr.label(mandatory = True, allow_single_file = True, configurable = False, doc = "the project's declarations file (JSON): per kernel, the findings a rule may report, and why; it may also carry `notes`, the project's own text per rule, printed after a refusal's fix"),
+        "binary": attr.label(allow_single_file = True, configurable = False, doc = "the compiled kernel (an executable, a library, a fatbin or a cubin); the test needs the CUDA toolkit's `cuobjdump`, `nvdisasm` and `c++filt` (see `toolkit`)"),
+        "fixture": attr.string(configurable = False, doc = "instead of `binary`, the stem of saved tool outputs (`<stem>.sass`, `<stem>.cfg.dot`, `<stem>.res`, optionally `<stem>.names`): no toolkit, no GPU"),
+        "data": attr.label_list(allow_files = True, configurable = False, doc = "with `fixture`, the saved outputs' files"),
+        "arch": attr.string(configurable = False, doc = "the architecture to read from a fat binary (`sm_90a`)"),
+        "toolkit": attr.string(configurable = False, doc = "the toolkit's root, when it is not CUDA_HOME or on PATH"),
+        "notices": attr.label_list(allow_files = True, configurable = False, doc = "the build's saved messages (ptxas and nvcc output, a file a compile): each notice is read against the notice ledger"),
+        "ledger": attr.label(allow_single_file = True, configurable = False, doc = "the project's ledger file (JSON), whose rows override or add to the module's base ledger"),
+        "runs": attr.label_list(allow_files = True, configurable = False, doc = "run manifests of the binary's kernels, judged with the binary's manifest against `declare`"),
+        "notes": attr.label(allow_single_file = True, configurable = False, doc = "a file of notes per rule, when they are not in `declare`"),
+        "lines": attr.label(allow_single_file = True, configurable = False, doc = "the binary's disassembly with source-line marks, so a finding names source lines"),
+        "sources": attr.label_list(allow_files = True, configurable = False, doc = "the sources `lines` names: their `@region` markers are its regions, which the rule `region_marks` judges"),
+        "tier": attr.string(default = "integration", values = TIERS, configurable = False),
+        "size": attr.string(default = "medium", values = ["small", "medium", "large", "enormous"], configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "Runs `warpline check` on a kernel and fails on a refusal (docs/guides/checking.md).",
+)
 
-    Args:
-      name: the test's name.
-      manifests: a list of labels of manifest files (`warpline-run-manifest/2` or `warpline-manifest/1`), judged as one.
-      declare: the project's declarations file (JSON): its `bound`s on the run's figures, its `violations` of the profile
-        rules, `waive`s and `coverage` (docs/specs/run/run-manifest.md); or a list of such files, read as one (`declare.joined`: a
-        floor's bound, `warpline_floor_bound`, beside the project's coverage and waivers).
-      notes: a label of a file of notes per rule, when they are not in `declare`.
-      ledger: a label of the project's ledger file, for the rule names its rows count under.
-      **kwargs: passed to the test (`tags`, `size`).
-    """
-    declares = declare if type(declare) == "list" else [declare]
+def _warpline_compare_test_impl(name, visibility, manifests, declare, notes, ledger, summary, tier, size, tags):
     args = ["compare"]
-    data = list(declares)
+    data = list(declare)
     for label in manifests:
         args.append("$(rootpath %s)" % label)
         if label not in data:
             data.append(label)
-    for label in declares:
+    for label in declare:
         args += ["--declare", "$(rootpath %s)" % label]
     for flag, label in (("--notes", notes), ("--ledger", ledger)):
         if label:
@@ -102,13 +93,30 @@ def warpline_compare_test(name, manifests, declare, notes = None, ledger = None,
         args.append("--summary")
     py_test(
         name = name,
-        srcs = [Label("//:warpline/checker/__main__.py")],
-        main = Label("//:warpline/checker/__main__.py"),
+        srcs = [_MAIN],
+        main = _MAIN,
         args = args,
         data = data,
         deps = [Label("//:checker")],
-        **kwargs
+        size = size,
+        tags = tags + [tier, "check"],
+        visibility = visibility,
     )
+
+warpline_compare_test = macro(
+    implementation = _warpline_compare_test_impl,
+    attrs = {
+        "manifests": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "manifest files (`warpline-run-manifest/2` or `warpline-manifest/1`), judged as one"),
+        "declare": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "the project's declarations file (JSON): its `bound`s on the run's figures, its `violations` of the profile rules, `waive`s and `coverage`; several files are read as one (`declare.joined`: a floor's bound, `warpline_floor_bound`, beside the project's coverage and waivers)"),
+        "notes": attr.label(allow_single_file = True, configurable = False, doc = "a file of notes per rule, when they are not in `declare`"),
+        "ledger": attr.label(allow_single_file = True, configurable = False, doc = "the project's ledger file, for the rule names its rows count under"),
+        "summary": attr.bool(default = False, configurable = False, doc = "the log opens with the comparison's summary (`compare --summary`: a line a kernel)"),
+        "tier": attr.string(default = "integration", values = TIERS, configurable = False),
+        "size": attr.string(default = "medium", values = ["small", "medium", "large", "enormous"], configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "Runs `warpline compare` on manifest files and fails on a refusal: a run manifest the project keeps (a file a run of the kernel wrote, `warpline run-manifest`), alone or with others, judged against its declarations. No GPU, no toolkit.",
+)
 
 def _toolkit_root(files):
     """The root of the toolkit whose files these are: the directory above its `bin/cuobjdump`."""
@@ -353,36 +361,41 @@ _warpline_check = rule(
     },
 )
 
-def warpline_check(name, declarations, binary = None, **kwargs):
-    """The checker as two build actions on a compiled kernel: the MANIFEST of the binary, then its COMPARISON (with the
-    kernels' run manifests, `runs`) with the declarations. A refusal fails the build, printing itself; `bazel build :name`
-    succeeds when nothing is refused.
+def _warpline_check_macro_impl(name, visibility, declarations, binary, binaries, binary_directories, arch, toolkit, notices, ledger, runs, notes, lines, sources, tags):
+    _warpline_check(
+        name = name,
+        binary = binary,
+        binaries = binaries,
+        binary_directories = binary_directories,
+        declarations = declarations,
+        arch = arch,
+        toolkit = toolkit,
+        notices = notices,
+        ledger = ledger,
+        runs = runs,
+        notes = notes,
+        lines = lines,
+        sources = sources,
+        tags = tags,
+        visibility = visibility,
+    )
 
-    The manifest file (`<name>.manifest.json`, docs/specs/checker/manifest.md) is a side output, the output group `manifest`: a consumer
-    reads it for the counts and sites the rules found (`filegroup(srcs = [":name"], output_group = "manifest")`).
-    The output group `summary` is THE SUMMARY (`<name>.summary.txt`, `compare --summary`): a line a kernel, its registers, stack
-    bytes and each rule's count of what is allowed, written and printed whatever the comparison refused.
-
-    Args:
-      name: the target's name; its default output is the comparison's text, `<name>.check.txt`.
-      binary: a label whose single file is the compiled kernel (an executable, a library, a fatbin or a cubin).
-      binaries: instead of `binary`, labels of the compiled units of one program (`binaries = [...]` in `**kwargs`): each unit's manifest is an
-        action of its own (`<name>.units/<unit>.manifest.json`), merged into `<name>.manifest.json` (the output group `manifest`), and the comparison judges that, so
-        a change to one unit re-reads that unit alone and the units are read in parallel.
-      binary_directories: beside or instead of `binaries`, labels whose file is a DIRECTORY of compiled units (`binary_directories = [...]`
-        in `**kwargs`), for a program whose units the build learns only when it runs: a manifest a file of the directory, each its own
-        action, declared once the directory is built, merged with the rest.
-      declarations: a label of the project's declarations file (JSON, docs/guides/declaring.md), for the binary's
-        build target: one target is one architecture, so a declaration carries none; or a list of labels read as one, the
-        declarations every architecture shares beside one architecture's own. It may hold the checkers over the
-        kernels' manifests (`bound`, `hash`, `waive`, `present`, `"coverage": true`, `"strict": true`,
-        docs/specs/checker/manifest.md): they run in the comparison.
-      **kwargs: `arch` (the image to read from a fat binary), `toolkit` (a label of the CUDA toolkit's files, whose `bin/`
-        holds `cuobjdump`, `nvdisasm` and `cu++filt`; none: the tools on PATH, which Bazel does not provide), `notices`
-        (labels of the build's saved messages, a file a compile), `ledger`, `runs` (labels of run manifests of the binary's kernels,
-        docs/specs/run/run-manifest.md), `notes`, `lines` (a label of the disassembly with source-line marks, so a finding names source
-        lines), `sources` (labels of the sources it names, whose `@region` markers the rule `region_marks` judges the kernels'
-        regions by), and the rule's common attributes (`tags`, `visibility`).
-    """
-    listed = declarations if type(declarations) == "list" else [declarations]
-    _warpline_check(name = name, binary = binary, declarations = listed, **kwargs)
+warpline_check = macro(
+    implementation = _warpline_check_macro_impl,
+    attrs = {
+        "declarations": attr.label_list(mandatory = True, allow_files = [".json"], doc = "the project's declarations files (JSON, docs/guides/declaring.md), read as one: for the binary's build target, which is one architecture, so a declaration carries none, the declarations every architecture shares beside one architecture's own"),
+        "binary": attr.label(allow_single_file = True, doc = "the compiled kernel (an executable, a library, a fatbin or a cubin)"),
+        "binaries": attr.label_list(allow_files = True, doc = "instead of `binary`, the compiled units of one program: each unit's manifest is an action of its own (`<name>.units/<unit>.manifest.json`), merged into `<name>.manifest.json` (the output group `manifest`)"),
+        "binary_directories": attr.label_list(allow_files = True, doc = "beside or instead of `binaries`, labels whose file is a DIRECTORY of compiled units, for a program whose units the build learns only when it runs: a manifest a file of the directory, each its own action"),
+        "arch": attr.string(doc = "the image to read from a fat binary"),
+        "toolkit": attr.label(allow_files = True, doc = "the CUDA toolkit's files, whose `bin/` holds `cuobjdump`, `nvdisasm` and `cu++filt`"),
+        "notices": attr.label_list(allow_files = True, doc = "the build's saved messages, a file a compile"),
+        "ledger": attr.label(allow_single_file = True),
+        "runs": attr.label_list(allow_files = True, doc = "run manifests of the binary's kernels (docs/specs/run/run-manifest.md)"),
+        "notes": attr.label(allow_single_file = True),
+        "lines": attr.label(allow_single_file = True, doc = "the disassembly with source-line marks, so a finding names source lines"),
+        "sources": attr.label_list(allow_files = True, doc = "the sources it names, whose `@region` markers the rule `region_marks` judges the kernels' regions by"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "The checker as two build actions on a compiled kernel: the MANIFEST of the binary, then its COMPARISON (with the kernels' run manifests, `runs`) with the declarations. A refusal fails the build, printing itself; `bazel build :name` succeeds when nothing is refused. Its default output is the comparison's text, `<name>.check.txt`; the manifest file (`<name>.manifest.json`, docs/specs/checker/manifest.md) is the output group `manifest`, and the output group `summary` is THE SUMMARY (`<name>.summary.txt`, `compare --summary`).",
+)

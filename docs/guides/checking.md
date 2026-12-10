@@ -127,7 +127,7 @@ names, read for their `@region` markers, `--source-root`) as well. `warpline_com
 files alone, a run manifest the project keeps ([in the build graph](../specs/run/run-manifest.md#in-the-build-graph)).
 
 `binary` is a label of one compiled kernel (a cc target's library, a fatbin, a cubin) and the test needs the toolkit's
-tools. `fixture = "tile"` instead checks saved tool outputs (`tile.sass`, `tile.cfg.dot`, `tile.res`): the example, and
+tools. `fixture = "tile"` instead checks saved tool outputs (`tile.sass`, `tile.cfg.dot`, `tile.res`, listed in `data`): the example, and
 what `bazel test //...` runs with no GPU and no toolkit installed.
 
 `warpline_check(name, binary, declarations)` is the same check as two BUILD actions, the manifest and then the comparison, with the

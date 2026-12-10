@@ -25,7 +25,7 @@ from .facts import SCHEMA, Card, Point, Rate, Rates
 
 #: the entry points' version this binding reads (`warpline_pricing_version`)
 VERSION = 4
-#: the library's file, beside this module (the build's `//:warpline/_pricing.so`)
+#: the library's file, beside this module (the build's `//warpline:_pricing.so`)
 LIBRARY = Path(__file__).with_name("_pricing.so")
 #: a refusal's reason (`Refusal`)
 PRICED, NO_ROW, NO_SITUATION = 0, 1, 2
@@ -98,7 +98,7 @@ def library() -> ctypes.CDLL:
         return _LIB
     path = Path(os.environ.get("WARPLINE_PRICING_LIB") or LIBRARY)
     if not path.is_file():
-        raise PricingError(f"the pricing primitive's library {path} is not built: `bazel build @warpline//:warpline/_pricing.so` "
+        raise PricingError(f"the pricing primitive's library {path} is not built: `bazel build @warpline//warpline:_pricing.so` "
                            f"(the floor prices through include/warpline/pricing.hpp; WARPLINE_PRICING_LIB names a built one)")
     lib = ctypes.CDLL(str(path))
     if lib.warpline_pricing_version() != VERSION:

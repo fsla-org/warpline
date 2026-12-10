@@ -1,6 +1,6 @@
 """A synthetic launch: a known entry inside a sample, a setup, a window period, a window count and a periodic profile.
 
-The tests use it, and it writes a SET under a directory (`bazel run //:launch_set -- build/set_synth`): a plain variant
+The tests use it, and it writes a SET under a directory (`bazel run //tests/recorder:launch_set -- build/set_synth`): a plain variant
 and a stamped variant, each with several runs of sampled series, and the stamped variant's record carrying the
 launch's two edges (`launch.begin`, `launch.end`, each with a tie) and the window's anchors.
 
