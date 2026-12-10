@@ -1,0 +1,33 @@
+"""THE CARDS' PAGES (`docs/cards/<slug>.md`): each shipped card's file (`warpline/facts/cards/<slug>.json`) read for a person,
+as `warpline card --format markdown` writes it (`warpline/card.py`): its identity, every priced row with its points, every cost and
+every measure under the key code and docs cite, its value, its unit and the facts' schema's meaning. A page is GENERATED and
+COMMITTED (fsla-devtools' `committed_file`): the docs link its sections, which the docs' check pins (`//docs:docrefs`), so a
+changed card value moves every citing sentence's pin; `//docs/cards:<slug>` fails while the page is not what the graph writes
+from the card, and `bazel run //docs/cards:<slug>_update` writes it."""
+
+load("@fsla_devtools//bazel:defs.bzl", "committed_file")
+
+#: the page the graph writes from the H100's card: one command over the declared card file
+genrule(
+    name = "h100-80gb-hbm3_generated",
+    srcs = ["//warpline/facts/cards:h100-80gb-hbm3.json"],
+    outs = ["h100-80gb-hbm3.generated.md"],
+    cmd = "$(execpath //warpline:cli) card --card $(execpath //warpline/facts/cards:h100-80gb-hbm3.json) --format markdown -o $@",
+    tools = ["//warpline:cli"],
+)
+
+#: the H100's committed page held to the graph's (a `lint` test, on fsla-devtools' environment's interpreter), and its update
+committed_file(
+    name = "h100-80gb-hbm3",
+    committed = "h100-80gb-hbm3.md",
+    generated = ":h100-80gb-hbm3_generated",
+    python = "@warpline_env//:python",
+    visibility = ["//:__subpackages__"],
+)
+
+#: the committed pages, for the test that every shipped card has one and that its freshness check refuses a changed value
+filegroup(
+    name = "pages",
+    srcs = ["h100-80gb-hbm3.md"],
+    visibility = ["//tests:__pkg__"],
+)

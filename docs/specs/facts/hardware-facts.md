@@ -85,15 +85,27 @@ each row a list of points ([below](#the-rates)). The H100's, at 8 clocks, 900 to
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*
 
 Shipped: `h100-80gb-hbm3`, its rates measured by the probes at 48c7c5b at 8 locked SM clocks, 900 to 1980 MHz (under load
-the card runs at most about 1.83 GHz at its 1980 lock: that point's clock), each row a list of points in each of its
+the card runs below its 1980 lock: a point's clock is the one its launch ran at), each row a list of points in each of its
 situations, the measures and costs the 1980 lock's recording's; written from the stored sample
-`@warpline//probes/record:h100` 20261208T061229Z-403109-1c7d62f9, which its `about` cites. Its issue rows are the cap (FFMA and
-LOP3 interleaved, 3.81 warp instructions a cycle an SM) and each class alone, one pipe's (`issue.float` 3.95,
-`issue.integer_address` 2.06, `issue.select_compare` 2.04, `issue.shuffle`, `issue.shared_load` and `issue.shared_store` 1.03).
+`@warpline//probes/record:h100` 20261208T061229Z-403109-1c7d62f9, which its `about` cites. Its issue rows are the cap
+(`issue`: FFMA and LOP3 interleaved) and each class alone, one pipe's (`issue.float`, `issue.integer_address`,
+`issue.select_compare`, `issue.shuffle`, `issue.shared_load`, `issue.shared_store`), their rates [the card's `issue`](../../cards/h100-80gb-hbm3.md#issue).
 Two throttled warpgroup-MMA counts at the 1800 MHz lock are taken at the probe's clock and logged
 ([saturation](../probes/clocks.md#saturation)). The SM's own streams (shared memory, the tensor pipe, the issue) show equal
-points a cycle at every clock; HBM rises with the SM clock to about 3.22 TB/s at 1.2 GHz and holds there, and the L2 rises
-with it to about 1.6-1.8 GHz. No floor test's run is under its floor at the clock it ran at ([the floor's tests](../floor/floor.md#the-floors-tests)).
+points a cycle at every clock; HBM rises with the SM clock to about 1.2 GHz and holds there ([the card's `hbm.read`](../../cards/h100-80gb-hbm3.md#hbmread)),
+and the L2 rises with it to about 1.6-1.8 GHz ([`l2.own`](../../cards/h100-80gb-hbm3.md#l2own), [`l2.shared`](../../cards/h100-80gb-hbm3.md#l2shared)).
+No floor test's run is under its floor at the clock it ran at ([the floor's tests](../floor/floor.md#the-floors-tests)).
+
+<a id="the-cards-page"></a>
+
+A CARD IS READ FOR A PERSON by `python -m warpline card` ([the command](../../guides/commands.md#the-common-card)), and each shipped
+card's page, [`docs/cards/h100-80gb-hbm3.md`](../../cards/h100-80gb-hbm3.md), is its markdown: the card's identity, each priced
+row with its points, each cost and each measure under the KEY code and docs cite (a row's `Rate.label`, a cost's `Cost.label`, a
+measure's `Measure.label`, ` on <N> SMs` where it was measured on fewer SMs than the table's), its value as the file holds it, its
+unit and the meaning this schema states (none where it states none), nothing derived. A doc cites a card's number by its key and a
+link to the page's section, never by copying the value: the page is a committed file the graph writes (`//docs/cards:<slug>`
+fails while it is not, `bazel run //docs/cards:<slug>_update` writes it), and the docs' check pins every section a doc links, so
+a changed card value fails the gate until each citing sentence is read again.
 
 A FACT'S ONLY MEASURED SOURCE IS WARPLINE'S OWN PROBE RUN: each architecture's descriptor (`probes/sm90a.cu`) answers every
 fact of the schema, measured by a primitive or not measurable there with why, and a fact it cannot measure yet is measured by
@@ -111,7 +123,7 @@ rows, a row a STREAM. FACTS ARE IN THEIR NATIVE UNITS, RECONCILED AT THE CLOCK: 
 point states the clock it was measured at), and each rate is in its stream's SCOPE's unit: `sm` (shared memory, the tensor pipe, the issue: an SM's own, its work a cycle an SM) or
 `device` (HBM and the L2: every SM's at once, its work a nanosecond, the row's SMs together); the floor reconciles them at the SM
 clock it is asked at, a run's own. THE TENSOR ROWS' UNIT IS MMA WARP INSTRUCTIONS a cycle an SM, never a warpgroup's: a
-warpgroup MMA's step is 4 of them (one of each of its warps), so the m64n64k16 row's 0.125 a cycle is a step (65536 FMA) every 32
+warpgroup MMA's step is 4 of them (one of each of its warps), so the m64n64k16 row's 0.125 a cycle ([the card's `tensor`](../../cards/h100-80gb-hbm3.md#tensor)) is a step (65536 FMA) every 32
 cycles, 2048 FMA a cycle an SM, the H100's dense bf16 peak (a count of warpgroup instructions, 0.03125, would be the same fact; the
 row's 0.125 read as one is 4x the peak), and a usage of `s` steps is `4 s` of the unit (`tests/pricing/test_pricing.py` holds it). The streams are the schema's (the streams of `schema.json`'s rates), each with the
 quantities of work it covers and its scope. A FACT THAT DEPENDS ON ITS SITUATION IS A LIST OF POINTS
@@ -204,3 +216,5 @@ imports nothing of warpline.
 Blake (2026-11-29): "if we want warpline to expose shared, standard hardware facts other can use, thats fine, it should be done in a correct, generic way that is decoupled from its existing moduels that they, and generic consumers just use. then its fine for us to use those in our descriptor system".
 
 Blake (2026-11-30): "i thought we would ahve like warpline expose standard ways to measure specific facts about hardware, and then warpline would record thos ein its existing hardware facts sytem".
+
+Blake (2026-12-09), on a `warpline card` command plus a generated page replacing hand-quoted numbers: "ok".

@@ -3,7 +3,8 @@
 where they came from: both manifest formats (`manifest.py`), the checkers (`checkers.py`), the declarations and the comparison
 (`declare.py`), the runner that composes the modules' instruments around a task (`run.py`), a kernel's floor from its declared work
 and a card's rates (read by `//warpline/facts`), and the bound written from it (`floor.py`, docs/specs/floor/floor.md), and the
-common verbs `compare`, `run-manifest`, `run` and `floor` (`cli.py`). It imports neither module."""
+common verbs `compare`, `run-manifest`, `run`, `session`, `overlap`, `floor`, `card-header` and `card` (`cli.py`; a card read for a
+person, `card.py`). It imports neither module."""
 
 load("@rules_cc//cc:defs.bzl", "cc_binary")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")

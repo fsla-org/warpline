@@ -183,6 +183,37 @@ Several declarations files are READ AS ONE (`warpline.declare.joined`): their de
 `strict` if any file asks, their notes together (a rule noted twice with two texts is refused). So a bound a tool writes (a
 floor's, `floor --bound`) is judged with the project's own `"coverage": true` and its waivers, neither file edited.
 
+## The common `card`
+
+`python -m warpline card [--card NAME|FILE] [--format text|markdown] [--section rows|costs|measures|all] [-o FILE] [KEY ...]`
+prints a card's file for a person ([the cards' page](../specs/facts/hardware-facts.md#the-cards-page)): its identity and facts,
+then each priced row with its points (situation, clock, rate), each cost and each measure, under its KEY as code and docs cite it,
+with its value as the file holds it, its unit and the meaning the facts' schema states (`meaning: none stated` where it states
+none). Nothing is derived: a dependent latency, 1 / a rate, is the reader's to compute. `--card` is a shipped card's name or its
+device's, a card's facts file or a rates table (absent: the one shipped card); `--section` keeps the facts and that section's
+entries; KEYs keep those entries alone, the way to check a doc's citation by hand, and a key the card does not hold is refused,
+naming the nearest keys (exit 2):
+
+    $ python -m warpline card issue.float 'shared.port cp.async.cg'
+    card h100-80gb-hbm3: NVIDIA H100 80GB HBM3, architecture sm_90
+      source: measured on NVIDIA H100 80GB HBM3 by the probe at 48c7c5bcca9c8dc4fe0a2bbc0e82259491efa276
+      ...
+    rows
+    stream issue: warp instructions a cycle an SM; keyed by class
+      meaning: `issue` prices every warp instruction (the MMAs too) at the FRONT END'S CAP: ...
+      issue.float (132 SMs)
+        at 0.8999 GHz: 3.95446
+        ...
+    costs
+    cost shared.port: cycles a 128 bytes; keyed by op
+      meaning: the shared-memory port's cycles a 128 bytes that a load hitting the L2 holds it ...
+      shared.port cp.async.cg = 0.28901 cycles a 128 bytes (op cp.async.cg)
+
+    $ python -m warpline card issue.flaot
+    warpline: h100-80gb-hbm3 holds no key 'issue.flaot'; the nearest: issue.float, issue.shuffle, issue
+
+`--format markdown` is the shipped cards' pages, `docs/cards/<slug>.md`, which the build holds to the card's file.
+
 ## All the commands (Python 3 standard library only)
 
     python -m warpline summary  <record> [<record> ...] [--cta C] [--tolerance PCT] [--json]   ONE SCREEN: health, launch, window, roles' phases and waits
@@ -213,6 +244,9 @@ floor's, `floor --bound`) is judged with the project's own `"coverage": true` an
                                 [--time NS --clock GHZ | --timing TIMING | --stamped MANIFEST] [--factor F [--owed WHY]] [--json]
                                                          THE RUN'S FLOOR: what a launch executed at the card's best
                                                          rates, the binding stream, the time over it, judged
+    python -m warpline card     [--card NAME|FILE] [--format text|markdown] [--section rows|costs|measures|all] [KEY ...]
+                                                         a card read for a person: each key, its value, unit and the
+                                                         schema's meaning, nothing derived; a key's entry alone
 
 `check`, `rates`, `merge` and `set` print findings grouped by kind with a count and the worst case; `--all`
 prints every one (`--json` is unchanged). `rates` prints a line a role, not a line a lane, unless `--all`.

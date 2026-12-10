@@ -44,6 +44,8 @@ RATES_V1 = "warpline-rates/1"
 #: A STREAM'S SCOPES: an SM's own (its rate a cycle an SM: its time scales with the SM clock) and the device's (its rate a
 #: nanosecond: its time does not)
 SCOPES = ("sm", "device")
+#: what a scope's rate is a unit of work a: an SM's own a cycle an SM, the device's a nanosecond (the row's SMs at once)
+SCOPE_UNITS = {"sm": "a cycle an SM", "device": "a nanosecond"}
 HERE = Path(__file__).parent
 ARCHITECTURES_DIR = HERE / "architectures"
 CARDS_DIR = HERE / "cards"
@@ -97,6 +99,8 @@ class Stream:
     #: the keys of the situation its rate depends on past the SM clock (the schema's `situations`): a tensor row's
     #: warpgroups issuing at once and whether its steps form a dependent chain
     situated_by: tuple[str, ...] = ()
+    #: what its rows are, where the schema says (`""` where it says nothing past its name, covers and unit)
+    doc: str = ""
 
 
 @dataclass(frozen=True)
@@ -156,7 +160,7 @@ def load_schema(text: str) -> Schema:
     situations = {x["name"]: SituationSpec(x["name"], x["type"], x["doc"]) for x in rates.get("situations", [])}
     _need(all(x.type in ("count", "flag") for x in situations.values()), "schema: a situation's type is count or flag")
     streams = {s["name"]: Stream(s["name"], tuple(s["covers"]), s["scope"], s["unit"], tuple(s.get("keyed_by", ())),
-                                 tuple(s.get("situated_by", ())))
+                                 tuple(s.get("situated_by", ())), s.get("doc", ""))
                for s in rates["streams"]}
     _need(all(s.scope in SCOPES for s in streams.values()), "schema: a stream's scope is sm or device")
     _need(all(k in situations for s in streams.values() for k in s.situated_by), "schema: a stream is situated by the "

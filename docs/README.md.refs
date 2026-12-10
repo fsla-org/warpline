@@ -1,4 +1,5 @@
 {"python": "3.14"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "", "target": "docs/cards"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/guides"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/guides/checking.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/guides/commands.md"}
@@ -10,6 +11,7 @@
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/checker"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/facts"}
+{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "2a7777cfb018af95", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/floor"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/platform"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/record"}
