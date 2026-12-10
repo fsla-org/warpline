@@ -6,7 +6,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "ad620e4937cd5b0d", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "2a7777cfb018af95", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
-{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "85e7ef95dc6180ff", "target": "docs/specs/floor/floor.md#a-kernels-time"}
+{"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "605313de451965a3", "target": "docs/specs/floor/floor.md#a-kernels-time"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "70454d82a8c77c1f", "target": "docs/specs/floor/floor.md#the-runs-floor"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/record/format.md"}
 {"pinned_at": "c83dafe8d663", "reviewed": true, "sha256": "873c5b2a62927e55", "target": "docs/specs/record/sampling.md#the-segment-overlay"}

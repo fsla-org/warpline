@@ -602,8 +602,9 @@ which prints, pass or fail, the time, the run's floor at the time's clock, the r
 `owed` (the reason the kernel is known to be over its bound) makes either an OWED BOUND, a strict expected failure (`--owed`,
 `floor.judge_owed`, `floor.judge_run_time`): it passes while the time is over the bound and FAILS once it is within, so the kernel
 that meets its bound has its mark removed; a time under the floor fails either way. A test that depends on a device action is
-incompatible where no platform serves the device, so a gate that serves none SKIPS it; where one is served it judges the tree as
-it is.
+incompatible where no platform serves the device, so a gate that serves none SKIPS it, as does every command that does not ask
+for GPU work (fsla-devtools' front door serves a platform only to `--gpu_work`, or to a command naming the test); where one is
+served it judges the tree as it is.
 
     warpline_floor_test(name = "floor", work_function = "tile_work:work", deps = [":works"], time = ":time.measured",
                         rates = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json", parameters = ":tile.cell.json",
@@ -753,13 +754,13 @@ SM's own cycles, must read alike at every lock), a cost its cycles, and one prov
 locks); the runs, sweep, count in flight, plateau, lock, the probe's words and its check stay in the recordings
 (`rates.json`). No model is fitted and no scope is tested.
 
-    bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
+    bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*
 
 THE RECORDING LIVES IN THE RESULTS STORE (fsla-results): `//probes/record:h100.sample` lays the 8
 locks' tables out as one SAMPLE DIRECTORY of the store step's contract (`probes/record/sample.py`: `recording.json` its output, each
 lock's `rates.json` a part, unchanged), the sample of the label `@warpline//probes/record:h100`, which fsla-devtools' store step stores
-in the graph: `bazel build //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` (`store_samples`, on warpline's own
+in the graph: `bazel build --gpu_work //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` (`store_samples`, on warpline's own
 environment of fsla-devtools', `@warpline_env`, routed to the machine whose sandbox mounts the store). A card is written from the
 STORED sample's `h100_*` and CITES IT
 (`record_card.recording_cited`: its `about` names the label, the run and the sample's path in the store, as fsla cites a record); the 2026-12-02 recordings are
@@ -805,7 +806,7 @@ shared read doubled) is refused naming its stream; and the `serial` kernel witho
 check. Every metric the floor expects is recorded, and every stamped run carries its plain twin, which the twin check passes.
 Two targets run it:
 
-    bazel test //tests/floor:h100_test                  # THE DEVICE TEST: the kernels run on an H100 (the recording), judged
+    bazel test --gpu_work //tests/floor:h100_test                  # THE DEVICE TEST: the kernels run on an H100 (the recording), judged
     bazel run //tests/floor:record -- --from .bazel/bin/tests/floor/h100_recording   # that recording kept as the fixtures
     bazel test //tests/floor/fixtures:fixtures.h100-80gb-hbm3    # the kept runs, judged with no GPU
 

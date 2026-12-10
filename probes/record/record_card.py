@@ -25,7 +25,7 @@ stream's native unit; a fact that does not move with the clock (every point's ra
 card's costs and facts are the highest lock's recording's. The floor reads no lock: the clock a point ran at is the one it
 prices by (`locked_mhz` stays in the recording).
 
-    bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)   # the H100 at 8 locked clocks
+    bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)   # the H100 at 8 locked clocks
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*       # their points into the checkout's card
     bazel run //probes/record:card -- --probe-bin probes/sm90a.bin   # on a machine with the card: one clock, at once
 

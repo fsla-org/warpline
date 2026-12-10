@@ -135,10 +135,6 @@ warpline_floor_bound = macro(
     doc = "A kernel's floor at a card's rates, written as the bound declarations its run manifests are judged by; its default output is `<name>.json`, the declarations.",
 )
 
-def _manual(tags):
-    """`tags` with `manual`: a floor's output is built by its test alone, never by a pattern."""
-    return tags if "manual" in tags else tags + ["manual"]
-
 def _output_impl(ctx):
     files = ctx.attr.src[DefaultInfo].files.to_list()
     kept = files if len(files) == 1 else [f for f in files if f.is_directory]
@@ -170,7 +166,7 @@ def _floor_py_test(name, args, data, deps, owed, tier, size, tags, visibility):
     )
 
 def _warpline_floor_test_impl(name, visibility, work_function, time, rates, factor, parameters, descriptor, deps, owed, tier, size, tags):
-    _output(name = name + ".time", src = time, tags = _manual(tags))
+    _output(name = name + ".time", src = time, tags = tags)
     args = ["floor", work_function, "--rates", "$(rootpath %s)" % rates, "--timing", "$(rootpath :%s.time)" % name,
             "--factor", factor]
     args += ["--parameters", "$(rootpath %s)" % parameters] if parameters else []
@@ -196,8 +192,8 @@ warpline_floor_test = macro(
 )
 
 def _warpline_run_floor_test_impl(name, visibility, time, run, rates, factor, owed, tier, size, tags):
-    _output(name = name + ".time", src = time, tags = _manual(tags))
-    _output(name = name + ".run", src = run, tags = _manual(tags))
+    _output(name = name + ".time", src = time, tags = tags)
+    _output(name = name + ".run", src = run, tags = tags)
     args = ["floor", "--run", "$(rootpath :%s.run)" % name, "--rates", "$(rootpath %s)" % rates,
             "--timing", "$(rootpath :%s.time)" % name, "--factor", factor]
     _floor_py_test(name, args, [":%s.time" % name, ":%s.run" % name, rates], [], owed, tier, size, tags, visibility)
