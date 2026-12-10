@@ -1,14 +1,14 @@
 {"python": "3.14"}
-{"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "89a14d5f8a7d7de4", "target": "docs/guides/writing-a-rule.md#loop_held"}
-{"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "bcea1476588adc55", "target": "docs/guides/writing-a-rule.md#region_marks"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "943aa2752ffa849c", "target": "docs/guides/writing-a-rule.md#loop_held"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "f057bb2b5a946d0b", "target": "docs/guides/writing-a-rule.md#region_marks"}
 {"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "369cd807b2a4fc24", "target": "docs/guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them"}
-{"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "59984ca93da820fc", "target": "docs/guides/writing-a-rule.md#the-step-pattern-rules"}
-{"pinned_at": "50819ec2bb07", "reviewed": true, "sha256": "049fd28584c19756", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "1d9de55009387ce4", "target": "docs/guides/writing-a-rule.md#the-step-pattern-rules"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "9235db14985d6cdd", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "926ea1114c683eb2", "target": "docs/specs/checker/model.md#register-pressure"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "ac274e9a8c2c5d23", "target": "docs/specs/checker/model.md#source-lines"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}
-{"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "f9ea71f11614bdf0", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "8ba4d32bac1786ee", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
 {"pinned_at": "94137bf68372", "reviewed": true, "sha256": "5e5caedee1cb578e", "target": "docs/specs/checker/model.md#the-opcode-table"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/notices.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker"}

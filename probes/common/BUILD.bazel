@@ -1,0 +1,20 @@
+"""The probes' measurement primitives: each a header of kernels and the host code that times and checks them, a primitive an
+architecture lacks guarded to the ones that have it; and the declarations the SASS checks hold their loops to."""
+
+#: the primitives and the facts list every descriptor includes
+filegroup(
+    name = "common",
+    srcs = glob(
+        ["*.cuh"],
+        allow_empty = False,
+    ),
+    visibility = ["//:__subpackages__"],
+)
+
+exports_files(
+    [
+        "declarations.json",
+        "sm_90a.declarations.json",
+    ],
+    visibility = ["//probes:__pkg__"],
+)

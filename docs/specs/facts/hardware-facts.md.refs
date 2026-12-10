@@ -2,9 +2,9 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
 {"pinned_at": "58eb354fa908", "reviewed": true, "sha256": "2d3c372a9ddeaed5", "target": "docs/specs/floor/floor.md#points-by-situation"}
-{"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "e1771257858b5352", "target": "docs/specs/floor/floor.md#the-floors-tests"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "44e701dbe2e60995", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "68506324abfb", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
-{"pinned_at": "e04110799642", "reviewed": true, "sha256": "6f0ab86f5ac7005f", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "49869b614cf5d5d4", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "94137bf68372", "reviewed": true, "sha256": "e270df1524f5e30d", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
 {"pinned_at": "48c7c5bcca9c", "reviewed": true, "sha256": "389156b19fb1ae6f", "target": "docs/specs/probes/clocks.md#saturation"}

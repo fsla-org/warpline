@@ -98,7 +98,7 @@ Facts declared once about a kernel (a barrier's arrival count, any pairing the n
 
     bazel test //...                               # run before a push
     bazel test //... --build_tests_only --test_tag_filters=commit   # what the commit hook runs
-    bazel run //:launch_set -- /tmp/set_synth     # a synthetic launch: a plain and a stamped variant, three runs each
+    bazel run //tests/recorder:launch_set -- /tmp/set_synth     # a synthetic launch: a plain and a stamped variant, three runs each
     bazel run //docs:docrefs -- accept DOC...     # DOC's citations pinned, after reading each against its target
 
 A target says what it is by its tags, set by the rule or macro that makes it (fsla-devtools' docs/guides/gate.md#the-tags, the

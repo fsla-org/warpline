@@ -4,7 +4,7 @@
 {"pinned_at": "7cf9fe324f89", "reviewed": true, "sha256": "a043cb44eaccf3e5", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}
-{"pinned_at": "0d7919a8a5f3", "reviewed": true, "sha256": "f9ea71f11614bdf0", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
+{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "8ba4d32bac1786ee", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/notices.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "examples/checker"}

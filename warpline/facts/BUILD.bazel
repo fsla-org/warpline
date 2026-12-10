@@ -1,0 +1,24 @@
+"""THE HARDWARE FACTS (`warpline/facts/`, docs/specs/facts/hardware-facts.md), public and generic: the schema, the architectures' and
+the cards' facts and a card's measured rates, versioned files and their reader. It imports nothing of warpline: the floor, the
+checker's rules and its runner read it as any consumer does."""
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "facts",
+    srcs = ["__init__.py"],
+    data = [":facts_files"],
+    imports = ["../.."],
+    visibility = ["//:__subpackages__"],
+)
+
+#: the files alone, for a consumer that reads the JSON itself
+filegroup(
+    name = "facts_files",
+    srcs = [
+        "schema.json",
+        "//warpline/facts/architectures",
+        "//warpline/facts/cards",
+    ],
+    visibility = ["//:__subpackages__"],
+)

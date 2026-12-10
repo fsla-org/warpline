@@ -84,7 +84,7 @@ declared`) and never refused; a declaration's `allow` is the project's bound, an
 
 `loop_held`'s fixtures are `examples/checker/held_few.cu`, `held_many.cu` and `held_none.cu` (`sm_90a`, compiled with `--generate-line-info`): a
 loop of a run-time trip count that sums an array, with two or twenty-four loaded words formed before it and stored after it, and a
-kernel with no loop. They hold `kernel.lines` beside the usual files (`kernel.lines`), and `//:checker_fixtures_built` lays them from the build (`kernel_outputs(lines = True)`); `held_check` in
+kernel with no loop. They hold `kernel.lines` beside the usual files (`kernel.lines`), and `//tests/checker/fixtures:built` lays them from the build (`kernel_outputs(lines = True)`); `held_check` in
 `examples/checker/` is the same kernel through `warpline_check(lines = ...)`. The loop's own work is one running sum, so the figure
 is what the loop *holds*: the registers it never reads, listed by the lines that made them. `warpline held` prints the same by group
 ([the command](checking.md#what-a-loop-holds)).
@@ -128,7 +128,7 @@ and the double-precision operations, so a wide store or a double is not read as 
 
 The fixtures are the toolkit's own output (`examples/checker/serialized.cu`, `fenced.cu`, `mixed_shapes.cu`, `wait_all_work.cu`,
 `wait_all_reads.cu`, 13.5, `sm_90a`), laid out under `tests/checker/fixtures/rules/<rule>/<kernel>/` by
-`//:checker_fixtures_built`:
+`//tests/checker/fixtures:built`:
 
 - `serialized.cu`: eight groups of eight loop-carried accumulator registers flow into two blocks of eight steps behind a
   branch each thread decides for itself, the `wgmma.fence` before the branch. ptxas reports `C7519` (`C7520` under 13.0) and issues a wait for every
@@ -194,7 +194,7 @@ element size or a runtime stride), and the fast intrinsics (`MUFU.RCP`, `MUFU.SQ
 no slow path behind them: `__fdividef`, `sqrt.approx`, `rcp.approx`, `__expf`, `__logf`, `__sinf`).
 
 The fixtures are the toolkit's own output: `examples/checker/expansions/<kernel>.cu` (`sm_90a`, with line information), laid out
-under `tests/checker/fixtures/rules/expansion_*/<kernel>/` by `//:checker_fixtures_built`:
+under `tests/checker/fixtures/rules/expansion_*/<kernel>/` by `//tests/checker/fixtures:built`:
 `int_division` (a division and a modulo, 2), `wide_integer` (a 64-bit division and multiply, 2), `float_division`,
 `double_division` (a division and a root on doubles), `float_sqrt`, `float_reciprocal`, `transcendental` (a sine, an
 exponential and a logarithm, 3) and `slow_call` (a `__noinline__` function) fire; `int_clean`, `wide_clean` and `float_clean`
@@ -226,7 +226,7 @@ A refusal undeclared (a count rule, its default 0); a project opts a finding in 
 the toolkit's own output, `examples/checker/regions/marked.cu` (a helper's lines the region `load`, the kernel's `store`: quiet) and
 `gaps.cu` (the kernel's lines after an `@region end`, 14 instructions on four lines, and a marker over a helper the kernel never
 calls: 15), saved under `tests/checker/fixtures/rules/region_marks/<kernel>/` with a copy of the source in `kernel.sources/` (a
-fixture's `<stem>.sources/` is its sources' root), laid out by `//:checker_fixtures_built`; `//examples/checker:regions_check`
+fixture's `<stem>.sources/` is its sources' root), laid out by `//tests/checker/fixtures:built`; `//examples/checker:regions_check`
 is `gaps` checked in the build (`warpline_check(lines = ..., sources = ...)`), its findings declared at their sites.
 
 ## Rules over a profile and over a build's notices

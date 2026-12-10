@@ -1,694 +1,133 @@
-load("@rules_python//python:defs.bzl", "py_binary", "py_library", "py_test")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+"""warpline's declared exports: the labels another repository loads (`@warpline//:checker`, `:recorder`, `:shared`, `:facts`, `:cli`, ...),
+each an alias of the target of the package that holds it, and the wheel. The sources are the packages': `warpline/` (the common part),
+`warpline/recorder`, `warpline/checker`, `warpline/facts`, `include/warpline`, `probes/`, `examples/`, `tests/`."""
+
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
-load("//bazel/private:checker_fixtures.bzl", "checker_fixtures")
-load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_floor_test", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
-load("//bazel/private:session.bzl", "staged_file")
-load("//bazel/private:stub_session.bzl", "stub_session")
 
-package(default_visibility = ["//visibility:public"])
+#: `defs.bzl` (the build rules and macros, re-exported from `bazel/private/`); `MODULE.bazel`, the checkout's anchor for the docs' check
+#: (`docs/BUILD.bazel`), which runs in the checkout; `.bazelversion`, for `//toolchain:bazelversion`; `.bazelrc` and `MODULE.bazel.lock`,
+#: which `//toolchain:hermetic` reads
+exports_files(
+    [
+        ".bazelrc",
+        ".bazelversion",
+        "MODULE.bazel",
+        "MODULE.bazel.lock",
+    ],
+    visibility = ["//:__subpackages__"],
+)
 
-#: `defs.bzl` (the build rules and macros, re-exported from `bazel/private/`) and the checker command's entry,
-#: for a target in another package; `MODULE.bazel`, the checkout's anchor for the docs' check (`docs/BUILD.bazel`), which
-#: runs in the checkout; `.bazelversion`, for `//toolchain:bazelversion`; `.bazelrc` and `MODULE.bazel.lock`, which
-#: `//toolchain:hermetic` reads
-exports_files([".bazelrc", ".bazelversion", "MODULE.bazel", "MODULE.bazel.lock", "defs.bzl", "warpline/checker/__main__.py"])
+exports_files(
+    ["defs.bzl"],
+    visibility = ["//visibility:public"],
+)
 
-#: a card's facts file, which the floor's tests on its runs read (`//tests/floor`)
-exports_files(glob(["warpline/facts/cards/*.json"]))
+#: the hooks the repository's checks hold to fsla-devtools' own, named by the files' paths (`repo_checks`' `hooks` and `rules_hook`)
+exports_files(
+    [
+        ".githooks/pre-commit",
+        ".githooks/pre-push",
+        ".claude/hooks/rules.py",
+    ],
+    visibility = ["//:__subpackages__"],
+)
 
-exports_files([".githooks/pre-commit", ".githooks/pre-push", ".claude/hooks/rules.py"])
-
-#: THE HARDWARE FACTS (`warpline/facts/`, docs/specs/facts/hardware-facts.md), public and generic: the schema, the architectures' and the cards'
-#: facts and a card's measured rates, versioned files and their reader. It imports nothing of warpline: the floor, the
-#: checker's rules and its runner read it as any consumer does. `:facts_files` is the files alone, for a consumer that reads
-#: the JSON itself.
-py_library(
+#: THE HARDWARE FACTS (docs/specs/facts/hardware-facts.md), public and generic: the module, and the files alone for a consumer that reads
+#: the JSON itself
+alias(
     name = "facts",
-    srcs = ["warpline/facts/__init__.py"],
-    data = [":facts_files"],
-    imports = ["."],
+    actual = "//warpline/facts",
+    visibility = ["//visibility:public"],
 )
 
-filegroup(
+alias(
     name = "facts_files",
-    srcs = ["warpline/facts/schema.json"] + glob(["warpline/facts/architectures/*.json", "warpline/facts/cards/*.json"]),
+    actual = "//warpline/facts:facts_files",
+    visibility = ["//visibility:public"],
 )
 
-#: THE SHARED PART, the two modules' only common code (docs/specs/platform/modules.md): the package's version, the one command's assembly
-#: (`warpline/command.py`: the parser, each module's verbs under its heading, no verb two modules share), what is about
-#: manifests and not about where they came from: both manifest formats (`manifest.py`), the checkers (`checkers.py`), the
-#: declarations and the comparison (`declare.py`), the runner that composes the modules' instruments around a task
-#: (`run.py`), a kernel's floor from its declared work and a card's rates (read by `:facts`), and the bound written from it
-#: (`floor.py`, docs/specs/floor/floor.md), and the common verbs `compare`, `run-manifest`, `run` and `floor` (`cli.py`). It imports neither
-#: module.
-py_library(
+#: THE SHARED PART (docs/specs/platform/modules.md)
+alias(
     name = "shared",
-    srcs = [
-        "warpline/__init__.py",
-        "warpline/__main__.py",
-        "warpline/checkers.py",
-        "warpline/cli.py",
-        "warpline/command.py",
-        "warpline/compose.py",
-        "warpline/declare.py",
-        "warpline/floor.py",
-        "warpline/manifest.py",
-        "warpline/pricing.py",
-        "warpline/run.py",
-        "warpline/session.py",
-    ],
-    data = [":warpline/_pricing.so"],
-    imports = ["."],
-    deps = [":facts"],
+    actual = "//warpline:shared",
+    visibility = ["//visibility:public"],
 )
 
-#: THE PRICING PRIMITIVE (`include/warpline/pricing.hpp`, docs/specs/floor/floor.md#the-pricing-primitive): a usage of a card's
-#: resources, each tagged with its situation, priced at the card's facts, and what binds: header-only, host and device, no
-#: allocation, no standard library. A kernel library's planning pass depends on it with a card's generated facts header
-#: (`warpline_card_header`, `defs.bzl`); warpline's Python floor binds the same functions (`warpline/pricing.py`) through
-#: `:warpline/_pricing.so`, built from `warpline/pricing.cc`: one implementation.
-cc_library(
-    name = "pricing",
-    hdrs = ["include/warpline/pricing.hpp"],
-    includes = ["include"],
-)
-
-#: THE DEVICE-SIDE COMPOSERS (`include/warpline/compose.hpp`, docs/specs/floor/floor.md#composing-the-work): `piece`, `overlap`,
-#: `serial` and `then` over the pricing primitive, header-only, for a composer that runs on the device; the Python's are
-#: `warpline/compose.py`.
-cc_library(
-    name = "compose",
-    hdrs = ["include/warpline/compose.hpp"],
-    includes = ["include"],
-    deps = [":pricing"],
-)
-
-cc_binary(
-    name = "warpline/_pricing.so",
-    srcs = ["warpline/pricing.cc"],
-    copts = ["-std=c++17"],
-    linkshared = True,
-    deps = [":pricing"],
-)
-
-#: THE RECORDER (`warpline/recorder/`, docs/guides/stamping.md): the in-kernel stamps' records read by Python: the record's format,
-#: its checks (`verify`), regions, the wait join, the critical path, the average window, the merge of runs, the Perfetto
-#: writer, the importers, a profiler's sampled series (period, checks, fold), their alignment under the stamps, and a set of
-#: variants; and a run manifest's figures. The in-kernel half it reads (`include/`) is `:stamp` and `:host` below. Depends on
-#: `:shared` and on nothing of the checker.
-py_library(
+#: THE TWO MODULES, and both with the one command, which is what the wheel packages: a consumer of one module depends on that module's target
+alias(
     name = "recorder",
-    srcs = glob(["warpline/recorder/**/*.py"]),
-    imports = ["."],
-    deps = [":shared"],
+    actual = "//warpline/recorder",
+    visibility = ["//visibility:public"],
 )
 
-#: THE CHECKER (`warpline/checker/`, docs/guides/checking.md): the vendor tools' outputs (SASS, the control-flow graph, resource usage,
-#: the build's notices) read into the kernel model, the rules and the static manifest's collection, and a profiler's exports
-#: read into a run manifest's rules. Depends on `:shared` and on nothing of the recorder. `bazel/private/checker.bzl`'s macros depend on this
-#: target and on `:checker_cli` alone.
-py_library(
+alias(
     name = "checker",
-    srcs = glob(["warpline/checker/**/*.py"]),
-    imports = ["."],
-    deps = [":facts", ":shared"],
+    actual = "//warpline/checker",
+    visibility = ["//visibility:public"],
 )
 
-#: both modules and the one command, which is what the wheel packages: a consumer of one module depends on that module's target
-py_library(
+alias(
     name = "warpline",
-    deps = [":checker", ":recorder"],
+    actual = "//warpline",
+    visibility = ["//visibility:public"],
 )
 
-#: `bazel run //:cli -- <verb> ...`: the one command, both modules' verbs (`--help` lists them by module)
-py_binary(
+#: `bazel run //:cli -- <verb> ...`: the one command, both modules' verbs (`--help` lists them by module); each module's own, with the
+#: common verbs
+alias(
     name = "cli",
-    srcs = ["warpline/__main__.py"],
-    main = "warpline/__main__.py",
-    deps = [":warpline"],
+    actual = "//warpline:cli",
+    visibility = ["//visibility:public"],
 )
 
-#: `bazel run //:recorder_cli -- verify|summary|path|... <record>`: the recorder's verbs, with the common ones
-py_binary(
+alias(
     name = "recorder_cli",
-    srcs = ["warpline/recorder/__main__.py"],
-    main = "warpline/recorder/__main__.py",
-    deps = [":recorder"],
+    actual = "//warpline/recorder:recorder_cli",
+    visibility = ["//visibility:public"],
 )
 
-#: `bazel run //:checker_cli -- check|manifest|compare|run-manifest ...`: the checker's verbs, with the common ones (what
-#: `bazel/private/checker.bzl` runs)
-py_binary(
+alias(
     name = "checker_cli",
-    srcs = ["warpline/checker/__main__.py"],
-    main = "warpline/checker/__main__.py",
-    deps = [":checker"],
+    actual = "//warpline/checker:checker_cli",
+    visibility = ["//visibility:public"],
 )
 
-#: `bazel run //:launch_set -- /tmp/set_synth`: a synthetic launch (a plain variant and a stamped variant, three runs
-#: each, the stamped record carrying the launch's two edges) written under a directory; the tests use the same generator
-py_binary(
-    name = "launch_set",
-    srcs = ["tests/recorder/launch_gen.py", "tests/recorder/helpers.py"],
-    main = "tests/recorder/launch_gen.py",
-    deps = [":recorder"],
+#: THE HEADERS (`include/warpline/`): the pricing primitive and the device-side composers, the in-kernel half's headers, the host header,
+#: the run layer's, and every one as files for a compile of the pinned toolkit
+alias(
+    name = "pricing",
+    actual = "//include/warpline:pricing",
+    visibility = ["//visibility:public"],
 )
 
-#: the headers: `warpline/entry.hpp` and `warpline/host.hpp` are plain C++17 (`:host` needs no CUDA); `warpline/stamp.cuh` and
-#: `warpline/sink.cuh` (what keeps a measured kernel's work in its SASS) are for nvcc and `warpline/run.hpp` is host code over the CUDA runtime: the example that includes both is built by
-#: `//examples:two_roles`, with the pinned toolkit
-#: THE IN-KERNEL HALF's headers, for a workspace whose own rules compile its kernels: `includes` puts `include/` on
-#: the path of a cc target that depends on it, and the files are there as data for a tool that calls a compiler itself.
-cc_library(
+alias(
+    name = "compose",
+    actual = "//include/warpline:compose",
+    visibility = ["//visibility:public"],
+)
+
+alias(
     name = "stamp",
-    hdrs = ["include/warpline/entry.hpp", "include/warpline/sink.cuh", "include/warpline/stamp.cuh"],
-    includes = ["include"],
+    actual = "//include/warpline:stamp",
+    visibility = ["//visibility:public"],
 )
 
-filegroup(
-    name = "headers",
-    srcs = glob(["include/warpline/*"]),
-)
-
-cc_library(
+alias(
     name = "host",
-    hdrs = ["include/warpline/entry.hpp", "include/warpline/host.hpp"],
-    includes = ["include"],
+    actual = "//include/warpline:host",
+    visibility = ["//visibility:public"],
 )
 
-#: THE RUN LAYER's header (`include/warpline/run.hpp`, docs/guides/run-layer.md): the stamp buffer and the marked region around the
-#: user's own launch, over the CUDA runtime, which the consumer's own CUDA rules provide (cuda_runtime.h, cuda_profiler_api.h,
-#: cudart); with `:host`'s headers. `//examples:two_roles` is built with it by the pinned toolkit.
-cc_library(
+alias(
     name = "run",
-    hdrs = ["include/warpline/entry.hpp", "include/warpline/host.hpp", "include/warpline/run.hpp"],
-    includes = ["include"],
+    actual = "//include/warpline:run",
+    visibility = ["//visibility:public"],
 )
 
-#: hand-made rows written as records through the host header, for tests/recorder/test_host.py (no GPU)
-cc_binary(
-    name = "host_gen",
-    srcs = ["tests/recorder/host_gen.cc"],
-    copts = ["-std=c++17"],
-    deps = [":host"],
-)
-
-py_test(
-    name = "recorder_test_host",
-    srcs = ["tests/recorder/test_host.py"],
-    args = ["$(rootpath :host_gen)"],
-    data = [":host_gen", "include/warpline/host.hpp"],
-    imports = ["tests"],
-    main = "tests/recorder/test_host.py",
-    deps = [":recorder"],
-)
-
-#: THE RECORDER'S TESTS (`tests/recorder/`): on synthetic records and launches; they import the recorder alone
-[py_test(
-    name = "recorder_" + test[len("tests/recorder/"):-len(".py")],
-    srcs = [test] + glob(["tests/__init__.py", "tests/recorder/__init__.py", "tests/recorder/helpers.py", "tests/recorder/launch_gen.py"]),
-    imports = ["tests"],
-    main = test,
-    #: the placement's tests resample the runs of many synthetic launches (the spread's coverage over seeds)
-    size = "large" if test == "tests/recorder/test_placement.py" else "medium",
-    deps = [":recorder"],
-) for test in glob(["tests/recorder/test_*.py"], exclude = ["tests/recorder/test_host.py"])]
-
-#: THE CHECKER'S TESTS (`tests/checker/`, docs/guides/checking.md): readers, the kernel model, the rules on their fixtures. The fixtures are text
-#: a vendor tool printed: the example kernels' (`//:checker_fixtures_built`, from the build on the pinned toolkit) and the saved ones
-#: (`tests/checker/fixtures/`). No test needs a GPU. They import the checker alone.
-[py_test(
-    name = "checker_" + test[len("tests/checker/"):-len(".py")],
-    srcs = [test] + glob(["tests/__init__.py", "tests/checker/__init__.py"]),
-    data = glob(["tests/checker/fixtures/**"]) + [":checker_fixtures_built"],
-    imports = ["tests"],
-    main = test,
-    deps = [":checker"],
-) for test in glob(["tests/checker/test_*.py"])]
-
-#: THE ONE COMMAND's test (`tests/test_command.py`): each module's verbs under its heading, the common verbs after them, no
-#: verb in two modules, neither module's sources import the other, and the common files import neither.
-py_test(
-    name = "test_command",
-    srcs = ["tests/test_command.py", "tests/__init__.py"],
-    imports = ["tests"],
-    main = "tests/test_command.py",
-    deps = [":warpline"],
-)
-
-#: THE RUN MANIFEST's tests (`tests/test_run_manifest.py`, docs/specs/run/run-manifest.md): a stamped-only, a profiled-only and a both run
-#: written by `run-manifest` (the records made with the recorder's helpers, the exports the profile rules' fixtures), the same
-#: bytes from the same inputs, every refusal, `compare` under each checker, `check --run`, and a tree with one module's directory
-#: writing and judging a run manifest of its own part.
-py_test(
-    name = "test_run_manifest",
-    size = "medium",
-    srcs = ["tests/test_run_manifest.py", "tests/__init__.py", "tests/recorder/__init__.py", "tests/recorder/helpers.py"],
-    data = glob(["tests/checker/fixtures/profile_rules/**"]) + glob(["tests/checker/fixtures/rules/stack_memory/spill/kernel.*"]) +
-           ["//tests/floor:tile.counters.csv"],
-    imports = ["tests"],
-    main = "tests/test_run_manifest.py",
-    deps = [":warpline"],
-)
-
-#: THE FACTS' tests (`tests/test_facts.py`, docs/specs/facts/hardware-facts.md): the schema, the shipped architectures and cards, a rates table's and a
-#: card's refusals, the names they are found by, and that the module imports nothing of warpline. No GPU.
-py_test(
-    name = "test_facts",
-    size = "small",
-    srcs = ["tests/test_facts.py", "tests/__init__.py"],
-    imports = ["tests"],
-    main = "tests/test_facts.py",
-    deps = [":facts"],
-)
-
-#: THE FLOOR's tests (`tests/test_floor.py`, docs/specs/floor/floor.md): the work format and its refusals, a phase's floor and
-#: its binding row, overlap sets, the SMs and the footprints a row is chosen by, the bound written and judged over run manifests
-#: (the `bound`s, the `present`, the `idle` and the `twin` check), the counters' shares and the verb. Synthetic inputs, no GPU.
-py_test(
-    name = "test_floor",
-    size = "small",
-    srcs = ["tests/test_floor.py", "tests/__init__.py"],
-    data = ["//tests/floor:tile.rates.json", "//tests/floor:tile.work.json"],
-    imports = ["tests"],
-    main = "tests/test_floor.py",
-    deps = [":shared", ":tile_work"],
-)
-
-#: A BUILT PROGRAM'S LISTINGS (`tests/test_listing.py`, `warpline_listing`): the probe program's line listing and its SASS, as the
-#: checker's readers read them, the listing naming the program's build on its first line. No GPU.
-py_test(
-    name = "test_listing",
-    size = "small",
-    srcs = ["tests/test_listing.py"],
-    args = ["$(rootpath //probes:sm90a_listing)", "$(rootpath //probes:sm90a_sass)", "$(rootpath //probes:sm90a)"],
-    data = ["//probes:sm90a", "//probes:sm90a_listing", "//probes:sm90a_sass"],
-    main = "tests/test_listing.py",
-    deps = [":checker"],
-)
-
-#: COMPOSING THE WORK (`tests/test_compose.py`, docs/specs/floor/floor.md#composing-the-work): the helpers build the object a hand-written
-#: declaration is (floor.md's examples, the graph's tile as its file and its work function), and refuse as the schema does.
-py_test(
-    name = "test_compose",
-    size = "small",
-    srcs = ["tests/test_compose.py", "tests/__init__.py"],
-    data = ["//tests/floor:tile.rates.json", "//tests/floor:tile.work.json"],
-    imports = ["tests"],
-    main = "tests/test_compose.py",
-    deps = [":shared", ":tile_work"],
-)
-
-#: THE FLOOR IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#in-the-build-graph): the graph's stamped run of `sample::tile()` and a
-#: profiled one (its counters, `tests/floor/tile.counters.csv`) judged by the bound the floor of its work writes as a build
-#: action: the work's file (`tests/floor/tile.work.json`) and its work function (`tests/tile_work.py`), at
-#: `tests/floor/tile.rates.json`
-genrule(
-    name = "run_manifest_stamped",
-    srcs = [":run_example.record.json"],
-    outs = ["run_example.stamped.run.manifest.json"],
-    cmd = "$(execpath :cli) run-manifest --record $(execpath :run_example.record.json) --place 'sample::tile()' -o $@",
-    tools = [":cli"],
-)
-
-genrule(
-    name = "run_manifest_profiled",
-    srcs = ["//tests/floor:tile.counters.csv"],
-    outs = ["run_example.profiled.run.manifest.json"],
-    cmd = "$(execpath :cli) run-manifest --profile $(execpath //tests/floor:tile.counters.csv) --place 'sample::tile()' -o $@",
-    tools = [":cli"],
-)
-
-warpline_floor_bound(
-    name = "tile_floor_bound",
-    clock_ghz = "1.0",
-    factor = "1.15",
-    params = {"n": "10"},
-    rates = "//tests/floor:tile.rates.json",
-    work = "//tests/floor:tile.work.json",
-)
-
-py_library(
-    name = "tile_work",
-    srcs = ["tests/tile_work.py"],
-    imports = ["tests"],
-    deps = [":shared"],
-)
-
-warpline_floor_bound(
-    name = "tile_floor_function_bound",
-    clock_ghz = "1.0",
-    factor = "1.15",
-    params = {"n": "10"},
-    rates = "//tests/floor:tile.rates.json",
-    work_function = "tile_work:work",
-    deps = [":tile_work"],
-)
-
-[warpline_compare_test(
-    name = test,
-    size = "small",
-    declare = bound,
-    manifests = [":run_example.stamped.run.manifest.json", ":run_example.profiled.run.manifest.json"],
-) for test, bound in [("run_manifest_floor_test", ":tile_floor_bound"), ("run_manifest_floor_function_test", ":tile_floor_function_bound")]]
-
-#: A KERNEL'S TIME AGAINST ITS FLOORS IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#a-kernels-time): a timing
-#: session's output (`tests/run_floor/timing/session.json`, a cut of fsla-devtools' `device_session`'s) judged against the tile's
-#: work function's floor (`warpline_floor_test`), and against the run's floor of the checker's usage fixture priced at the H100 with
-#: its issue rows (`warpline_run_floor_test`), within its factor and owed. Build outputs alone: no store, no GPU.
-warpline_floor_test(
-    name = "timed_floor_test",
-    size = "small",
-    factor = "1.3",
-    parameters = "tests/run_floor/tile.cell.json",
-    rates = "//tests/floor:tile.rates.json",
-    time = "tests/run_floor/timing/session.json",
-    work_function = "tile_work:work",
-    deps = [":tile_work"],
-)
-
-genrule(
-    name = "run_floor_example",
-    srcs = ["tests/checker/fixtures/usage/source.csv", "tests/checker/fixtures/usage/details.csv",
-            "tests/run_floor/h100-issue-rows.card.json"],
-    outs = ["run_floor_example.run.manifest.json"],
-    cmd = "$(execpath :cli) run-manifest --profile $(execpath tests/checker/fixtures/usage/source.csv) " +
-          "--profile $(execpath tests/checker/fixtures/usage/details.csv) --place 'sample::usage_kernel(Params)' " +
-          "--rates $(execpath tests/run_floor/h100-issue-rows.card.json) -o $@",
-    tools = [":cli"],
-)
-
-[warpline_run_floor_test(
-    name = name,
-    size = "small",
-    factor = factor,
-    owed = owed,
-    rates = "tests/run_floor/h100-issue-rows.card.json",
-    run = ":run_floor_example",
-    time = "tests/run_floor/timing/session.json",
-) for name, factor, owed in [("run_floor_test", "10", None),
-                             ("run_floor_owed_test", "1.15", "the time is 9x the run's floor, its stalls not yet removed")]]
-
-#: THE PROBES' FACTS LIST (`tests/test_probes.py`, docs/specs/floor/floor.md#the-probes): the list every descriptor answers
-#: (`probes/common/facts.cuh`) is the schema's facts, in its order, and sm_90a's `tensor` answer holds the value step's widths and the
-#: integer step. No GPU, no toolkit.
-py_test(
-    name = "test_probes",
-    size = "small",
-    srcs = ["tests/test_probes.py"],
-    args = ["$(rootpaths //probes:common)", "$(rootpath //probes:sm90a.cu)"],
-    data = ["//probes:common", "//probes:sm90a.cu"],
-    main = "tests/test_probes.py",
-    deps = [":facts"],
-)
-
-#: THE RUNNER's tests (`tests/test_run.py`, docs/guides/run-layer.md): `warpline run` on a stub task (`tests/run_stub.py task`, which
-#: copies records the recorder's helpers made into the run) and a stub profiler (`run_stub.py ncu` on PATH, printing the profile
-#: rules' fixtures as its pages): the arguments, the collection, the export flags the readers' own, the manifest the same as
-#: `run-manifest` writes from the collected files, and the refusals. No GPU, no profiler.
-py_test(
-    name = "test_run",
-    size = "medium",
-    srcs = ["tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py", "tests/recorder/helpers.py"],
-    data = ["tests/run_stub.py"] + glob(["tests/checker/fixtures/profile_rules/**", "tests/checker/fixtures/regions/**"]),
-    imports = ["tests"],
-    main = "tests/test_run.py",
-    deps = [":warpline"],
-)
-
-#: THE SESSION's tests (`tests/test_session.py`, docs/guides/run-layer.md#a-session): `warpline session` over the runner's stub task
-#: and stub profiler: each variant its own run and run manifest, the sampled pages exported, the variant set written and merged by
-#: the recorder, each session's summary (its build and conditions, its stamps' launch and phases, its sampled launch), and the
-#: spec's refusals. No GPU, no profiler.
-py_test(
-    name = "test_session",
-    size = "medium",
-    srcs = ["tests/test_session.py", "tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py",
-            "tests/recorder/helpers.py", "tests/recorder/test_variants.py"],
-    data = ["tests/run_stub.py"] + glob(["tests/checker/fixtures/profile_rules/**"]),
-    imports = ["tests"],
-    main = "tests/test_session.py",
-    deps = [":warpline"],
-)
-
-#: THE RUN'S FLOOR's tests (`tests/test_run_floor.py`, docs/specs/floor/floor.md#the-runs-floor): what a launch executed, from the
-#: checker's usage fixture (a source page, a line listing, marked sources, the counters) and its real cut of an H100 session's page
-#: (the regions summed to the launch), priced into a run manifest's `floor`
-#: part at a synthetic card's and the H100's rates (the shipped card and a test's card with the recording's issue rows), the
-#: time over it (`floor --run`), a kernel's time from a timing session's output (`tests/run_floor/timing/`) against a real priced
-#: session's run's floor (`tests/run_floor/session/`), judged and owed, and a priced session's spec and summary. No GPU.
-py_test(
-    name = "test_run_floor",
-    size = "small",
-    srcs = ["tests/test_run_floor.py", "tests/test_run.py", "tests/__init__.py", "tests/recorder/__init__.py",
-            "tests/recorder/helpers.py"],
-    data = ["tests/run_stub.py"] + glob(["tests/checker/fixtures/profile_rules/**", "tests/checker/fixtures/usage/**",
-                                         "tests/checker/fixtures/usage_real/**", "tests/run_floor/**"]),
-    imports = ["tests"],
-    main = "tests/test_run_floor.py",
-    deps = [":warpline"],
-)
-
-#: A STAMPED RUN, written by the recorder's helpers (`tests/recorder/run_record_gen.py`): the record of the graph's run manifest
-py_binary(
-    name = "run_record_gen",
-    srcs = ["tests/recorder/run_record_gen.py", "tests/recorder/helpers.py"],
-    main = "tests/recorder/run_record_gen.py",
-    deps = [":recorder"],
-)
-
-genrule(
-    name = "run_record_example",
-    outs = ["run_example.record.json"],
-    cmd = "$(execpath :run_record_gen) $@",
-    tools = [":run_record_gen"],
-)
-
-#: THE RUNNER'S STUB TASK (`tests/run_stub.py task`): copies a record into the run, as a stamped task writes one
-py_binary(
-    name = "run_stub",
-    srcs = ["tests/run_stub.py"],
-    main = "tests/run_stub.py",
-)
-
-#: AN OVERLAP IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped sessions of one run (the
-#: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`: one
-#: kernel, its two builds at places that differ in the template argument their instruments are (the plain build's 0, the
-#: stamped one's 1). No GPU, no profiler.
-stub_session(
-    name = "plain",
-    kernel = "sample::tile_kernel",
-    label_name = "plain",
-    place = "sample::tile_kernel<0>(Params)",
-    plain = True,
-    record = ":run_example.record.json",
-    stub = ":run_stub",
-)
-
-stub_session(
-    name = "coarse",
-    kernel = "sample::tile_kernel",
-    label_name = "coarse",
-    place = "sample::tile_kernel<1>(Params)",
-    record = ":run_example.record.json",
-    stub = ":run_stub",
-)
-
-warpline_overlap(
-    name = "overlap_example",
-    sessions = [
-        ":plain",
-        ":coarse",
-    ],
-)
-
-#: the overlap's directory holds the variant set naming each session's record, every session's conditions and the set's report
-py_test(
-    name = "test_session_graph",
-    srcs = ["tests/test_session_graph.py"],
-    args = ["$(rootpath :overlap_example)"],
-    data = [":overlap_example"],
-    main = "tests/test_session_graph.py",
-)
-
-#: A PROFILED SESSION NAMES NO PROFILER (`bazel/private/session.bzl`'s `PROFILER`, docs/guides/run-layer.md#a-session): a session declared
-#: with no `ncu` attribute carries warpline's own pinned Nsight Compute among its inputs. The query reads the session's inputs in the graph
-#: without running it (a session is a device action: no GPU here), and the test holds them to the profiler of warpline's own repository,
-#: the one `@nsight_compute` of its MODULE.bazel, whichever workspace builds it.
-warpline_session(
-    name = "profiled_example",
-    entry = ":cli",
-    kernel = "sample::tile_kernel",
-    needs = [
-        "sm_90a",
-        "gpu_counters",
-        "gpu_exclusive",
-    ],
-    place = "sample::tile_kernel<0>(Params)",
-    profile = ["SourceCounters"],
-    rates = "//:warpline/facts/cards/h100-80gb-hbm3.json",
-    tags = ["manual"],
-    venv = "@warpline_env//:venv",
-)
-
-genquery(
-    name = "profiled_example_inputs",
-    expression = "deps(//:profiled_example, 1)",
-    scope = [":profiled_example"],
-)
-
-py_test(
-    name = "test_session_profiler",
-    srcs = ["tests/test_session_profiler.py"],
-    args = ["$(rootpath :profiled_example_inputs)"],
-    data = [":profiled_example_inputs"],
-    main = "tests/test_session_profiler.py",
-)
-
-#: A SESSION'S CARD FROM ANOTHER REPOSITORY (`bazel/private/session.bzl`'s `staged_file`, docs/guides/run-layer.md#a-session): a
-#: session's `rates` is staged into its own package, so its `--rates` names a path of this package -- the path the instrument's
-#: tree holds it at -- never the `../<repository>/...` an external file's `$(rootpath)` is. `:staged_example` stages a file of
-#: another repository (the docs' tool, `@docrefs`); the session above takes its card through its own `.rates`. No GPU.
-staged_file(
-    name = "staged_example",
-    src = "@docrefs//:docrefs.py",
-)
-
-py_test(
-    name = "test_session_rates",
-    srcs = ["tests/test_session_rates.py"],
-    args = [
-        "$(rootpath :staged_example)",
-        "$(rootpath @docrefs//:docrefs.py)",
-        "$(rootpath :profiled_example_inputs)",
-    ],
-    data = [
-        ":profiled_example_inputs",
-        ":staged_example",
-        "@docrefs//:docrefs.py",
-    ],
-    main = "tests/test_session_rates.py",
-)
-
-#: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and the
-#: profile fixtures' source page) written by `run-manifest` as a build action, then judged by `warpline_compare_test` alone and by
-#: `warpline_check_test` with the kernel's saved tool outputs, against one declarations file. No GPU, no toolkit.
-genrule(
-    name = "run_manifest_example",
-    srcs = [":run_example.record.json", "tests/checker/fixtures/profile_rules/shared_wavefronts_excess/conflicted/source.csv"],
-    outs = ["run_example.run.manifest.json"],
-    cmd = "$(execpath :cli) run-manifest --record $(execpath :run_example.record.json) --profile " +
-          "$(execpath tests/checker/fixtures/profile_rules/shared_wavefronts_excess/conflicted/source.csv) " +
-          "--place 'sample::tile()' -o $@",
-    tools = [":cli"],
-)
-
-warpline_compare_test(
-    name = "run_manifest_compare_test",
-    size = "small",
-    declare = "tests/run_manifest.declarations.json",
-    manifests = [":run_example.run.manifest.json"],
-)
-
-warpline_check_test(
-    name = "run_manifest_check_test",
-    size = "small",
-    declare = "tests/run_manifest.declarations.json",
-    fixture = "tests/checker/fixtures/rules/stack_memory/spill/kernel",
-    runs = [":run_example.run.manifest.json"],
-)
-
-checker_fixtures()
-
-#: THE CHECKER'S MANIFEST FROM THE GRAPH (`warpline_check`, `examples/checker/`): the manifest the build's first action wrote for each
-#: example kernel is the manifest of the committed fixtures, and the declarations that pass in the build refuse when they are
-#: changed. Needs no GPU or CUDA install.
-py_test(
-    name = "graph_manifest_test",
-    size = "medium",
-    srcs = ["tests/checker/graph_manifest.py"],
-    args = [
-        "%s:$(rootpath //examples/checker:%s_manifest):$(rootpath //examples/checker:%s.declarations.json):tests/checker/fixtures/%s/kernel" % (kernel, kernel, kernel, fixture)
-        for kernel, fixture in [("steps", "example"), ("mma", "mma"), ("collectives", "collectives")]
-    ],
-    data = [
-        "//examples/checker:%s_manifest" % kernel
-        for kernel in ["steps", "mma", "collectives"]
-    ] + [
-        "//examples/checker:%s.declarations.json" % kernel
-        for kernel in ["steps", "mma", "collectives"]
-    ] + [":checker_fixtures_built"],
-    main = "tests/checker/graph_manifest.py",
-    deps = [":checker"],
-)
-
-#: A LINE INSERTED ABOVE A LOOP MOVES NO FIELD (`examples/checker/shifted/held_many.cu`): the build's manifests of `held_many` and of
-#: the same kernel with lines inserted above its loops have the same field paths and values.
-py_test(
-    name = "graph_shifted_test",
-    size = "small",
-    srcs = ["tests/checker/graph_shifted.py"],
-    args = ["$(rootpath //examples/checker:manifest_manifest)", "$(rootpath //examples/checker:shifted_manifest)"],
-    data = ["//examples/checker:manifest_manifest", "//examples/checker:shifted_manifest"],
-    main = "tests/checker/graph_shifted.py",
-    deps = [":checker"],
-)
-
-#: THE CURSOR'S PARK / RESUME, on the pinned toolkit's build of `examples/checker/park.cu`: a parked cursor holds no registers
-#: through a register-heavy region (`tests/checker/park_sass.py`); and on the host (`tests/recorder/park_host.cu`, built with
-#: nvcc, no GPU) a parked cursor resumes to the same row and count.
-py_test(
-    name = "park_sass_test",
-    size = "small",
-    srcs = ["tests/checker/park_sass.py"],
-    args = ["$(rootpath //examples/checker:park.sass)", "$(rootpath //examples/checker:park.res)"],
-    data = ["//examples/checker:park.sass", "//examples/checker:park.res"],
-    main = "tests/checker/park_sass.py",
-)
-
-host_and_device_binary(
-    name = "park_host",
-    src = "tests/recorder/park_host.cu",
-    archs = ["sm_80"],
-    hdrs = [":headers"],
-    includes = ["include"],
-)
-
-py_test(
-    name = "park_host_test",
-    size = "small",
-    srcs = ["tests/recorder/park_host.py"],
-    args = ["$(rootpath :park_host.bin)"],
-    data = [":park_host.bin"],
-    main = "tests/recorder/park_host.py",
-)
-
-#: A DIRECTORY OF UNITS IS CHECKED AS THE SAME UNITS LISTED (`warpline_check`'s `binary_directories`, a manifest a file by an action declared
-#: once the directory is built): the two example checks' program manifests are the same bytes
-py_test(
-    name = "directory_manifest_test",
-    size = "small",
-    srcs = ["tests/checker/directory_manifest.py"],
-    args = [
-        "$(rootpath //examples/checker:units_check_manifest)",
-        "$(rootpath //examples/checker:directory_check_manifest)",
-    ],
-    data = [
-        "//examples/checker:directory_check_manifest",
-        "//examples/checker:units_check_manifest",
-    ],
-    main = "tests/checker/directory_manifest.py",
-)
-
-py_test(
-    name = "stamp_example_test",
-    size = "small",
-    srcs = ["tests/recorder/stamp_example.py"],
-    args = ["$(rootpath //examples:two_roles.sass)"],
-    data = ["//examples:two_roles.sass"],
-    main = "tests/recorder/stamp_example.py",
+alias(
+    name = "headers",
+    actual = "//include/warpline:headers",
+    visibility = ["//visibility:public"],
 )
 
 #: THE PACKAGE, built here and nowhere else: `bazel build //:wheel` writes the wheel a user installs with pip; its
@@ -696,30 +135,22 @@ py_test(
 py_package(
     name = "package",
     packages = ["warpline"],
-    deps = [":warpline"],
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline"],
 )
 
 py_wheel(
     name = "wheel",
     distribution = "warpline",
-    version = "0.1.0",
-    python_tag = "py3",
-    python_requires = ">=3.9",
-    summary = "A kernel's timeline, read out of stamps: a name and a clock value on a warp's lane.",
-    license = "Apache-2.0",
-    entry_points = {"console_scripts": ["warpline = warpline.command:run"]},
     #: ONE PLATFORM WHEEL (docs/specs/platform/modules.md#the-wheel): it carries the native pricing library
     #: (`warpline/_pricing.so`, one file), so it is `py3-none-manylinux_x86_64`; no pure-Python wheel beside a plugin's
+    entry_points = {"console_scripts": ["warpline = warpline.command:run"]},
+    license = "Apache-2.0",
     platform = "manylinux_x86_64",
+    python_requires = ">=3.9",
+    python_tag = "py3",
+    summary = "A kernel's timeline, read out of stamps: a name and a clock value on a warp's lane.",
+    version = "0.1.0",
+    visibility = ["//:__subpackages__"],
     deps = [":package"],
-)
-
-#: THE WHEEL's test (`tests/test_wheel.py`): its name and tag, and the native pricing library inside, an x86-64 ELF. No GPU.
-py_test(
-    name = "test_wheel",
-    size = "small",
-    srcs = ["tests/test_wheel.py"],
-    args = ["$(rootpath :wheel)"],
-    data = [":wheel"],
-    main = "tests/test_wheel.py",
 )

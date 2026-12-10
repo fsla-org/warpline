@@ -4,7 +4,7 @@ rule: A fact or a rate in warpline's facts comes from its own canonical probe ru
 applies-to:
   - "warpline/facts/**"
   - "probes/**"
-enforced-by: //:test_facts (every fact states exactly one provenance, and a rates table states its source); review: whether a documented source is NVIDIA's own and a measured one is a probe run of this repository
+enforced-by: //tests:test_facts (every fact states exactly one provenance, and a rates table states its source); review: whether a documented source is NVIDIA's own and a measured one is a probe run of this repository
 ---
 A fact is measured by warpline's probes (`measured_by`: the program and its commit) or documented by NVIDIA's guides and
 ISA (`documented_by`). A rate the probes cannot measure yet is measured by extending the probes with a standard row,

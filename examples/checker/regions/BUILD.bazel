@@ -1,0 +1,23 @@
+"""THE KERNELS THE RULE `region_marks` IS SHOWN ON, compiled with line information: their sources' `@region` markers hold every
+instruction (`marked`), or leave the kernel's lines out and mark a helper it never calls (`gaps`)."""
+
+load("//bazel/private:cuda.bzl", "kernel_outputs_each")
+
+kernel_outputs_each(
+    name = "kernels",
+    srcs = [
+        "gaps.cu",
+        "marked.cu",
+    ],
+    arch = "sm_90a",
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)
+
+exports_files(
+    [
+        "gaps.cu",
+        "marked.cu",
+    ],
+    visibility = ["//:__subpackages__"],
+)

@@ -5,12 +5,17 @@ Starlark (`private/`: the public families the root `defs.bzl` re-exports, the de
 filegroup(
     name = "starlark",
     srcs = ["//bazel/private:starlark"],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: the stub, which `//toolchain:stub` holds to fsla-devtools' own
-exports_files([
-    "bazel",
-    #: a session's tool, run by fsla-devtools' instrument in its tree (`warpline_session`)
-    "session_tool.py",
-])
+exports_files(
+    ["bazel"],
+    visibility = ["//:__subpackages__"],
+)
+
+#: a session's tool, run by fsla-devtools' instrument in its tree (`warpline_session`), which another repository's sessions run
+exports_files(
+    ["session_tool.py"],
+    visibility = ["//visibility:public"],
+)

@@ -11,62 +11,102 @@ file is `probes/record/` (dev only). Nothing here needs a GPU to build."""
 load("//:defs.bzl", "warpline_check", "warpline_listing", "warpline_rates_probe")
 load("//bazel/private:cuda.bzl", "kernel_outputs")
 
-package(default_visibility = ["//visibility:public"])
-
 #: the CUDA toolchain the probes are built with: the building workspace's (`bazel/private/probe.bzl`'s `warpline_cuda_toolchain`)
-toolchain_type(name = "cuda_toolchain_type")
-
-#: the primitives and the facts list every descriptor includes
-filegroup(
-    name = "common",
-    srcs = glob(["common/*.cuh"]),
+toolchain_type(
+    name = "cuda_toolchain_type",
+    visibility = ["//visibility:public"],
 )
 
-#: THE DESCRIPTORS' PROGRAMS: `bazel run //probes:sm90a -- rates.json COMMIT` on a card of compute capability 9.0 (and
-#: `:sm80` on one of 8.x) writes its table; `//probes/record:h100` records the H100's into its facts file
-[warpline_rates_probe(
-    name = name,
-    src = name + ".cu",
-    arch = arch,
-    hdrs = [":common"],
-) for name, arch in [("sm90a", "sm_90a"), ("sm80", "sm_80")]]
+#: the descriptors' sources, which `//tests:test_probes` reads
+exports_files(
+    [
+        "sm90a.cu",
+        "sm80.cu",
+    ],
+    visibility = ["//tests:__pkg__"],
+)
+
+#: THE DESCRIPTORS' PROGRAMS: `bazel run //probes:sm90a -- rates.json COMMIT` on a card of compute capability 9.0 (and `:sm80` on one
+#: of 8.x) writes its table; `//probes/record:h100` records the H100's into its facts file
+warpline_rates_probe(
+    name = "sm90a",
+    src = "sm90a.cu",
+    arch = "sm_90a",
+    hdrs = ["//probes/common"],
+    visibility = ["//visibility:public"],
+)
+
+warpline_rates_probe(
+    name = "sm80",
+    src = "sm80.cu",
+    arch = "sm_80",
+    hdrs = ["//probes/common"],
+    visibility = ["//visibility:public"],
+)
 
 #: THE WORK A TRIP IS THE SASS'S: each descriptor's program compiled for its architecture, and the primitives' loops' class
 #: counts and instructions held exactly against the constants each primitive prices a trip at (`common/declarations.json`,
 #: and sm_90a's own primitives', `common/sm_90a.declarations.json`)
-[kernel_outputs(
-    name = name + "_kernels",
-    src = name + ".cu",
-    arch = arch,
-    hdrs = ["//:headers", ":common"],
+kernel_outputs(
+    name = "sm90a_kernels",
+    src = "sm90a.cu",
+    arch = "sm_90a",
+    hdrs = [
+        "//include/warpline:headers",
+        "//probes/common",
+    ],
     includes = ["include"],
     lines = True,
-    visibility = ["//toolchain:__pkg__"],
-) for name, arch in [("sm90a", "sm_90a"), ("sm80", "sm_80")]]
+    visibility = ["//:__subpackages__"],
+)
 
-[warpline_check(
-    name = name + "_check",
-    visibility = ["//toolchain:__pkg__"],
-    binary = ":%s_kernels.cubin" % name,
-    declarations = declarations,
-    lines = ":%s_kernels.lines" % name,
+kernel_outputs(
+    name = "sm80_kernels",
+    src = "sm80.cu",
+    arch = "sm_80",
+    hdrs = [
+        "//include/warpline:headers",
+        "//probes/common",
+    ],
+    includes = ["include"],
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_check(
+    name = "sm80_check",
+    binary = ":sm80_kernels.cubin",
+    declarations = ["//probes/common:declarations.json"],
+    lines = ":sm80_kernels.lines",
     toolkit = "@cuda_tools//:toolkit",
-) for name, declarations in [
-    ("sm80", ["common/declarations.json"]),
-    #: the warpgroup MMA's primitives and the two-wide reduction's are sm_90a's alone
-    ("sm90a", ["common/declarations.json", "common/sm_90a.declarations.json"]),
-]]
+    visibility = ["//:__subpackages__"],
+)
+
+#: the warpgroup MMA's primitives and the two-wide reduction's are sm_90a's alone
+warpline_check(
+    name = "sm90a_check",
+    binary = ":sm90a_kernels.cubin",
+    declarations = [
+        "//probes/common:declarations.json",
+        "//probes/common:sm_90a.declarations.json",
+    ],
+    lines = ":sm90a_kernels.lines",
+    toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
+)
 
 #: A BUILT PROGRAM'S LISTINGS (`warpline_listing`): sm_90a's program's line listing (`sm90a_listing.lines`) and its SASS (the output
-#: group `sass`), on the pinned toolkit; `//:test_listing` reads them
+#: group `sass`), on the pinned toolkit; `//tests:test_listing` reads them
 warpline_listing(
     name = "sm90a_listing",
     library = ":sm90a",
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
 filegroup(
     name = "sm90a_sass",
     srcs = [":sm90a_listing"],
     output_group = "sass",
+    visibility = ["//tests:__pkg__"],
 )

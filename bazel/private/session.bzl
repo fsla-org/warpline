@@ -40,24 +40,10 @@ _WARPLINE_FILES = [
     Label("//:facts_files"),
     Label("//:recorder"),
     Label("//:shared"),
-    Label("//:warpline/_pricing.so"),
+    Label("//warpline:_pricing.so"),
 ]
 
-def warpline_session(name, kernel, place, entry, venv, needs, reps = 1, plain = False, stamps = False, profile = [],
-                     library = None, toolkit = None, sources = [], launch = None, flush = False, warmup = 3, clock_mhz = None,
-                     timeout_s = 1800, affinity = None, cell = None, ncu = None, rates = None, unit = None, data = [], **kwargs):
-    """A session of the build `entry` (an fsla-devtools timing entry), the kernel `kernel` at `place`, runs: `stamps` and
-    `profile` (the specs `warpline run --profile` takes) its instruments, `plain` the build the overlap's others promise to be,
-    `flush` an L2 flush before each rep (a session outside the profiler; the profiler flushes its own), `library` (a label: the
-    built library the entry runs) the profile's samples grouped into the kernel's regions by the library's line listing, which
-    the session makes (`<name>.listing`, `warpline_listing` with the workspace's `toolkit`), the regions the `@region` markers
-    of its `sources` (labels: the files the listing names, read at their paths in the tree). `needs`, `clock_mhz`, `timeout_s`
-    and `affinity` route it (fsla-devtools' `device_routing`); `ncu` the profiler's targets where it profiles, by default
-    warpline's own pinned one (`PROFILER`). `rates` (a label of any repository: the facts file of the card the session runs on,
-    `@warpline//:warpline/facts/cards/<slug>.json` for a shipped card, with `profile`; staged into this package as
-    `<name>.rates`, so its argument names the file where the session's tree holds it) writes the run's floor into its run
-    manifest, the profile collecting what it reads; `unit` (`"window=64"`: a name and how many the launch holds, with `rates`)
-    counts its instructions a unit."""
+def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
     if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
@@ -66,9 +52,9 @@ def warpline_session(name, kernel, place, entry, venv, needs, reps = 1, plain = 
     lines = None
     if library != None:
         lines = ":%s.listing" % name
-        warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = kwargs.get("tags", []))
-    ncu = PROFILER if ncu == None else ncu
-    if (rates != None and not profile) or (unit != None and rates == None):
+        warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = tags)
+    ncu = PROFILER if not ncu else ncu
+    if (rates != None and not profile) or (unit and rates == None):
         fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
     args = ["--kernel", kernel, "--place", place, "--name", name, "--reps", str(reps), "--warmup", str(warmup),
             "--entry", "$(entry)"]
@@ -79,25 +65,25 @@ def warpline_session(name, kernel, place, entry, venv, needs, reps = 1, plain = 
         args += ["--profile", spec]
     if lines != None:
         args += ["--lines", "$(rootpath %s)" % lines, "--source-root", "."]
-    if launch != None:
+    if launch >= 0:
         args += ["--launch", str(launch)]
-    if clock_mhz != None:
+    if clock_mhz >= 0:
         args += ["--clock-mhz", str(clock_mhz)]
-    if cell != None:
+    if cell:
         args += ["--cell", cell]
     if rates != None:
         #: THE CARD'S FILE STAGED HERE: the instrument lays another repository's file out at a path of its own in the tree,
         #: never the `../<repository>/...` its `$(rootpath)` names, and a file of this package at the path its `$(rootpath)` names
-        staged_file(name = name + ".rates", src = rates, tags = kwargs.get("tags", []))
+        staged_file(name = name + ".rates", src = rates, tags = tags)
         rates = ":%s.rates" % name
         args += ["--rates", "$(rootpath %s)" % rates]
-    if unit != None:
+    if unit:
         args += ["--unit", unit]
     instrument(
         name = name,
         arguments = args,
-        affinity = affinity,
-        clock_mhz = clock_mhz,
+        affinity = affinity or None,
+        clock_mhz = clock_mhz if clock_mhz >= 0 else None,
         data = _WARPLINE_FILES + ([lines] + sources if lines != None else []) + (ncu if profile else []) +
                ([rates] if rates != None else []) + data,
         entry = entry,
@@ -106,8 +92,40 @@ def warpline_session(name, kernel, place, entry, venv, needs, reps = 1, plain = 
         timeout_s = timeout_s,
         tool = Label("//bazel:session_tool.py"),
         venv = venv,
-        **kwargs
+        tags = tags,
+        visibility = visibility,
     )
+
+warpline_session = macro(
+    implementation = _warpline_session_impl,
+    attrs = {
+        "kernel": attr.string(mandatory = True, configurable = False, doc = "one name for every build of the kernel an overlap composes"),
+        "place": attr.string(mandatory = True, configurable = False, doc = "this build's name as the profiler prints it"),
+        "entry": attr.label(mandatory = True, configurable = False, doc = "an fsla-devtools timing entry"),
+        "venv": attr.label(mandatory = True, configurable = False, doc = "fsla-devtools' environment"),
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "reps": attr.int(default = 1, configurable = False),
+        "plain": attr.bool(default = False, configurable = False),
+        "stamps": attr.bool(default = False, configurable = False),
+        "profile": attr.string_list(configurable = False),
+        "library": attr.label(configurable = False),
+        "toolkit": attr.label(configurable = False),
+        "sources": attr.label_list(allow_files = True, configurable = False),
+        "launch": attr.int(default = -1, configurable = False),
+        "flush": attr.bool(default = False, configurable = False),
+        "warmup": attr.int(default = 3, configurable = False),
+        "clock_mhz": attr.int(default = -1, configurable = False),
+        "timeout_s": attr.int(default = 1800, configurable = False),
+        "affinity": attr.string(configurable = False),
+        "cell": attr.string(configurable = False),
+        "ncu": attr.label_list(configurable = False),
+        "rates": attr.label(allow_single_file = True, configurable = False),
+        "unit": attr.string(configurable = False),
+        "data": attr.label_list(allow_files = True, configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A session of the build `entry`: one build of a kernel run under one setting of the instruments (docs/guides/run-layer.md#a-session).",
+)
 
 def _staged_impl(ctx):
     out = ctx.actions.declare_file("%s/%s" % (ctx.label.name, ctx.file.src.basename))

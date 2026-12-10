@@ -1,6 +1,6 @@
 """RECORD THE FLOOR'S TEST RUNS on a card (docs/specs/floor/floor.md#the-floors-tests): for each kernel of `floor_kernels.cu` a stamped
 run's manifest and a profiled run's counters, into `tests/floor/fixtures/<device>/` of the checkout, where
-`//tests/floor:fixtures_<device>` holds the floor and the counters against them at the card's facts, with no GPU. The card's
+`//tests/floor/fixtures:fixtures.<device>` holds the floor and the counters against them at the card's facts, with no GPU. The card's
 facts are recorded apart, by its probe (`//probes/record:card`, docs/specs/facts/hardware-facts.md#a-card).
 
     bazel build //tests/floor:h100_recording                          # on an H100 the router places it on
@@ -52,7 +52,7 @@ def written_from(recorded: Path, checkout: Path) -> int:
         (fixtures / name).mkdir(parents=True, exist_ok=True)
         for f in FILES:
             shutil.copyfile(recorded / name / f, fixtures / name / f)
-    print(f"wrote {fixtures.relative_to(checkout)} from {recorded}; `bazel test //tests/floor:fixtures_{device}` holds the "
+    print(f"wrote {fixtures.relative_to(checkout)} from {recorded}; `bazel test //tests/floor/fixtures:fixtures.{device}` holds the "
           f"floor and the counters against them")
     return 0
 

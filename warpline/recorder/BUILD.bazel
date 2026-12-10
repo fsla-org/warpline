@@ -1,0 +1,26 @@
+"""THE RECORDER (`warpline/recorder/`, docs/guides/stamping.md): the in-kernel stamps' records read by Python: the record's format, its
+checks (`verify`), regions, the wait join, the critical path, the average window, the merge of runs, the Perfetto writer, a
+profiler's sampled series (period, checks, fold), their alignment under the stamps, and a set of variants; and a run manifest's
+figures. The in-kernel half it reads is `//include/warpline:stamp` and `:host`. Depends on `//warpline:shared` and on nothing of the
+checker."""
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+
+py_library(
+    name = "recorder",
+    srcs = glob(
+        ["*.py"],
+        allow_empty = False,
+    ),
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline:shared"],
+)
+
+#: `bazel run //:recorder_cli -- verify|summary|path|... <record>`: the recorder's verbs, with the common ones
+py_binary(
+    name = "recorder_cli",
+    srcs = ["__main__.py"],
+    main = "__main__.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":recorder"],
+)

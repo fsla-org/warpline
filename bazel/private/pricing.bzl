@@ -31,27 +31,29 @@ _card_header = rule(
     },
 )
 
-def warpline_card_header(name, card, **kwargs):
-    """A card's generated facts header as a cc_library: `#include "warpline/cards/<slug>.hpp"`, its namespace
-    `warpline::cards::<slug>` (`-` as `_`), `card().view()` the pricing primitive's `Card`.
-
-    Args:
-      name: the cc_library.
-      card: the card's facts file (a label ending in `<slug>.json`).
-      **kwargs: the cc_library's common attributes.
-    """
-    slug = card.split(":")[-1].split("/")[-1].removesuffix(".json").replace("-", "_")
+def _warpline_card_header_impl(name, visibility, card, tags):
+    slug = card.name.removesuffix(".json").replace("-", "_")
     _card_header(
         name = name + "_header",
         card = card,
         out = "warpline/cards/%s.hpp" % slug,
-        visibility = ["//visibility:private"],
-        tags = kwargs.get("tags", []),
+        tags = tags,
+        visibility = visibility,
     )
     cc_library(
         name = name,
         hdrs = [":" + name + "_header"],
         includes = ["."],
         deps = [Label("//:pricing")],
-        **kwargs
+        tags = tags,
+        visibility = visibility,
     )
+
+warpline_card_header = macro(
+    implementation = _warpline_card_header_impl,
+    attrs = {
+        "card": attr.label(mandatory = True, allow_single_file = [".json"], configurable = False, doc = "the card's facts file (a label ending in `<slug>.json`)"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A card's generated facts header as a cc_library: `#include \"warpline/cards/<slug>.hpp\"`, its namespace `warpline::cards::<slug>` (`-` as `_`), `card().view()` the pricing primitive's `Card`.",
+)

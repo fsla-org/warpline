@@ -5,9 +5,6 @@ targets."""
 
 load("@fsla_devtools//bazel:defs.bzl", "aggregates_test", "docrefs_test", "rules_test")
 
-#: the hermetic check (`//toolchain:hermetic`) reads the docs' check
-package(default_visibility = ["//toolchain:__pkg__"])
-
 #: a dotted name in code font resolves under the package and its tests; the interpreter is the toolchain's, the one the
 #: tests run on
 docrefs_test(
@@ -20,6 +17,7 @@ docrefs_test(
     },
     python = "@rules_python//python/bin:python",
     tool = "@docrefs//:docrefs.py",
+    visibility = ["//:__subpackages__"],
 )
 
 #: every rule and spec under `docs/` and the shared rules in form, in its kind's folder, its id its own, its guide held, each
@@ -31,6 +29,7 @@ rules_test(
     code = "@rules//:check",
     init = "@rules//:fsla_devtools/__init__.py",
     python = "@rules_python//python/bin:python",
+    visibility = ["//:__subpackages__"],
 )
 
 #: no target groups tests (fsla-devtools' `aggregates_test`: no `test_suite`, no filegroup of tests; none is kept): a run selects the
@@ -42,4 +41,5 @@ aggregates_test(
     code = "@rules//:check",
     init = "@rules//:fsla_devtools/__init__.py",
     python = "@rules_python//python/bin:python",
+    visibility = ["//:__subpackages__"],
 )

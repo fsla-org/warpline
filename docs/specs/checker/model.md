@@ -172,7 +172,7 @@ standard error saved): what [the notice ledger](notices.md) reads.
 The four example sources (`steps.cu` here, `stages.cu`, `collectives.cu`, `mma.cu`) are Bazel targets, built with the repository's
 pinned toolkit (CUDA 13.5, fsla-devtools' `pins/cuda_toolkit_pin.json`, a dev dependency: a workspace that depends on warpline never
 fetches it): `bazel build //examples/checker:steps` writes `steps.sass`, `.cfg.dot`, `.res`, `.names` and `.ptxas`, the recipes
-below. The checker's tests read these outputs where `//:checker_fixtures_built` lays them (`tests/checker/fixtures/<folder>/kernel.*`). The
+below. The checker's tests read these outputs where `//tests/checker/fixtures:built` lays them (`tests/checker/fixtures/<folder>/kernel.*`). The
 commands by hand are the same.
 
 The tests read these files. The stubs appear because the waits are inline PTX `try_wait`s with a
@@ -215,7 +215,7 @@ it.
 
 Five more single-kernel sources (`sm_90a`) are the fixtures of the step-pattern rules ([the rules page](../../guides/writing-a-rule.md#the-step-pattern-rules)):
 `serialized.cu`, `fenced.cu`, `mixed_shapes.cu`, `wait_all_work.cu`, `wait_all_reads.cu`. Each is built by `//examples/checker:<name>`
-and its four outputs are laid out under `tests/checker/fixtures/rules/<rule>/<name>/` for each rule that shows it; `//:checker_fixtures_built`
+and its four outputs are laid out under `tests/checker/fixtures/rules/<rule>/<name>/` for each rule that shows it; `//tests/checker/fixtures:built`
 lays each rule's copy from the build.
 
 ## Why

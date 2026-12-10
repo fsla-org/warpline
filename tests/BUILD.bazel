@@ -1,0 +1,515 @@
+"""THE TESTS ACROSS PACKAGES (`tests/`): the one command, the facts, the floor, the run layer, a session and the wheel; and the graph's own
+examples of a run (a stamped run and a profiled one, their run manifests, an overlap of sessions) that judge them. The recorder's tests
+are `tests/recorder`, the checker's `tests/checker`, the floor's recordings `tests/floor`, the pricing primitive's `tests/pricing`. No test
+needs a GPU."""
+
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
+load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_floor_test", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
+load("//bazel/private:run_manifest.bzl", "run_manifest")
+load("//bazel/private:session.bzl", "staged_file")
+load("//bazel/private:stub_session.bzl", "stub_session")
+load("//bazel/private:test.bzl", "warpline_py_test")
+
+py_library(
+    name = "init",
+    srcs = ["__init__.py"],
+    imports = ["."],
+    visibility = ["//:__subpackages__"],
+)
+
+py_library(
+    name = "tile_work",
+    srcs = ["tile_work.py"],
+    imports = ["."],
+    deps = ["//warpline:shared"],
+)
+
+#: THE ONE COMMAND's test (`test_command.py`): each module's verbs under its heading, the common verbs after them, no verb in two
+#: modules, neither module's sources import the other, and the common files import neither.
+warpline_py_test(
+    name = "test_command",
+    size = "medium",
+    srcs = ["test_command.py"],
+    imports = ["."],
+    main = "test_command.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":init",
+        "//warpline",
+    ],
+)
+
+#: THE RUN MANIFEST's tests (`test_run_manifest.py`, docs/specs/run/run-manifest.md): a stamped-only, a profiled-only and a both run
+#: written by `run-manifest` (the records made with the recorder's helpers, the exports the profile rules' fixtures), the same
+#: bytes from the same inputs, every refusal, `compare` under each checker, `check --run`, and a tree with one module's directory
+#: writing and judging a run manifest of its own part.
+warpline_py_test(
+    name = "test_run_manifest",
+    size = "medium",
+    srcs = ["test_run_manifest.py"],
+    data = [
+        "//tests/checker/fixtures:profile_rules",
+        "//tests/checker/fixtures:stack_memory_spill",
+        "//tests/floor:tile.counters.csv",
+    ],
+    imports = ["."],
+    main = "test_run_manifest.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":init",
+        "//tests/recorder:helpers",
+        "//warpline",
+    ],
+)
+
+#: THE FACTS' tests (`test_facts.py`, docs/specs/facts/hardware-facts.md): the schema, the shipped architectures and cards, a rates table's and a
+#: card's refusals, the names they are found by, and that the module imports nothing of warpline. No GPU.
+warpline_py_test(
+    name = "test_facts",
+    size = "small",
+    srcs = ["test_facts.py"],
+    imports = ["."],
+    main = "test_facts.py",
+    tier = "unit",
+    deps = [
+        ":init",
+        "//warpline/facts",
+    ],
+)
+
+#: THE FLOOR's tests (`test_floor.py`, docs/specs/floor/floor.md): the work format and its refusals, a phase's floor and
+#: its binding row, overlap sets, the SMs and the footprints a row is chosen by, the bound written and judged over run manifests
+#: (the `bound`s, the `present`, the `idle` and the `twin` check), the counters' shares and the verb. Synthetic inputs, no GPU.
+warpline_py_test(
+    name = "test_floor",
+    size = "small",
+    srcs = ["test_floor.py"],
+    data = [
+        "//tests/floor:tile.rates.json",
+        "//tests/floor:tile.work.json",
+    ],
+    imports = ["."],
+    main = "test_floor.py",
+    tier = "unit",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":init",
+        ":tile_work",
+        "//warpline:shared",
+    ],
+)
+
+#: A BUILT PROGRAM'S LISTINGS (`test_listing.py`, `warpline_listing`): the probe program's line listing and its SASS, as the
+#: checker's readers read them, the listing naming the program's build on its first line. No GPU.
+warpline_py_test(
+    name = "test_listing",
+    size = "small",
+    srcs = ["test_listing.py"],
+    args = [
+        "$(rootpath //probes:sm90a_listing)",
+        "$(rootpath //probes:sm90a_sass)",
+        "$(rootpath //probes:sm90a)",
+    ],
+    data = [
+        "//probes:sm90a",
+        "//probes:sm90a_listing",
+        "//probes:sm90a_sass",
+    ],
+    main = "test_listing.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/checker"],
+)
+
+#: COMPOSING THE WORK (`test_compose.py`, docs/specs/floor/floor.md#composing-the-work): the helpers build the object a hand-written
+#: declaration is (floor.md's examples, the graph's tile as its file and its work function), and refuse as the schema does.
+warpline_py_test(
+    name = "test_compose",
+    size = "small",
+    srcs = ["test_compose.py"],
+    data = [
+        "//tests/floor:tile.rates.json",
+        "//tests/floor:tile.work.json",
+    ],
+    imports = ["."],
+    main = "test_compose.py",
+    tier = "unit",
+    deps = [
+        ":init",
+        ":tile_work",
+        "//warpline:shared",
+    ],
+)
+
+#: THE FLOOR IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#in-the-build-graph): the graph's stamped run of `sample::tile()` and a
+#: profiled one (its counters, `tests/floor/tile.counters.csv`) judged by the bound the floor of its work writes as a build
+#: action: the work's file (`tests/floor/tile.work.json`) and its work function (`tests/tile_work.py`), at
+#: `tests/floor/tile.rates.json`
+run_manifest(
+    name = "run_manifest_stamped",
+    out = "run_example.stamped.run.manifest.json",
+    place = "sample::tile()",
+    records = ["//tests/recorder:run_example.record.json"],
+)
+
+run_manifest(
+    name = "run_manifest_profiled",
+    out = "run_example.profiled.run.manifest.json",
+    place = "sample::tile()",
+    profiles = ["//tests/floor:tile.counters.csv"],
+)
+
+warpline_floor_bound(
+    name = "tile_floor_bound",
+    clock_ghz = "1.0",
+    factor = "1.15",
+    params = {"n": "10"},
+    rates = "//tests/floor:tile.rates.json",
+    work = "//tests/floor:tile.work.json",
+)
+
+warpline_floor_bound(
+    name = "tile_floor_function_bound",
+    clock_ghz = "1.0",
+    factor = "1.15",
+    params = {"n": "10"},
+    rates = "//tests/floor:tile.rates.json",
+    work_function = "tile_work:work",
+    deps = [":tile_work"],
+)
+
+warpline_compare_test(
+    name = "run_manifest_floor_test",
+    size = "small",
+    declare = [":tile_floor_bound"],
+    manifests = [
+        ":run_example.stamped.run.manifest.json",
+        ":run_example.profiled.run.manifest.json",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_compare_test(
+    name = "run_manifest_floor_function_test",
+    size = "small",
+    declare = [":tile_floor_function_bound"],
+    manifests = [
+        ":run_example.stamped.run.manifest.json",
+        ":run_example.profiled.run.manifest.json",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+#: A KERNEL'S TIME AGAINST ITS FLOORS IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#a-kernels-time): a timing
+#: session's output (`tests/run_floor/timing/session.json`, a cut of fsla-devtools' `device_session`'s) judged against the tile's
+#: work function's floor (`warpline_floor_test`), and against the run's floor of the checker's usage fixture priced at the H100 with
+#: its issue rows (`warpline_run_floor_test`), within its factor and owed. Build outputs alone: no store, no GPU.
+warpline_floor_test(
+    name = "timed_floor_test",
+    size = "small",
+    factor = "1.3",
+    parameters = "//tests/run_floor:tile.cell.json",
+    rates = "//tests/floor:tile.rates.json",
+    time = "//tests/run_floor/timing:session.json",
+    visibility = ["//:__subpackages__"],
+    work_function = "tile_work:work",
+    deps = [":tile_work"],
+)
+
+run_manifest(
+    name = "run_floor_example",
+    out = "run_floor_example.run.manifest.json",
+    place = "sample::usage_kernel(Params)",
+    profiles = [
+        "//tests/checker/fixtures:usage/source.csv",
+        "//tests/checker/fixtures:usage/details.csv",
+    ],
+    rates = "//tests/run_floor:h100-issue-rows.card.json",
+)
+
+warpline_run_floor_test(
+    name = "run_floor_test",
+    size = "small",
+    factor = "10",
+    rates = "//tests/run_floor:h100-issue-rows.card.json",
+    run = ":run_floor_example",
+    time = "//tests/run_floor/timing:session.json",
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_run_floor_test(
+    name = "run_floor_owed_test",
+    size = "small",
+    factor = "1.15",
+    owed = "the time is 9x the run's floor, its stalls not yet removed",
+    rates = "//tests/run_floor:h100-issue-rows.card.json",
+    run = ":run_floor_example",
+    time = "//tests/run_floor/timing:session.json",
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE PROBES' FACTS LIST (`test_probes.py`, docs/specs/floor/floor.md#the-probes): the list every descriptor answers
+#: (`probes/common/facts.cuh`) is the schema's facts, in its order, and sm_90a's `tensor` answer holds the value step's widths and the
+#: integer step. No GPU, no toolkit.
+warpline_py_test(
+    name = "test_probes",
+    size = "small",
+    srcs = ["test_probes.py"],
+    args = [
+        "$(rootpaths //probes/common)",
+        "$(rootpath //probes:sm90a.cu)",
+    ],
+    data = [
+        "//probes:sm90a.cu",
+        "//probes/common",
+    ],
+    main = "test_probes.py",
+    tier = "unit",
+    deps = ["//warpline/facts"],
+)
+
+#: THE RUNNER's stub task (`run_stub.py task`): copies a record into the run, as a stamped task writes one; and a stub profiler
+#: (`run_stub.py ncu` on PATH, printing the profile rules' fixtures as its pages)
+py_binary(
+    name = "run_stub",
+    srcs = ["run_stub.py"],
+    main = "run_stub.py",
+)
+
+#: THE RUNNER's tests (`test_run.py`, docs/guides/run-layer.md): `warpline run` on a stub task and a stub profiler: the arguments,
+#: the collection, the export flags the readers' own, the manifest the same as `run-manifest` writes from the collected files, and
+#: the refusals. No GPU, no profiler.
+warpline_py_test(
+    name = "test_run",
+    size = "medium",
+    srcs = ["test_run.py"],
+    data = [
+        "run_stub.py",
+        "//tests/checker/fixtures:profile_rules",
+        "//tests/checker/fixtures:regions",
+    ],
+    imports = ["."],
+    main = "test_run.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":init",
+        "//tests/recorder:helpers",
+        "//warpline",
+    ],
+)
+
+#: THE SESSION's tests (`test_session.py`, docs/guides/run-layer.md#a-session): `warpline session` over the runner's stub task
+#: and stub profiler: each variant its own run and run manifest, the sampled pages exported, the variant set written and merged by
+#: the recorder, each session's summary (its build and conditions, its stamps' launch and phases, its sampled launch), and the
+#: spec's refusals. No GPU, no profiler.
+warpline_py_test(
+    name = "test_session",
+    size = "medium",
+    srcs = [
+        "test_run.py",
+        "test_session.py",
+        "//tests/recorder:test_variants.py",
+    ],
+    data = [
+        "run_stub.py",
+        "//tests/checker/fixtures:profile_rules",
+    ],
+    imports = ["."],
+    main = "test_session.py",
+    tier = "integration",
+    deps = [
+        ":init",
+        "//tests/recorder:helpers",
+        "//warpline",
+    ],
+)
+
+#: THE RUN'S FLOOR's tests (`test_run_floor.py`, docs/specs/floor/floor.md#the-runs-floor): what a launch executed, from the
+#: checker's usage fixture (a source page, a line listing, marked sources, the counters) and its real cut of an H100 session's page
+#: (the regions summed to the launch), priced into a run manifest's `floor`
+#: part at a synthetic card's and the H100's rates (the shipped card and a test's card with the recording's issue rows), the
+#: time over it (`floor --run`), a kernel's time from a timing session's output (`tests/run_floor/timing/`) against a real priced
+#: session's run's floor (`tests/run_floor/session/`), judged and owed, and a priced session's spec and summary. No GPU.
+warpline_py_test(
+    name = "test_run_floor",
+    size = "small",
+    srcs = [
+        "test_run.py",
+        "test_run_floor.py",
+    ],
+    data = [
+        "run_stub.py",
+        "//tests/checker/fixtures:profile_rules",
+        "//tests/checker/fixtures:usage",
+        "//tests/checker/fixtures:usage_real",
+        "//tests/run_floor:h100-issue-rows.card.json",
+        "//tests/run_floor:tile.cell.json",
+        "//tests/run_floor/session",
+        "//tests/run_floor/timing",
+    ],
+    imports = ["."],
+    main = "test_run_floor.py",
+    tier = "integration",
+    deps = [
+        ":init",
+        "//tests/recorder:helpers",
+        "//warpline",
+    ],
+)
+
+#: AN OVERLAP IN THE GRAPH (`bazel/private/session.bzl`, docs/guides/run-layer.md#a-session): two stamped sessions of one run (the
+#: stamped run above, copied by the stub task; `bazel/private/stub_session.bzl`, no device) composed by `warpline_overlap`: one
+#: kernel, its two builds at places that differ in the template argument their instruments are (the plain build's 0, the
+#: stamped one's 1). No GPU, no profiler.
+stub_session(
+    name = "plain",
+    kernel = "sample::tile_kernel",
+    label_name = "plain",
+    place = "sample::tile_kernel<0>(Params)",
+    plain = True,
+    record = "//tests/recorder:run_example.record.json",
+    stub = ":run_stub",
+)
+
+stub_session(
+    name = "coarse",
+    kernel = "sample::tile_kernel",
+    label_name = "coarse",
+    place = "sample::tile_kernel<1>(Params)",
+    record = "//tests/recorder:run_example.record.json",
+    stub = ":run_stub",
+)
+
+warpline_overlap(
+    name = "overlap_example",
+    sessions = [
+        ":plain",
+        ":coarse",
+    ],
+)
+
+#: the overlap's directory holds the variant set naming each session's record, every session's conditions and the set's report
+warpline_py_test(
+    name = "test_session_graph",
+    size = "small",
+    srcs = ["test_session_graph.py"],
+    args = ["$(rootpath :overlap_example)"],
+    data = [":overlap_example"],
+    main = "test_session_graph.py",
+    tier = "integration",
+)
+
+#: A PROFILED SESSION NAMES NO PROFILER (`bazel/private/session.bzl`'s `PROFILER`, docs/guides/run-layer.md#a-session): a session declared
+#: with no `ncu` attribute carries warpline's own pinned Nsight Compute among its inputs. The query reads the session's inputs in the graph
+#: without running it (a session is a device action: no GPU here), and the test holds them to the profiler of warpline's own repository,
+#: the one `@nsight_compute` of its MODULE.bazel, whichever workspace builds it.
+warpline_session(
+    name = "profiled_example",
+    entry = "//:cli",
+    kernel = "sample::tile_kernel",
+    needs = [
+        "sm_90a",
+        "gpu_counters",
+        "gpu_exclusive",
+    ],
+    place = "sample::tile_kernel<0>(Params)",
+    profile = ["SourceCounters"],
+    rates = "//warpline/facts/cards:h100-80gb-hbm3.json",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    venv = "@warpline_env//:venv",
+)
+
+genquery(
+    name = "profiled_example_inputs",
+    expression = "deps(//tests:profiled_example, 1)",
+    scope = [":profiled_example"],
+)
+
+warpline_py_test(
+    name = "test_session_profiler",
+    size = "small",
+    srcs = ["test_session_profiler.py"],
+    args = ["$(rootpath :profiled_example_inputs)"],
+    data = [":profiled_example_inputs"],
+    main = "test_session_profiler.py",
+    tier = "integration",
+)
+
+#: A SESSION'S CARD FROM ANOTHER REPOSITORY (`bazel/private/session.bzl`'s `staged_file`, docs/guides/run-layer.md#a-session): a
+#: session's `rates` is staged into its own package, so its `--rates` names a path of this package -- the path the instrument's
+#: tree holds it at -- never the `../<repository>/...` an external file's `$(rootpath)` is. `:staged_example` stages a file of
+#: another repository (the docs' tool, `@docrefs`); the session above takes its card through its own `.rates`. No GPU.
+staged_file(
+    name = "staged_example",
+    src = "@docrefs//:docrefs.py",
+)
+
+warpline_py_test(
+    name = "test_session_rates",
+    size = "small",
+    srcs = ["test_session_rates.py"],
+    args = [
+        "$(rootpath :staged_example)",
+        "$(rootpath @docrefs//:docrefs.py)",
+        "$(rootpath :profiled_example_inputs)",
+    ],
+    data = [
+        ":profiled_example_inputs",
+        ":staged_example",
+        "@docrefs//:docrefs.py",
+    ],
+    main = "test_session_rates.py",
+    tier = "integration",
+)
+
+#: THE RUN MANIFEST IN THE GRAPH (`bazel/private/checker.bzl`, docs/specs/run/run-manifest.md): a run of `sample::tile()` (the stamped run above and the
+#: profile fixtures' source page) written by `run-manifest` as a build action, then judged by `warpline_compare_test` alone and by
+#: `warpline_check_test` with the kernel's saved tool outputs, against one declarations file. No GPU, no toolkit.
+run_manifest(
+    name = "run_manifest_example",
+    out = "run_example.run.manifest.json",
+    place = "sample::tile()",
+    profiles = ["//tests/checker/fixtures:profile_rules/shared_wavefronts_excess/conflicted/source.csv"],
+    records = ["//tests/recorder:run_example.record.json"],
+)
+
+warpline_compare_test(
+    name = "run_manifest_compare_test",
+    size = "small",
+    declare = ["run_manifest.declarations.json"],
+    manifests = [":run_example.run.manifest.json"],
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_check_test(
+    name = "run_manifest_check_test",
+    size = "small",
+    data = [
+        "//tests/checker/fixtures:rules/stack_memory/spill/kernel.cfg.dot",
+        "//tests/checker/fixtures:rules/stack_memory/spill/kernel.names",
+        "//tests/checker/fixtures:rules/stack_memory/spill/kernel.res",
+        "//tests/checker/fixtures:rules/stack_memory/spill/kernel.sass",
+    ],
+    declare = "run_manifest.declarations.json",
+    fixture = "rules/stack_memory/spill/kernel",
+    runs = [":run_example.run.manifest.json"],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE WHEEL's test (`test_wheel.py`): its name and tag, and the native pricing library inside, an x86-64 ELF. No GPU.
+warpline_py_test(
+    name = "test_wheel",
+    size = "small",
+    srcs = ["test_wheel.py"],
+    args = ["$(rootpath //:wheel)"],
+    data = ["//:wheel"],
+    main = "test_wheel.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+)

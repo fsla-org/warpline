@@ -1,0 +1,107 @@
+"""THE CHECKER'S TESTS (`tests/checker/`, docs/guides/checking.md): readers, the kernel model, the rules on their fixtures. The fixtures are
+text a vendor tool printed: the example kernels' (`//tests/checker/fixtures:built`, from the build on the pinned toolkit) and the saved
+ones (`//tests/checker/fixtures`). No test needs a GPU. They import the checker alone."""
+
+load("//bazel/private:test.bzl", "warpline_py_test", "warpline_py_tests")
+
+#: one test a file, `tests.<file's stem>`
+warpline_py_tests(
+    name = "tests",
+    size = "medium",
+    data = ["//tests/checker/fixtures:all"],
+    imports = [".."],
+    srcs = ["__init__.py"],
+    tests = glob(
+        ["test_*.py"],
+        allow_empty = False,
+    ),
+    tier = "unit",
+    deps = [
+        "//tests:init",
+        "//warpline/checker",
+    ],
+)
+
+#: THE CHECKER'S MANIFEST FROM THE GRAPH (`warpline_check`, `examples/checker/`): the manifest the build's first action wrote for each
+#: example kernel is the manifest of the committed fixtures, and the declarations that pass in the build refuse when they are
+#: changed. Needs no GPU or CUDA install.
+warpline_py_test(
+    name = "graph_manifest_test",
+    size = "medium",
+    srcs = ["graph_manifest.py"],
+    args = [
+        "steps:$(rootpath //examples/checker:steps_manifest):$(rootpath //examples/checker:steps.declarations.json):tests/checker/fixtures/example/kernel",
+        "mma:$(rootpath //examples/checker:mma_manifest):$(rootpath //examples/checker:mma.declarations.json):tests/checker/fixtures/mma/kernel",
+        "collectives:$(rootpath //examples/checker:collectives_manifest):$(rootpath //examples/checker:collectives.declarations.json):tests/checker/fixtures/collectives/kernel",
+    ],
+    data = [
+        "//examples/checker:collectives.declarations.json",
+        "//examples/checker:collectives_manifest",
+        "//examples/checker:mma.declarations.json",
+        "//examples/checker:mma_manifest",
+        "//examples/checker:steps.declarations.json",
+        "//examples/checker:steps_manifest",
+        "//tests/checker/fixtures:all",
+    ],
+    main = "graph_manifest.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/checker"],
+)
+
+#: A LINE INSERTED ABOVE A LOOP MOVES NO FIELD (`examples/checker/shifted/held_many.cu`): the build's manifests of `held_many` and of
+#: the same kernel with lines inserted above its loops have the same field paths and values.
+warpline_py_test(
+    name = "graph_shifted_test",
+    size = "small",
+    srcs = ["graph_shifted.py"],
+    args = [
+        "$(rootpath //examples/checker:manifest_manifest)",
+        "$(rootpath //examples/checker:shifted_manifest)",
+    ],
+    data = [
+        "//examples/checker:manifest_manifest",
+        "//examples/checker:shifted_manifest",
+    ],
+    main = "graph_shifted.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/checker"],
+)
+
+#: THE CURSOR'S PARK / RESUME, on the pinned toolkit's build of `examples/checker/park.cu`: a parked cursor holds no registers
+#: through a register-heavy region (`park_sass.py`)
+warpline_py_test(
+    name = "park_sass_test",
+    size = "small",
+    srcs = ["park_sass.py"],
+    args = [
+        "$(rootpath //examples/checker:park.sass)",
+        "$(rootpath //examples/checker:park.res)",
+    ],
+    data = [
+        "//examples/checker:park.res",
+        "//examples/checker:park.sass",
+    ],
+    main = "park_sass.py",
+    tier = "integration",
+)
+
+#: A DIRECTORY OF UNITS IS CHECKED AS THE SAME UNITS LISTED (`warpline_check`'s `binary_directories`, a manifest a file by an action declared
+#: once the directory is built): the two example checks' program manifests are the same bytes
+warpline_py_test(
+    name = "directory_manifest_test",
+    size = "small",
+    srcs = ["directory_manifest.py"],
+    args = [
+        "$(rootpath //examples/checker:units_check_manifest)",
+        "$(rootpath //examples/checker:directory_check_manifest)",
+    ],
+    data = [
+        "//examples/checker:directory_check_manifest",
+        "//examples/checker:units_check_manifest",
+    ],
+    main = "directory_manifest.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+)

@@ -1,0 +1,15 @@
+"""THE COMPILER'S EXPANSIONS (docs/guides/writing-a-rule.md#compiler-expansions): one kernel an expansion that the `expansion_*` rules flag,
+and the clean forms none flags, compiled with line information (a finding names its source line)."""
+
+load("//bazel/private:cuda.bzl", "kernel_outputs_each")
+
+kernel_outputs_each(
+    name = "kernels",
+    srcs = glob(
+        ["*.cu"],
+        allow_empty = False,
+    ),
+    arch = "sm_90a",
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)

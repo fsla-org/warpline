@@ -33,11 +33,19 @@ _probe_recording_sample = rule(
     },
 )
 
-def probe_recording_sample(name, recording, recordings, **kwargs):
-    """THE STORE FORM OF A CARD'S RECORDING (`<recording>.sample` by convention): the `recordings`' directories laid out as a
-    sample directory of the results store (`probes/record/sample.py`), stored at the label of `recording`, the target that
-    holds them all (`@warpline//probes/record:h100`), by fsla-devtools' store step (`store_samples`, `//probes/record:h100.store`)."""
-    _probe_recording_sample(name = name, recording = recording, recordings = recordings, workspace = native.module_name(), **kwargs)
+def _probe_recording_sample_macro_impl(name, visibility, recording, recordings, workspace, tags):
+    _probe_recording_sample(name = name, recording = recording, recordings = recordings, workspace = workspace, tags = tags, visibility = visibility)
+
+probe_recording_sample = macro(
+    implementation = _probe_recording_sample_macro_impl,
+    attrs = {
+        "recording": attr.string(mandatory = True, configurable = False, doc = "the recording's target name in this package: the label the sample is stored at"),
+        "recordings": attr.label_list(mandatory = True, configurable = False, doc = "the recording's targets, one a locked clock"),
+        "workspace": attr.string(default = "warpline", configurable = False, doc = "the module's name"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "THE STORE FORM OF A CARD'S RECORDING (`<recording>.sample` by convention): the `recordings`' directories laid out as a sample directory of the results store (`probes/record/sample.py`), stored at the label of `recording`, by fsla-devtools' store step (`store_samples`).",
+)
 
 def _probe_recording_impl(ctx):
     #: the probe's commit, the checkout's (`--define=probe_commit=...`): `record_card.py` refuses one given empty, and `--from`
@@ -71,10 +79,20 @@ _probe_recording = rule(
     },
 )
 
-def probe_recording(name, probe, needs, timeout_s, clock_mhz = None, **kwargs):
-    """A card's facts recorded by its architecture's `probe` on a card its `needs` route it to, its stated timeout seconds,
-    and, where it locks the SM clock (`gpu_clock_lock` among its needs), the level it locks it at (`clock_mhz`)."""
-    _probe_recording(name = name, probe = probe, **(device_routing(name, needs, timeout_s, clock_mhz) | kwargs))
+def _probe_recording_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, tags):
+    _probe_recording(name = name, probe = probe, tags = tags, visibility = visibility, **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None))
+
+probe_recording = macro(
+    implementation = _probe_recording_macro_impl,
+    attrs = {
+        "probe": attr.label(mandatory = True, configurable = False, doc = "the card's architecture's probe program"),
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "timeout_s": attr.int(mandatory = True, configurable = False),
+        "clock_mhz": attr.int(default = -1, configurable = False, doc = "where `gpu_clock_lock` is among the needs, the level it locks the SM clock at"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A card's facts recorded by its architecture's `probe` on a card its `needs` route it to, its stated timeout seconds.",
+)
 
 def _floor_recording_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
@@ -111,7 +129,36 @@ _floor_recording = rule(
     },
 )
 
-def floor_recording(name, needs, timeout_s, work, **kwargs):
-    """The floor's test kernels' runs (stamped and profiled) on a card its `needs` route it to (the profiler's counters
-    among them), its stated timeout seconds, and each kernel's `work` declaration."""
-    _floor_recording(name = name, work = work, **(device_routing(name, needs, timeout_s) | kwargs))
+def _floor_recording_macro_impl(name, visibility, needs, timeout_s, work, tags):
+    _floor_recording(name = name, work = work, tags = tags, visibility = visibility, **device_routing(name, needs, timeout_s))
+
+floor_recording = macro(
+    implementation = _floor_recording_macro_impl,
+    attrs = {
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "timeout_s": attr.int(mandatory = True, configurable = False),
+        "work": attr.label_list(mandatory = True, allow_files = True, configurable = False, doc = "every kernel's work declaration"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "The floor's test kernels' runs (stamped and profiled) on a card its `needs` route it to (the profiler's counters among them), its stated timeout seconds, and each kernel's `work` declaration.",
+)
+
+def _probe_recordings_impl(name, visibility, probe, clocks_mhz, needs, timeout_s, tags):
+    names = []
+    for mhz in clocks_mhz:
+        each = "%s_%s%d" % (name, "0" if mhz < 1000 else "", mhz)
+        _probe_recording(name = each, probe = probe, tags = tags, **device_routing(each, needs, timeout_s, mhz))
+        names.append(":" + each)
+    native.filegroup(name = name, srcs = names, tags = tags, visibility = visibility)
+
+probe_recordings = macro(
+    implementation = _probe_recordings_impl,
+    attrs = {
+        "probe": attr.label(mandatory = True, configurable = False, doc = "the card's architecture's probe program"),
+        "clocks_mhz": attr.int_list(mandatory = True, configurable = False, doc = "the SM clock levels it is recorded at, one device action each (`<name>_<mhz>`, four digits)"),
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "timeout_s": attr.int(mandatory = True, configurable = False),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A card's recording at several locked SM clocks: `<name>_<mhz>` for each of `clocks_mhz` (`probe_recording`'s), and `<name>` the set of them all.",
+)

@@ -69,7 +69,7 @@ native pricing library (`warpline/_pricing.so`, built from `warpline/pricing.cc`
 beside the Python: the floor binds it, so a wheel without it prices nothing, and a library of one platform makes the wheel a
 platform's (Blake, 2026-12-02, "don't mirror it"). fsla's split, a pure-Python wheel and a plugin wheel per toolchain, is not
 mirrored: warpline has no toolchain axis, its library is one file for one platform. A split is made only where a
-toolchain-specific binary appears. `//:test_wheel` holds the wheel's name and tag and the library inside, an x86-64 ELF.
+toolchain-specific binary appears. `//tests:test_wheel` holds the wheel's name and tag and the library inside, an x86-64 ELF.
 
 ### The command
 

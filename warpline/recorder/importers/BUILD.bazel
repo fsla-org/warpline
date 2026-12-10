@@ -1,0 +1,13 @@
+"""The recorder's importers: another tool's stamps read into a record (`python -m warpline.recorder.importers.stamped_clocks`)."""
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "importers",
+    srcs = glob(
+        ["*.py"],
+        allow_empty = False,
+    ),
+    visibility = ["//:__subpackages__"],
+    deps = ["//warpline/recorder"],
+)

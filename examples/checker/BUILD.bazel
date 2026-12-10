@@ -1,11 +1,17 @@
+"""THE CHECKER'S EXAMPLES (docs/guides/checking.md): small kernels compiled with the pinned toolkit, their saved tool outputs
+(`//tests/checker/fixtures` lays them out for the checker's tests) and the checker as build actions over them."""
+
 load("//:defs.bzl", "warpline_check", "warpline_check_test")
+load("//bazel/private:cuda.bzl", "kernel_outputs", "kernel_outputs_each")
 load(":directory.bzl", "units_directory")
-load("//bazel/private:cuda.bzl", "CUT_EXECROOT", "kernel_outputs")
 
-#: the hermetic check (`//toolchain:hermetic`) reads the checker's actions on the kernels
-package(default_visibility = ["//toolchain:__pkg__"])
-
-exports_files(glob(["*.declarations.json"]), visibility = ["//visibility:public"])
+exports_files(
+    glob(
+        ["*.declarations.json"],
+        allow_empty = False,
+    ),
+    visibility = ["//tests/checker:__pkg__"],
+)
 
 #: the checker as a test on a kernel: saved tool outputs of a small kernel (`tile.sass`, `tile.cfg.dot`, `tile.res`)
 #: against the project's declarations, with the build's saved messages (`tile.ptxas`) read against the module's notice
@@ -13,80 +19,117 @@ exports_files(glob(["*.declarations.json"]), visibility = ["//visibility:public"
 #: Needs no GPU and no CUDA toolkit; a real target passes `binary = ":your_kernel"` (a cc target, a fatbin or a cubin) instead of `fixture`, and the toolkit's `cuobjdump` and `nvdisasm` on PATH.
 warpline_check_test(
     name = "tile_check",
+    size = "small",
+    data = glob(
+        ["tile.*"],
+        allow_empty = False,
+    ),
     declare = "declarations.json",
     fixture = "tile",
     ledger = "ledger.json",
     notices = ["tile.ptxas"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE KERNELS, COMPILED with the pinned toolkit (`bazel/private/cuda.bzl`, MODULE.bazel's `cuda_tools`): each example kernel's saved
-#: tool outputs, which `//:checker_fixtures_built` lays out as `tests/checker/fixtures/`.
+#: tool outputs, which `//tests/checker/fixtures:built` lays out as `tests/checker/fixtures/`.
 #: Dev only: a workspace that depends on warpline never loads this package's CUDA rules.
-kernel_outputs(name = "steps", src = "steps.cu", arch = "sm_90a", visibility = ["//visibility:public"])
+kernel_outputs(
+    name = "steps",
+    src = "steps.cu",
+    arch = "sm_90a",
+    visibility = ["//:__subpackages__"],
+)
 
-kernel_outputs(name = "stages", src = "stages.cu", arch = "sm_90a", visibility = ["//visibility:public"])
+kernel_outputs(
+    name = "stages",
+    src = "stages.cu",
+    arch = "sm_90a",
+    visibility = ["//:__subpackages__"],
+)
 
-kernel_outputs(name = "collectives", src = "collectives.cu", arch = "sm_80", visibility = ["//visibility:public"])
+kernel_outputs(
+    name = "collectives",
+    src = "collectives.cu",
+    arch = "sm_80",
+    visibility = ["//:__subpackages__"],
+)
 
-kernel_outputs(name = "mma", src = "mma.cu", arch = "sm_80", visibility = ["//visibility:public"])
+kernel_outputs(
+    name = "mma",
+    src = "mma.cu",
+    arch = "sm_80",
+    visibility = ["//:__subpackages__"],
+)
 
 #: the cursor's park / resume (`tests/checker/park_sass.py`): a held cursor and a parked one around the same register-heavy region
 kernel_outputs(
     name = "park",
     src = "park.cu",
     arch = "sm_90a",
-    hdrs = ["//:headers"],
+    hdrs = ["//include/warpline:headers"],
     includes = ["include"],
-    visibility = ["//visibility:public"],
+    visibility = ["//:__subpackages__"],
 )
 
 #: the kernels the three step rules (`step_serialized`, `accumulator_moved`, `wait_all_with_work`) are shown on, one function each
-[kernel_outputs(name = kernel, src = kernel + ".cu", arch = "sm_90a", visibility = ["//visibility:public"]) for kernel in [
-    "serialized",
-    "fenced",
-    "mixed_shapes",
-    "wait_all_work",
-    "wait_all_reads",
-]]
+kernel_outputs_each(
+    name = "step_rules",
+    srcs = [
+        "fenced.cu",
+        "mixed_shapes.cu",
+        "serialized.cu",
+        "wait_all_reads.cu",
+        "wait_all_work.cu",
+    ],
+    arch = "sm_90a",
+    visibility = ["//:__subpackages__"],
+)
 
 #: the kernels the rule `load_behind_load` is shown on
-[kernel_outputs(name = kernel, src = kernel + ".cu", arch = "sm_90a", visibility = ["//visibility:public"]) for kernel in [
-    "loads_together",
-    "loads_split",
-]]
+kernel_outputs_each(
+    name = "loads",
+    srcs = [
+        "loads_split.cu",
+        "loads_together.cu",
+    ],
+    arch = "sm_90a",
+    visibility = ["//:__subpackages__"],
+)
 
 #: the kernels the rule `loop_held` is shown on, compiled with line information (`<name>.lines`: the disassembly with source-line marks)
-[kernel_outputs(name = kernel, src = kernel + ".cu", arch = "sm_90a", lines = True, visibility = ["//visibility:public"]) for kernel in [
-    "held_few",
-    "held_many",
-    "held_none",
-]]
-
-#: the kernels the rule `region_marks` is shown on, compiled with line information: their sources' `@region` markers hold every
-#: instruction (`marked`), or leave the kernel's lines out and mark a helper it never calls (`gaps`)
-[kernel_outputs(name = "regions_" + kernel, src = "regions/%s.cu" % kernel, arch = "sm_90a", lines = True, visibility = ["//visibility:public"]) for kernel in [
-    "marked",
-    "gaps",
-]]
-
-exports_files(["regions/marked.cu", "regions/gaps.cu"], visibility = ["//visibility:public"])
+kernel_outputs_each(
+    name = "held",
+    srcs = [
+        "held_few.cu",
+        "held_many.cu",
+        "held_none.cu",
+    ],
+    arch = "sm_90a",
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)
 
 #: the kernel whose registers are read by their life ranges and whose source by its inline frames, compiled with line information:
 #: `ranges.life` (`nvdisasm --print-life-ranges`) and `ranges.inline` (`nvdisasm --print-line-info-inline`) beside its outputs
-kernel_outputs(name = "ranges", src = "ranges.cu", arch = "sm_90a", lines = True, visibility = ["//visibility:public"])
-
-[genrule(
-    name = "ranges_" + kind,
-    srcs = [":ranges.cubin"],
-    outs = ["ranges." + kind],
-    cmd = "$(execpath @cuda_tools//:bin/nvdisasm) %s $(execpath :ranges.cubin)%s > $@" % (flag, CUT_EXECROOT if kind == "inline" else ""),
-    tools = ["@cuda_tools//:bin/nvdisasm"],
-    visibility = ["//visibility:public"],
-) for kind, flag in [("life", "--print-life-ranges"), ("inline", "--print-line-info-inline")]]
+kernel_outputs(
+    name = "ranges",
+    src = "ranges.cu",
+    arch = "sm_90a",
+    inline = True,
+    life = True,
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)
 
 #: the kernel whose launch bound the assembler discards: its `bound.ptxas` holds the notice the base ledger's
 #: `launch_bound_discarded` row counts
-kernel_outputs(name = "bound", src = "bound.cu", arch = "sm_90a", visibility = ["//visibility:public"])
+kernel_outputs(
+    name = "bound",
+    src = "bound.cu",
+    arch = "sm_90a",
+    visibility = ["//:__subpackages__"],
+)
 
 #: THE CHECKER AS TWO BUILD ACTIONS (`warpline_check`, docs/specs/checker/manifest.md) on the compiled example kernels: the manifest of the
 #: cubin, then their comparison with the declarations (`*.declarations.json`); a refusal fails the build. The pinned toolkit
@@ -94,9 +137,10 @@ kernel_outputs(name = "bound", src = "bound.cu", arch = "sm_90a", visibility = [
 warpline_check(
     name = "steps_check",
     binary = ":steps.cubin",
-    declarations = "steps.declarations.json",
+    declarations = ["steps.declarations.json"],
     notices = [":steps.ptxas"],
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE SAME CHECK OVER TWO UNITS (`binaries`): a manifest of each cubin, an action of its own, and one comparison that judges both as one program
@@ -135,48 +179,59 @@ warpline_check(
     ],
     notices = [":steps.ptxas"],
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
-#: the two forms' manifests, held equal (`//:directory_manifest_test`)
-[filegroup(
-    name = check + "_manifest",
-    srcs = [":" + check],
+#: the two forms' manifests, held equal (`//tests/checker:directory_manifest_test`)
+filegroup(
+    name = "units_check_manifest",
+    srcs = [":units_check"],
     output_group = "manifest",
-    visibility = ["//:__pkg__"],
-) for check in ("units_check", "directory_check")]
+    visibility = ["//tests/checker:__pkg__"],
+)
+
+filegroup(
+    name = "directory_check_manifest",
+    srcs = [":directory_check"],
+    output_group = "manifest",
+    visibility = ["//tests/checker:__pkg__"],
+)
 
 warpline_check(
     name = "mma_check",
     binary = ":mma.cubin",
-    declarations = "mma.declarations.json",
+    declarations = ["mma.declarations.json"],
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
 warpline_check(
     name = "collectives_check",
     binary = ":collectives.cubin",
-    declarations = "collectives.declarations.json",
+    declarations = ["collectives.declarations.json"],
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
 #: the same, on a kernel compiled with line information, with its `<name>.lines` (`lines =`): the manifest names the source lines that made
 #: what a loop holds (`loop_held`); the declaration is the figure's bound
 warpline_check(
     name = "held_check",
-    binary = ":held_many.cubin",
-    declarations = "held.declarations.json",
-    lines = ":held_many.lines",
+    binary = ":held.held_many.cubin",
+    declarations = ["held.declarations.json"],
+    lines = ":held.held_many.lines",
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
 #: the kernel's regions judged in the build (`sources =`: the `@region` markers of the sources its line info names): `region_marks`
 #: refuses `gaps`'s lines in no region and its empty marker until the declarations allow them, sited `at` each
 warpline_check(
     name = "regions_check",
-    binary = ":regions_gaps.cubin",
-    declarations = "regions.declarations.json",
-    lines = ":regions_gaps.lines",
-    sources = ["regions/gaps.cu"],
+    binary = "//examples/checker/regions:kernels.gaps.cubin",
+    declarations = ["regions.declarations.json"],
+    lines = "//examples/checker/regions:kernels.gaps.lines",
+    sources = ["//examples/checker/regions:gaps.cu"],
     toolkit = "@cuda_tools//:toolkit",
 )
 
@@ -185,54 +240,56 @@ warpline_check(
 #: value or the hash in `manifest.declarations.json` and the build refuses.
 warpline_check(
     name = "manifest_check",
-    binary = ":held_many.cubin",
-    declarations = "manifest.declarations.json",
-    lines = ":held_many.lines",
+    binary = ":held.held_many.cubin",
+    declarations = ["manifest.declarations.json"],
+    lines = ":held.held_many.lines",
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
-#: THE SAME KERNEL WITH LINES INSERTED ABOVE ITS LOOPS (`shifted/held_many.cu`: a header comment and blank lines before the code): its
-#: manifest has the same field paths and values as `held_many`'s (only the loops' `at` notes differ), so the same declarations, a
-#: hash of the loops' figures included, pass on it. `//:graph_shifted_test` compares the two manifests.
-kernel_outputs(name = "held_many_shifted", src = "shifted/held_many.cu", arch = "sm_90a", lines = True, visibility = ["//visibility:public"])
-
+#: the same declarations on the same kernel with lines inserted above its loops (`shifted/held_many.cu`): its manifest has the same
+#: field paths and values as `manifest_check`'s, a hash of the loops' figures included. `//tests/checker:graph_shifted_test` compares the two.
 warpline_check(
     name = "shifted_check",
-    binary = ":held_many_shifted.cubin",
-    declarations = "manifest.declarations.json",
-    lines = ":held_many_shifted.lines",
+    binary = "//examples/checker/shifted:held_many.cubin",
+    declarations = ["manifest.declarations.json"],
+    lines = "//examples/checker/shifted:held_many.lines",
     toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )
 
-[filegroup(
-    name = kernel + "_manifest",
-    srcs = [":" + kernel + "_check"],
+#: the manifest files those checks wrote (the side output), for `//tests/checker:graph_manifest_test` and `:graph_shifted_test`
+filegroup(
+    name = "manifest_manifest",
+    srcs = [":manifest_check"],
     output_group = "manifest",
-    visibility = ["//visibility:public"],
-) for kernel in ["manifest", "shifted"]]
+    visibility = ["//tests/checker:__pkg__"],
+)
 
-#: the manifest files those checks wrote (the side output), for `//:graph_manifest_test`
-[filegroup(
-    name = kernel + "_manifest",
-    srcs = [":" + kernel + "_check"],
+filegroup(
+    name = "shifted_manifest",
+    srcs = [":shifted_check"],
     output_group = "manifest",
-    visibility = ["//visibility:public"],
-) for kernel in ["steps", "mma", "collectives"]]
+    visibility = ["//tests/checker:__pkg__"],
+)
 
-#: THE COMPILER'S EXPANSIONS (docs/guides/writing-a-rule.md#compiler-expansions): one kernel an expansion that the `expansion_*` rules
-#: flag, and the clean forms none flags, compiled with line information (a finding names its source line)
-_EXPANSIONS = [
-    "int_division",
-    "int_clean",
-    "wide_integer",
-    "wide_clean",
-    "float_division",
-    "float_sqrt",
-    "float_reciprocal",
-    "transcendental",
-    "float_clean",
-    "double_division",
-    "slow_call",
-]
+filegroup(
+    name = "steps_manifest",
+    srcs = [":steps_check"],
+    output_group = "manifest",
+    visibility = ["//tests/checker:__pkg__"],
+)
 
-[kernel_outputs(name = "expansion_" + kernel, src = "expansions/%s.cu" % kernel, arch = "sm_90a", lines = True, visibility = ["//visibility:public"]) for kernel in _EXPANSIONS]
+filegroup(
+    name = "mma_manifest",
+    srcs = [":mma_check"],
+    output_group = "manifest",
+    visibility = ["//tests/checker:__pkg__"],
+)
+
+filegroup(
+    name = "collectives_manifest",
+    srcs = [":collectives_check"],
+    output_group = "manifest",
+    visibility = ["//tests/checker:__pkg__"],
+)
