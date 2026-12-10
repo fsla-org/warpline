@@ -6,8 +6,9 @@ needs a GPU."""
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("//:defs.bzl", "warpline_check_test", "warpline_compare_test", "warpline_floor_bound", "warpline_floor_test", "warpline_overlap", "warpline_run_floor_test", "warpline_session")
 load("//bazel/private:run_manifest.bzl", "run_manifest")
-load("//bazel/private:session.bzl", "staged_file")
+load("//bazel/private:session.bzl", "SESSION_INPUTS", "staged_file")
 load("//bazel/private:stub_session.bzl", "stub_session")
+load("//bazel/private:tool_imports.bzl", "runfiles_files", "tool_imports_test")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
 py_library(
@@ -512,4 +513,84 @@ warpline_py_test(
     main = "test_wheel.py",
     tier = "integration",
     visibility = ["//:__subpackages__"],
+)
+
+#: A TOOL'S IMPORTS AGAINST ITS ACTION'S DECLARED INPUTS (`bazel/private/tool_imports.bzl`): a session's tool is run by an instrument
+#: in a tree of the files its action declares; each module it imports (the command it runs, the modules that command assembles,
+#: those a function imports) is imported in a tree of exactly those files. No GPU.
+tool_imports_test(
+    name = "test_tool_imports_session",
+    inputs = SESSION_INPUTS + ["//bazel:session_tool.py"],
+    modules = [
+        "warpline.session",
+        "warpline.__main__",
+        "warpline.cli",
+        "warpline.checker.cli",
+        "warpline.checker.base_ledger",
+        "warpline.checker.flow",
+        "warpline.checker.rules",
+        "warpline.recorder.cli",
+        "warpline.recorder.check",
+    ],
+    script = "test_tool_imports.py",
+)
+
+#: the same for the command's own programs the rules run as actions (`//:cli`: a run manifest, a stub session, an overlap;
+#: `//:checker_cli`: the checks, a run's floor, a card's pricing; `//:recorder_cli`): each a program whose runfiles Bazel lays out,
+#: whose imports are held to them the same way
+runfiles_files(
+    name = "cli_files",
+    tools = ["//:cli"],
+)
+
+runfiles_files(
+    name = "checker_cli_files",
+    tools = ["//:checker_cli"],
+)
+
+runfiles_files(
+    name = "recorder_cli_files",
+    tools = ["//:recorder_cli"],
+)
+
+tool_imports_test(
+    name = "test_tool_imports_cli",
+    inputs = [":cli_files"],
+    modules = [
+        "warpline.__main__",
+        "warpline.cli",
+        "warpline.checker.cli",
+        "warpline.checker.base_ledger",
+        "warpline.checker.flow",
+        "warpline.checker.rules",
+        "warpline.recorder.cli",
+        "warpline.recorder.check",
+    ],
+    script = "test_tool_imports.py",
+)
+
+tool_imports_test(
+    name = "test_tool_imports_checker_cli",
+    inputs = [":checker_cli_files"],
+    modules = [
+        "warpline.checker.__main__",
+        "warpline.cli",
+        "warpline.checker.cli",
+        "warpline.checker.base_ledger",
+        "warpline.checker.flow",
+        "warpline.checker.rules",
+    ],
+    script = "test_tool_imports.py",
+)
+
+tool_imports_test(
+    name = "test_tool_imports_recorder_cli",
+    inputs = [":recorder_cli_files"],
+    modules = [
+        "warpline.recorder.__main__",
+        "warpline.cli",
+        "warpline.recorder.cli",
+        "warpline.recorder.check",
+    ],
+    script = "test_tool_imports.py",
 )

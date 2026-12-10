@@ -33,15 +33,10 @@ PROFILER = [
     Label("@nsight_compute//:profiler"),
 ]
 
-#: warpline's own files a session's tool imports in the instrument's tree
-_WARPLINE_FILES = [
-    Label("//:checker"),
-    Label("//:facts"),
-    Label("//:facts_files"),
-    Label("//:recorder"),
-    Label("//:shared"),
-    Label("//warpline:_pricing.so"),
-]
+#: warpline's own files a session's tool imports in the instrument's tree: the command (`//warpline`: the common part, both modules, the
+#: facts, the pricing library) and every module and file its libraries depend on, as the files themselves (a library's own files are its
+#: sources alone, which an instrument's `data` lays out and no more)
+SESSION_INPUTS = [Label("//bazel:session_files")]
 
 def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
     if not stamps and not profile:
@@ -84,7 +79,7 @@ def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, 
         arguments = args,
         affinity = affinity or None,
         clock_mhz = clock_mhz if clock_mhz >= 0 else None,
-        data = _WARPLINE_FILES + ([lines] + sources if lines != None else []) + (ncu if profile else []) +
+        data = SESSION_INPUTS + ([lines] + sources if lines != None else []) + (ncu if profile else []) +
                ([rates] if rates != None else []) + data,
         entry = entry,
         keep_dir = True,
