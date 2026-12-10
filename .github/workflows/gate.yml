@@ -18,5 +18,5 @@ concurrency:
 
 jobs:
   gate:
-    uses: fsla-org/fsla-devtools/.github/workflows/gate.yml@5bc7fb5205b969bbd3f2aaf6c11b659e2f63b6f2
+    uses: fsla-org/fsla-devtools/.github/workflows/gate.yml@6ad50f8177a4e01da2712b290fc5c036d668b215
     secrets: inherit
