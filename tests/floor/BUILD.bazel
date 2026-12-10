@@ -147,6 +147,7 @@ warpline_py_test(
     main = "test_floor_fixtures.py",
     tags = [
         "gpu",
+        "lane",
         "manual",
     ],
     tier = "integration",
