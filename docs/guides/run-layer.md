@@ -147,7 +147,7 @@ any text -- a kernel's package and a cell, `csrc/fsla/src/carry@carry-alt-k4-256
 overlap composes, whatever instruments are compiled into each, never read as a kernel's name). Its run manifest's PLACE IS WHAT
 RAN (`warpline.cli.run_place`, [the run manifest](../specs/run/run-manifest.md)): the profile's one kernel, in the static
 manifest's form; with no profile, the `kernel` the run's conditions name (a harness that learned the launched kernel's name
-writes it to `WARPLINE_CONDITIONS`), else the identity, and a line of `said` says the place is the caller's identity because
+writes it to `WARPLINE_CONDITIONS`: a stamped-only session asks the harness for it, `warpline_session` passing fsla-devtools' reps runner `--probe-launch`, which traces one warm-up call and writes the launched kernel's name there; a profiled session never asks, its profile names the kernel and tracing does not coexist with Nsight Compute), else the identity, and a line of `said` says the place is the caller's identity because
 nothing named the kernel. `place` (as `--place` takes it) names the kernel only where the profile holds several, and is held to
 what ran. A `warpline-session/4` spec (the identity under the key `kernel`, its `place` required) is read as its `/5` equal. The
 spec names THE BINARY it runs the kernel from

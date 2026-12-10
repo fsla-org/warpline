@@ -71,6 +71,9 @@ def main() -> int:
                "--reps", str(a.reps), "--warmup", str(a.warmup), "--out", str(collected.absolute())]
     command += ["--cell", a.cell] if a.cell else []
     command += ["--flush"] if a.flush else []
+    #: a stamped-only run has no profile to name its kernel: the harness traces one warm-up call and writes the launched kernel to
+    #: the run's conditions (tracing and Nsight Compute do not coexist, so a profiled session never asks)
+    command += ["--probe-launch"] if a.stamps and not a.profile else []
     conditions = {"warmup": a.warmup, "cache": "l2 flushed before each rep" if a.flush else
                   ("the profiler's own (all caches, each pass)" if a.profile else "as the previous rep left it"),
                   "clock_mhz": a.clock_mhz}

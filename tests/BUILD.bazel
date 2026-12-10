@@ -346,6 +346,7 @@ warpline_py_test(
     ],
     data = [
         "run_stub.py",
+        "//bazel:session_tool.py",
         "//tests/checker/fixtures:profile_rules",
     ],
     imports = ["."],
