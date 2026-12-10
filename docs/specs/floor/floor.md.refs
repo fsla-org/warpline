@@ -16,7 +16,7 @@
 {"pinned_at": "2981a258f689", "reviewed": true, "sha256": "e48a8d0c535ca9bf", "target": "docs/specs/floor/floor.md#the-counters"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "357e5681a2827b62", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
-{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "49869b614cf5d5d4", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "5729a7200d31", "reviewed": true, "sha256": "28d38ddbd8958124", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "673f8c03b0f98949", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "7efbe0dc76b4955c", "target": "docs/specs/floor/floor.md#the-twin-check"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "99370f8020de5fc0", "target": "docs/specs/floor/floor.md#the-work-function"}

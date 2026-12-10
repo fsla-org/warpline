@@ -36,13 +36,14 @@ class FactsList(unittest.TestCase):
 
 class Sm90aTensorRows(unittest.TestCase):
     """The `tensor` answer of the H100's descriptor, the steps a kernel prices: the warpgroup MMA's value step at every N the
-    intra fold runs (8 to 64 by 8, A from registers: 24, 40, 48, 56 are its alone) and its integer step, m64n64k32 u8 into s32."""
+    intra fold runs (8 to 64 by 8, A from registers: 24, 48, 56 are its alone), 72 (a 64-column value step with 8 columns more
+    beside it, as 40 is a 32-column one's) and its integer step, m64n64k32 u8 into s32."""
 
     def answer(self) -> str:
         return re.search(r'\{"tensor",(.*?)\},\n', DESCRIPTOR.read_text(), re.S).group(1)
 
     def test_every_value_step_width_is_measured(self):
-        self.assertEqual(sorted(int(n) for n in re.findall(r"wgmma_rate\((\d+)\)", self.answer())), [8, 16, 24, 32, 40, 48, 56, 64])
+        self.assertEqual(sorted(int(n) for n in re.findall(r"wgmma_rate\((\d+)\)", self.answer())), [8, 16, 24, 32, 40, 48, 56, 64, 72])
 
     def test_the_integer_step_is_measured(self):
         self.assertIn("wgmma_u8_rate()", self.answer())

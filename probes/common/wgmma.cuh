@@ -14,9 +14,9 @@
 namespace probes {
 
 //: a warpgroup MMA trip: STEPS m64nNk16 steps a warpgroup in one commit group (a warp instruction each of its 4 warps),
-//: STEPS swept over 2, 4 and 8, a warpgroup's steps 2^18 in all; a warpgroup's threads; the tiles of A (64 x 16, its bytes)
-//: and of B (16 x 64 at most), bf16, K-major, no swizzle (core matrices 128 bytes apart along K, 256 along M or N)
-constexpr int kWgmmaAll = 1 << 18, kWgmmaA = 2048, kWgmmaB = 2048;
+//: STEPS swept over 2, 4 and 8, a warpgroup's steps 2^18 in all; a warpgroup's threads; the tile of A (64 x 16, its bytes);
+//: B's (16 x N, N / 8 x 256 bytes) after it; bf16, K-major, no swizzle (core matrices 128 bytes apart along K, 256 along M or N)
+constexpr int kWgmmaAll = 1 << 18, kWgmmaA = 2048;
 
 //: a GMMA operand descriptor of a shared tile, no swizzle: its address, its leading and its stride byte offsets (16-byte units)
 __device__ __forceinline__ uint64_t wgmma_desc(uint32_t at, uint32_t lead, uint32_t stride) {
@@ -98,11 +98,31 @@ __device__ __forceinline__ void wgmma_ss<32>(float (&d)[16], uint64_t a, uint64_
 }
 
 template <>
+__device__ __forceinline__ void wgmma_ss<40>(float (&d)[20], uint64_t a, uint64_t b) {
+#if defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  asm volatile("{ .reg .pred p; setp.ne.b32 p, %22, 0;\n"
+               "wgmma.mma_async.sync.aligned.m64n40k16.f32.bf16.bf16 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19}, %20, %21, p, 1, 1, 0, 0; }"
+               : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]), "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19])
+               : "l"(a), "l"(b), "r"(1));
+#endif
+}
+
+template <>
 __device__ __forceinline__ void wgmma_ss<64>(float (&d)[32], uint64_t a, uint64_t b) {
 #if defined(__CUDA_ARCH_FEAT_SM90_ALL)
   asm volatile("{ .reg .pred p; setp.ne.b32 p, %34, 0;\n"
                "wgmma.mma_async.sync.aligned.m64n64k16.f32.bf16.bf16 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31}, %32, %33, p, 1, 1, 0, 0; }"
                : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]), "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27]), "+f"(d[28]), "+f"(d[29]), "+f"(d[30]), "+f"(d[31])
+               : "l"(a), "l"(b), "r"(1));
+#endif
+}
+
+template <>
+__device__ __forceinline__ void wgmma_ss<72>(float (&d)[36], uint64_t a, uint64_t b) {
+#if defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  asm volatile("{ .reg .pred p; setp.ne.b32 p, %38, 0;\n"
+               "wgmma.mma_async.sync.aligned.m64n72k16.f32.bf16.bf16 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35}, %36, %37, p, 1, 1, 0, 0; }"
+               : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]), "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27]), "+f"(d[28]), "+f"(d[29]), "+f"(d[30]), "+f"(d[31]), "+f"(d[32]), "+f"(d[33]), "+f"(d[34]), "+f"(d[35])
                : "l"(a), "l"(b), "r"(1));
 #endif
 }
@@ -188,6 +208,16 @@ __device__ __forceinline__ void wgmma_rs<56>(float (&d)[28], const uint32_t (&a)
   asm volatile("{ .reg .pred p; setp.ne.b32 p, %33, 0;\n"
                "wgmma.mma_async.sync.aligned.m64n56k16.f32.bf16.bf16 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27}, {%28, %29, %30, %31}, %32, p, 1, 1, 0; }"
                : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]), "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27])
+               : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(b), "r"(1));
+#endif
+}
+
+template <>
+__device__ __forceinline__ void wgmma_rs<72>(float (&d)[36], const uint32_t (&a)[4], uint64_t b) {
+#if defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  asm volatile("{ .reg .pred p; setp.ne.b32 p, %41, 0;\n"
+               "wgmma.mma_async.sync.aligned.m64n72k16.f32.bf16.bf16 {%0, %1, %2, %3, %4, %5, %6, %7, %8, %9, %10, %11, %12, %13, %14, %15, %16, %17, %18, %19, %20, %21, %22, %23, %24, %25, %26, %27, %28, %29, %30, %31, %32, %33, %34, %35}, {%36, %37, %38, %39}, %40, p, 1, 1, 0; }"
+               : "+f"(d[0]), "+f"(d[1]), "+f"(d[2]), "+f"(d[3]), "+f"(d[4]), "+f"(d[5]), "+f"(d[6]), "+f"(d[7]), "+f"(d[8]), "+f"(d[9]), "+f"(d[10]), "+f"(d[11]), "+f"(d[12]), "+f"(d[13]), "+f"(d[14]), "+f"(d[15]), "+f"(d[16]), "+f"(d[17]), "+f"(d[18]), "+f"(d[19]), "+f"(d[20]), "+f"(d[21]), "+f"(d[22]), "+f"(d[23]), "+f"(d[24]), "+f"(d[25]), "+f"(d[26]), "+f"(d[27]), "+f"(d[28]), "+f"(d[29]), "+f"(d[30]), "+f"(d[31]), "+f"(d[32]), "+f"(d[33]), "+f"(d[34]), "+f"(d[35])
                : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "l"(b), "r"(1));
 #endif
 }
@@ -465,8 +495,10 @@ std::optional<Row> wgmma_independent(Device& d, std::string_view fact, int W) {
                    });
   };
   //: A from registers at N up to 32: 16 steps too (a step's fragment is 4 registers: 64, beside the accumulators N, in the 128 a
-  //: thread of 512 holds), where the 4 or 8 steps' rate is still rising (m64n24k16's, 8 over 4 by 4%)
+  //: thread of 512 holds), where the 4 or 8 steps' rate is still rising (m64n24k16's, 8 over 4 by 4%); at N 72, to 6 steps, the
+  //: registers' limit (8 steps' fragments, 32, beside the accumulators' 72 spill and serialize the steps)
   if constexpr (AREG && N <= 32) return sweep<2, 4, 8, 16>(each);
+  else if constexpr (AREG && N > 64) return sweep_to_limit<2, 4, 6>(each);
   else return sweep<2, 4, 8>(each);
 }
 
@@ -569,20 +601,22 @@ inline void wgmma_rate_run(Device& d, std::string_view fact, const Measure& m) {
     case 16: return wgmma_rate_of<16>(d, fact);
     case 32: return wgmma_rate_of<32>(d, fact);
     case 24: return wgmma_rate_of<24, false>(d, fact);
-    case 40: return wgmma_rate_of<40, false>(d, fact);
+    case 40: return wgmma_rate_of<40>(d, fact);
     case 48: return wgmma_rate_of<48, false>(d, fact);
     case 56: return wgmma_rate_of<56, false>(d, fact);
+    case 72: return wgmma_rate_of<72>(d, fact);
     default: return wgmma_rate_of<64>(d, fact);
   }
 }
 
 //: the warpgroup MMA's rate, m64nNk16 bf16 into f32 (a `tensor` row a situation: A from shared or from registers, 1 to 4
-//: warpgroups, independent or a chain), `n` one of 8, 16, 32, 64 (both operand sources) or 24, 40, 48, 56 (A from registers
-//: alone: the value steps of a fold at those widths); sm_90a's
+//: warpgroups, independent or a chain), `n` one of 8, 16, 32, 40, 64, 72 (both operand sources: 40 and 72 a value step of 32
+//: or 64 columns with 8 more beside it) or 24, 48, 56 (A from registers alone: the value steps of a fold at those widths);
+//: sm_90a's
 constexpr Measure wgmma_rate(int n) {
-  return n == 8 || n == 16 || n == 24 || n == 32 || n == 40 || n == 48 || n == 56 || n == 64
+  return n == 8 || n == 16 || n == 24 || n == 32 || n == 40 || n == 48 || n == 56 || n == 64 || n == 72
              ? Measure{&wgmma_rate_run, n}
-             : throw "wgmma_rate: N is one of 8, 16, 24, 32, 40, 48, 56, 64";
+             : throw "wgmma_rate: N is one of 8, 16, 24, 32, 40, 48, 56, 64, 72";
 }
 
 inline void wgmma_u8_rate_run(Device& d, std::string_view fact, const Measure&) {
