@@ -8,7 +8,7 @@ applies-to:
   - "**/*.bzl"
   - ".bazelrc"
   - "MODULE.bazel"
-enforced-by: review: whether a target is one module, a declaration sits beside its target or a macro hides what it should not is a reading; the gate's //toolchain:starlark_layout, //toolchain:hermetic and //docs:aggregates hold the layout, the hermetic and the no-aggregate parts
+enforced-by: review: whether a target is one module, a declaration sits beside its target or a macro hides what it should not is a reading; the gate's //toolchain:checks.starlark_layout, //toolchain:checks.hermetic and //docs:aggregates hold the layout, the hermetic and the no-aggregate parts
 ---
 The rules are stated once, in fsla-devtools' pages under docs/rules/build/, which hold each rule's Good and Bad examples and are the one statement if the two ever differ. The accepted rules, word for word:
 

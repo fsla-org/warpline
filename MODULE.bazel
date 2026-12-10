@@ -17,7 +17,7 @@ bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "fsla_devtools", version = "0.1.0")
 git_override(
     module_name = "fsla_devtools",
-    commit = "65d67b96def5e753680c28857b4ba8df9a806ffc",
+    commit = "9ec179bbaf170f23e1bafdae782b1b5bb9d78282",
     remote = "https://github.com/fsla-org/fsla-devtools.git",
 )
 
@@ -75,7 +75,7 @@ environment.python(
 #: (fsla-devtools' `fsla_devtools.docrefs`, `docs/BUILD.bazel`)
 environment.docrefs(name = "docrefs")
 
-#: THE HERMETIC CHECK'S CODE, from the same dev dependency: `//toolchain:hermetic` runs it on the toolchain's interpreter
+#: THE HERMETIC CHECK'S CODE, from the same dev dependency: `//toolchain:checks.hermetic` runs it on the toolchain's interpreter
 #: (fsla-devtools' `hermetic_test`, `toolchain/BUILD.bazel`)
 environment.hermetic(name = "hermetic")
 

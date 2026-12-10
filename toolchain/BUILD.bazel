@@ -4,6 +4,7 @@ package a workspace that depends on warpline never loads, so the dev dependency'
 package."""
 
 load("@fsla_devtools//bazel:defs.bzl", "repo_checks")
+load("@warpline_env//:flags.bzl", "VENV")
 load("//:defs.bzl", "warpline_cuda_toolchain")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
@@ -39,23 +40,28 @@ filegroup(
 #: and the check run on the toolchain's interpreter, as this workspace has no environment of this module's for them; its docs'
 #: checks are `//docs`, its stray files none (a package a workspace that depends on warpline loads cannot load a tracked tree)
 repo_checks(
-    version = "//:.bazelversion",
+    name = "checks",
+    hermetic_allowlist = "hermetic.json",
+    hermetic_cc = True,
+    hermetic_check = "@hermetic//:check",
+    hermetic_python = "@rules_python//python/bin:python",
+    hermetic_sandbox = True,
     hooks = "//:.githooks",
     rules_hook = "//:.claude/hooks/rules.py",
-    skip = ["ruff", "declarations", "rules", "docrefs", "stray_files", "results"],
-    starlark = {
-        "srcs": [":starlark"],
-        "check": "@hermetic//:check",
-        "python": "@rules_python//python/bin:python",
-    },
-    hermetic = {
-        "allowlist": "hermetic.json",
-        "cc": True,
-        "check": "@hermetic//:check",
-        "python": "@rules_python//python/bin:python",
-        "sandbox": True,
-        "tree": ":starlark",
-    },
+    skip = [
+        "ruff",
+        "declarations",
+        "rules",
+        "docrefs",
+        "stray_files",
+        "results",
+    ],
+    starlark_check = "@hermetic//:check",
+    starlark_python = "@rules_python//python/bin:python",
+    starlark_srcs = [":starlark"],
+    tree = ":starlark",
+    venv = VENV,
+    version = "//:.bazelversion",
     targets = [
         ":pinned_ncu",
         "//warpline/checker:checker_cli",
