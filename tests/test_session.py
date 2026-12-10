@@ -4,15 +4,21 @@ IDENTITY -- the caller's own name, its builds at places that differ in how they 
 and has the recorder merge it. A session's place is what ran: the profile's one kernel, else the kernel the run's conditions
 name, else its identity, said. The task and the profiler are `tests/run_stub.py`'s
 stand-ins (as `tests/test_run.py`'s), the sampled pages a synthetic series, so no test needs a GPU."""
+import importlib.machinery
+import importlib.util
 import json
 import unittest
 import os
 import sys
+from pathlib import Path
+from unittest import mock
 
 from tests.recorder.helpers import hump, synth, write_csv
 from tests.test_run import DETAILS, PLACE, PROFILES, STUB, Run, call
 from warpline import manifest, session
 
+
+ROOT = Path(__file__).resolve().parents[1]
 
 #: a sampled launch's period, in samples
 P = 2.6
@@ -157,7 +163,7 @@ class Session(Written):
         """A record names no kernel: the place is the `kernel` the run's conditions carry (the harness's, `WARPLINE_CONDITIONS`),
         kept in `session.json` beside the spec's; else the session's identity, said."""
         task = [sys.executable, str(STUB), "task", "--record", self.record("r"), "r"]
-        place, said, made = self.place(spec("named", command=[*task, "--kernel", PLAIN], stamps=True,
+        place, said, made = self.place(spec("named", command=[*task, "--probe-launch", "--kernel", PLAIN], stamps=True,
                                             conditions={"flush": "l2"}))
         self.assertEqual(place, PLAIN)
         self.assertEqual(said, [f"note: place: {PLAIN!r}, the kernel the run's conditions name"])
@@ -167,6 +173,38 @@ class Session(Written):
         self.assertEqual((place, made["place"]), (IDENTITY, IDENTITY))
         self.assertEqual(said, [f"note: place: {IDENTITY!r} is the session's identity, the caller's own name: nothing the run "
                                 f"wrote names the kernel (no profile, and no `kernel` in the run's conditions)"])
+
+    def test_the_tool_asks_the_harness_for_the_launched_kernel_of_a_stamped_only_session_alone(self):
+        """`bazel/session_tool.py` puts `--probe-launch` in the command of a session that is stamped and not profiled (its place is
+        the kernel the conditions name) and in no other: a profiled session's (stamped or not) and a plain one's carry none."""
+        tree = self.tmp / "tree"
+        (tree / "bundle").mkdir(parents=True)
+        (tree / "bundle" / f"m{importlib.machinery.EXTENSION_SUFFIXES[0]}").write_bytes(b"x")
+        (tree / "entry.json").write_text(json.dumps({"bundle": {"root": "bundle"}, "binds": ["m"]}))
+        tool = importlib.util.spec_from_file_location("session_tool", ROOT / "bazel" / "session_tool.py")
+        module = importlib.util.module_from_spec(tool)
+        tool.loader.exec_module(module)
+        commands = {}
+        for name, flags in {"plain": ["--plain"], "stamped": ["--stamps"], "profiled": ["--profile", "SpeedOfLight"],
+                            "both": ["--stamps", "--profile", "SpeedOfLight"]}.items():
+            out = self.tmp / f"tool-{name}"
+            out.mkdir()
+            (out / "session.json").write_text("{}")
+
+            def run(argv, **_):
+                commands[name] = json.loads(Path(argv[argv.index("session") + 1]).read_text())["command"]
+                return mock.Mock(returncode=0)
+            argv = ["session_tool.py", "--identity", IDENTITY, "--name", name, "--reps", "2", "--entry", "entry.json",
+                    "--dir", str(out), "--json", str(self.tmp / f"{name}.json"), *flags]
+            cwd = os.getcwd()
+            os.chdir(tree)
+            try:
+                with mock.patch.object(sys, "argv", argv), mock.patch.object(module.subprocess, "run", run):
+                    self.assertEqual(module.main(), 0)
+            finally:
+                os.chdir(cwd)
+        self.assertEqual({name: "--probe-launch" in command for name, command in commands.items()},
+                         {"plain": False, "stamped": True, "profiled": False, "both": False})
 
     def test_a_listing_of_another_build_is_refused_before_the_run(self):
         listing = self.tmp / "other.lines"
