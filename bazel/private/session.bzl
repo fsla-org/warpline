@@ -12,13 +12,15 @@ facts file, of any repository: staged into the session's own package, `staged_fi
 (docs/specs/floor/floor.md#the-runs-floor): what the launch executed, priced at the card's best rates, `unit` the unit of work
 its instructions are counted a.
 
-A session names THE KERNEL (`kernel`: one name for every build of it an overlap composes, whatever instruments are compiled into
-each) apart from THIS BUILD (`place`: its name as the profiler prints it, its run manifest's place): builds of one kernel that
-differ in how they are instrumented -- a stamp level that is a template argument -- are one `kernel` at different places. Its
+A session names ITS IDENTITY (`identity`: the caller's own name for what its sessions are of -- a kernel's package and a cell,
+say -- one for every build an overlap composes, whatever instruments are compiled into each, never read as a kernel's name); its
+run manifest's PLACE is WHAT RAN, the kernel its profile holds (`place` names one only where the profile holds several, and is
+held to what ran): builds of one kernel that differ in how they are instrumented -- a stamp level that is a template argument --
+are one identity at different places. Its
 BINARY, whose sha256 every file it writes records, is the entry's own compiled module (`warpline.session.entry_binary`: the one
 the entry binds its worker to load from inside its bundle), found by its tool, never named by the caller.
 
-`warpline_overlap`: sessions of one kernel (one `kernel`) and one build (one binary, its arms the sessions) composed into one
+`warpline_overlap`: sessions of one identity and one build (one binary, its arms the sessions) composed into one
 view, a CPU action (`warpline overlap`): the variant set built from them and merged by the recorder, every session's conditions
 beside it.
 """
@@ -38,7 +40,7 @@ PROFILER = [
 #: sources alone, which an instrument's `data` lays out and no more)
 SESSION_INPUTS = [Label("//bazel:session_files")]
 
-def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
+def _warpline_session_impl(name, visibility, identity, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
     if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
@@ -51,8 +53,9 @@ def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, 
     ncu = PROFILER if not ncu else ncu
     if (rates != None and not profile) or (unit and rates == None):
         fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
-    args = ["--kernel", kernel, "--place", place, "--name", name, "--reps", str(reps), "--warmup", str(warmup),
+    args = ["--identity", identity, "--name", name, "--reps", str(reps), "--warmup", str(warmup),
             "--entry", "$(entry)"]
+    args += ["--place", place] if place else []
     args += ["--plain"] if plain else []
     args += ["--stamps"] if stamps else []
     args += ["--flush"] if flush else []
@@ -94,8 +97,8 @@ def _warpline_session_impl(name, visibility, kernel, place, entry, venv, needs, 
 warpline_session = macro(
     implementation = _warpline_session_impl,
     attrs = {
-        "kernel": attr.string(mandatory = True, configurable = False, doc = "one name for every build of the kernel an overlap composes"),
-        "place": attr.string(mandatory = True, configurable = False, doc = "this build's name as the profiler prints it"),
+        "identity": attr.string(mandatory = True, configurable = False, doc = "the caller's own name for what its sessions are of: one for every build an overlap composes, never read as a kernel's name"),
+        "place": attr.string(configurable = False, doc = "the kernel the run is of, where its profile holds several (held to what ran); default: what ran"),
         "entry": attr.label(mandatory = True, configurable = False, doc = "an fsla-devtools timing entry"),
         "venv": attr.label(mandatory = True, configurable = False, doc = "fsla-devtools' environment"),
         "needs": attr.string_list(mandatory = True, configurable = False),
@@ -157,7 +160,7 @@ def _overlap_impl(ctx):
 
 warpline_overlap = rule(
     implementation = _overlap_impl,
-    doc = "sessions of one kernel (one `kernel`, its builds at their places) composed into one view (`warpline overlap`), " +
+    doc = "sessions of one identity (its builds at their places) composed into one view (`warpline overlap`), " +
           "a CPU action",
     attrs = {
         "sessions": attr.label_list(mandatory = True, doc = "the sessions (`warpline_session`): exactly one plain"),

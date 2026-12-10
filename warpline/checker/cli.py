@@ -26,7 +26,7 @@ kernels' regions, which the rule `region_marks` judges). Of a comparison: `--not
 declarations file's own) and `--ledger` (to know the rules a project's own rows count under).
 
 What the checker gives the common verbs (`warpline/cli.py`): a run manifest's rules from a profiler's exports
-(`run-manifest --profile`, `RUN_GIVES`), its regions (`--lines`, `RUN_REGIONS`), what its launch executed, for its floor
+(`run-manifest --profile`, `RUN_GIVES`), its place, the kernel the profile is of (`RUN_PLACE`), its regions (`--lines`, `RUN_REGIONS`), what its launch executed, for its floor
 (`--rates`, `RUN_USAGE`), the profiled run of a task (`run --profile`, `RUN_TAKES`: the task under the profiler,
 then its exports and the profiler's version) and the rule names a declaration may name (`rule_names`)."""
 from __future__ import annotations
@@ -101,6 +101,20 @@ def give_rules(paths: list[str], place: str, launch: int | None = None) -> forma
 
 #: what the checker gives a run manifest (`warpline/cli.py`)
 RUN_GIVES = {"--profile": give_rules}
+
+
+def give_place(paths: list[str], place: str | None) -> tuple[str, tuple[str, ...]]:
+    """`run-manifest --profile`: THE RUN'S PLACE, what ran (`manifest.run_place`): with no place, the profile's one kernel in the
+    static manifest's form, refused where it holds several; with one, the place, refused by name where the profile's one
+    kernel is not it."""
+    try:
+        return manifest_mod.run_place([Path(p).read_text() for p in paths], place)
+    except readers.ReaderError as e:
+        raise formats.InputError(str(e)) from e
+
+
+#: what the checker gives a run manifest's place (`warpline/cli.py`): a profile names the kernel that ran
+RUN_PLACE = {"--profile": give_place}
 
 
 def _demangle(names: list[str]) -> dict[str, str]:

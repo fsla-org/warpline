@@ -187,12 +187,17 @@ def _function(listing: str, kernel: str, demangle: Callable[[list[str]], dict[st
 
 
 def _page(texts: list[str], place: str | None) -> ncu.SourceProfile:
-    """The one source page of the kernel `place` among the exports (any page of a lone kernel's when `place` is None)."""
+    """The one source page of the kernel `place` among the exports (`same_kernel`), or, where `place` is None, of the one kernel
+    the pages are of (refused where they are of several, naming them)."""
     pages = [ncu.source_rows(t) for t in texts if ncu.kind_of(t) == "source"]
     if not pages:
         raise ReaderError(f"the profile has no source page: profile with the section {ncu.SOURCE_SECTION} (its metrics are the "
                           f"page's columns), and export the source page ({' '.join(ncu.PAGES['source'])})")
-    mine = [p for p in pages if place is None or same_kernel(p.kernel, place) or len(pages) == 1]
+    kernels = {ncu.kernel_key(p.kernel): p.kernel for p in pages}
+    if place is None and len(kernels) > 1:
+        raise ReaderError(f"the source pages are of {len(kernels)} kernels ({'; '.join(sorted(kernels.values()))}): name the one "
+                          f"the run is of (--place)")
+    mine = [p for p in pages if place is None or same_kernel(p.kernel, place)]
     if not mine:
         raise ReaderError(f"no source page is of {place!r} (the pages are of {', '.join(sorted({p.kernel for p in pages}))})")
     if len(mine) > 1:

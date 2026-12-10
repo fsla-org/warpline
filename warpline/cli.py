@@ -6,9 +6,10 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   kernels' run manifests), and several declarations files are read as one (`declare.joined`: a floor's bound and the
   project's coverage and waivers). Manifests judged as one are one build (`manifest.one_build`): two of different builds are
   refused, naming each.
-- `warpline run-manifest [--record R]... [--profile CSV]... --place NAME [--launch I] [--binary FILE] [--lines LISTING
+- `warpline run-manifest [--record R]... [--profile CSV]... [--place NAME] [--launch I] [--binary FILE] [--lines LISTING
   [--source-root DIR]] [--rates CARD [--clock GHZ] [--grid CTAS] [--unit NAME=COUNT]] [-o FILE] [--text]`: the RUN MANIFEST
-  of one launch of the kernel NAME (docs/specs/run/run-manifest.md), from what the modules present give: the recorder the figures of
+  of one launch of the kernel that ran (docs/specs/run/run-manifest.md; `run_place`: NAME where given, held to the profile's
+  one kernel, else the profile's one kernel; records alone name none and need NAME), from what the modules present give: the recorder the figures of
   the record(s), the checker the profile rules' findings, counters and instances on a profiler's exports, of the kernel's
   I-th launch in them with `--launch`; with `--lines` (the binary's line listing; `--source-root` where its sources are read),
   the profile's samples grouped into the kernel's regions, the `@region` markers of its sources (`regions`, docs/guides/run-layer.md);
@@ -16,15 +17,16 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   `RUN_USAGE`) priced at the card's best rates (`floor.run_floor`); with `--binary` (the file the kernel ran from), the
   manifest's BUILD, its sha256, and a listing of another build refused. At least one input; an input whose module is absent
   is refused by name.
-- `warpline run [--stamps] [--profile SPEC]... [--place NAME [--launch I]] -o DIR -- <command>`: the user's command run once,
-  instrumented (`run.py`, docs/guides/run-layer.md): its records and the profiler's exports collected into DIR, and, with `--place`,
-  the run manifest written there from them (`DIR/run.manifest.json`, by `run-manifest`'s code). At least one instrument; an
+- `warpline run [--stamps] [--profile SPEC]... [--place NAME] [--launch I] -o DIR -- <command>`: the user's command run once,
+  instrumented (`run.py`, docs/guides/run-layer.md): its records and the profiler's exports collected into DIR, and, where the
+  place is named (`--place`) or read from what ran (the profile's one kernel, the run's conditions' `kernel`), the run manifest
+  written there from them (`DIR/run.manifest.json`, by `run-manifest`'s code). At least one instrument; an
   instrument whose module is absent is refused by name.
-- `warpline session SPEC -o DIR`: a SESSION (`session.py`, docs/guides/run-layer.md#a-session): one build of a kernel run under
+- `warpline session SPEC -o DIR`: a SESSION (`session.py`, docs/guides/run-layer.md#a-session): one build run under
   one setting of the instruments (stamped, profiled or both), its call `reps` times, into DIR with its run manifest,
   `session.json` (the conditions it ran under, what it collected) and its summary (`summary.txt`, printed as it finishes),
   each naming the build it profiled (the sha256 of its spec's `binary`).
-- `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one kernel (one `kernel`, its builds at their own places): the
+- `warpline overlap SESSION... -o DIR`: an OVERLAP of sessions of one identity (the caller's name, its builds at their own places): the
   variant set built from them (exactly one plain) and merged by the recorder (`SESSION_MERGE`), every session's conditions
   beside it (`sessions.json`); sessions of different builds are refused.
 - `warpline floor <work> --rates FILE|DEVICE --clock GHZ|--timing PATH [--param NAME=VALUE]... [--parameters FILE] [--json] [-o FILE] [--bound FILE
@@ -52,7 +54,8 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   name, a card's facts file or a rates table; absent, the one shipped card.
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
-manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_REGIONS`, `--lines` to a function `(profile paths,
+manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_PLACE`, `--profile` to a function `(profile
+paths, place or None) -> (the place, lines said)`, the kernel that ran; `RUN_REGIONS`, `--lines` to a function `(profile paths,
 listing, source root, place[, launch]) -> manifest.RunPart`; `RUN_USAGE`, `--profile` to a function `(profile paths, place, launch,
 listing, source root) -> (the kernel's usage, each region's, lines said)`; `RUN_TAKES`, a flag of `run` to what it does with a run (`run.Takes`); `SESSION_MERGE`, `--stamps` to the function that merges a
 session's variant set (`(set manifest, session directory) -> lines said`); `SESSION_SUMMARY`, `--stamps` to the function that gives
@@ -175,12 +178,37 @@ class Priced:
     grid: int | None = None
 
 
-def made_run_manifest(modules, given: dict[str, list[str]], place: str,
+def run_place(modules, given: dict[str, list[str]], place: str | None, named: str | None = None,
+              identity: str | None = None) -> tuple[str, tuple[str, ...]]:
+    """A RUN'S PLACE IS WHAT RAN, and the lines said of it. A profile names the kernel that ran: the module that reads it
+    (`RUN_PLACE`) gives its one kernel where no `place` is given (refused where it holds several, naming them) and holds a
+    `place` given to it (refused by name where its one kernel is another). A run no profile names (records alone: a record
+    does not name its kernel) is at the `place` given, else at the kernel the run's conditions name (`named`: the launched
+    kernel's name, `run.conditions`), else at the caller's `identity` (a session's), said; refused where none is given."""
+    if given.get(SELECTED):
+        resolve = _gathered(modules, "RUN_PLACE").get(SELECTED)
+        if resolve is None:
+            raise _needs(SELECTED)
+        return resolve(given[SELECTED], place)
+    if place is not None:
+        return place, ()
+    if named is not None:
+        return named, (f"note: place: {named!r}, the kernel the run's conditions name",)
+    if identity is not None:
+        return identity, (f"note: place: {identity!r} is the session's identity, the caller's own name: nothing the run "
+                          f"wrote names the kernel (no profile, and no `kernel` in the run's conditions)",)
+    raise _Refused("a record does not name its kernel: give --place (the kernel's demangled name, the static manifest's "
+                   "place) or --profile (a profile names the kernel that ran)")
+
+
+def made_run_manifest(modules, given: dict[str, list[str]], place: str | None,
                       said: dict[str, tuple[str, ...]] | None = None, launch: int | None = None,
                       regions: tuple[str | None, str | None] = (None, None), priced: Priced | None = None,
-                      build: str | None = None) -> manifest_mod.Manifest:
-    """The run manifest of the kernel `place` from the inputs given (`run-manifest`'s flags to their files), each read by the
-    module that gives it, with the lines `said` of an input after its part (the profiler's version, from `run`); with
+                      build: str | None = None, named: str | None = None, identity: str | None = None
+                      ) -> manifest_mod.Manifest:
+    """The run manifest of one launch of the kernel that ran (`run_place`: `place` where given and held to the profile, else
+    what the profile, the run's conditions (`named`) or the caller's `identity` names) from the inputs given (`run-manifest`'s
+    flags to their files), each read by the module that gives it, with the lines `said` of an input after its part (the profiler's version, from `run`); with
     `launch`, the profile read as the kernel's `launch`-th launch in it (`SELECTED`). `regions`: the binary's line listing and
     where its sources are read (`--lines`, `--source-root`), which group the profile's samples into the kernel's regions, the
     markers of those sources (the module's `RUN_REGIONS`; the profile's source page is the samples). `priced`: THE RUN'S FLOOR
@@ -197,7 +225,8 @@ def made_run_manifest(modules, given: dict[str, list[str]], place: str,
     for flag, paths in given.items():
         if paths and flag not in gives:
             raise _needs(flag)
-    parts: list = []
+    place, placed = run_place(modules, given, place, named, identity)
+    parts: list = [*placed]
     for flag in NOT_GIVEN:
         paths = given.get(flag) or []
         selected = {"launch": launch} if flag == SELECTED and launch is not None else {}
@@ -273,7 +302,7 @@ def _priced(rates: str | None, clock: float | None, unit: str | None, grid: int 
 
 
 def write_run_manifest(a) -> int:
-    """`run-manifest`: the run manifest of the kernel `--place` from the inputs given, written to `-o FILE` (else stdout), or
+    """`run-manifest`: the run manifest of the kernel that ran (`--place`, else the profile's one kernel) from the inputs given, written to `-o FILE` (else stdout), or
     with `--text` every field as a line."""
     try:
         made = made_run_manifest(a.modules, {"--record": a.record or [], "--profile": a.profile or []}, a.place,
@@ -290,18 +319,18 @@ def write_run_manifest(a) -> int:
 
 
 def run_task(a) -> int:
-    """`run`: the command run once under the instruments asked for, their files collected into `-o DIR`, and with `--place`
-    the run manifest written there."""
+    """`run`: the command run once under the instruments asked for, their files collected into `-o DIR`, and the run manifest
+    written there, of the kernel that ran (`run_place`: `--place` where given, else what the profile or the run's conditions
+    name); where nothing names it (records alone, no place) or the profile holds several kernels and no place is given, no run
+    manifest is written and the reason is said."""
     command = a.command[1:] if a.command[:1] == ["--"] else a.command
     asked = [(flag, values) for flag, values in (("--stamps", [] if a.stamps else None), ("--profile", a.profile))
              if values is not None]
     try:
         if not asked:
             raise _Refused("a run takes an instrument: --stamps (the task's records), --profile SPEC (the profiler), or both")
-        if a.launch is not None and a.place is None:
-            raise _Refused("--launch selects a launch of the kernel --place names: give --place")
-        if a.lines and (a.place is None or a.profile is None):
-            raise _Refused("--lines groups the profile's samples into the run manifest's regions: give --profile and --place")
+        if a.lines and a.profile is None:
+            raise _Refused("--lines groups the profile's samples into the run manifest's regions: give --profile")
         takes = _gathered(a.modules, "RUN_TAKES")
         for flag, _ in asked:
             if flag not in takes:
@@ -311,12 +340,17 @@ def run_task(a) -> int:
             print(f"{flag}: {', '.join(os.path.relpath(p, out) for p in (*got.paths, *got.beside))}")
         given = {takes[flag].gives: list(got.paths) for flag, got in collected.items()}
         said = {takes[flag].gives: got.said for flag, got in collected.items()}
+        named = run_mod.conditions(out).get("kernel")
         if a.place is None:
-            inputs = " ".join(f"{flag} {p}" for flag, paths in given.items() for p in paths)
-            print(f"no --place: no run manifest written; it is `warpline run-manifest {inputs} --place NAME [--launch I]`")
-            return 0
+            try:
+                run_place(a.modules, given, None, named)
+            except (_Refused, manifest_mod.InputError) as e:
+                inputs = " ".join(f"{flag} {p}" for flag, paths in given.items() for p in paths)
+                print(f"no run manifest written: {e}; it is `warpline run-manifest {inputs} --place NAME [--launch I]`")
+                return 0
         path = out / RUN_MANIFEST
-        path.write_text(manifest_mod.dumps(made_run_manifest(a.modules, given, a.place, said, a.launch, (a.lines, a.source_root))))
+        path.write_text(manifest_mod.dumps(made_run_manifest(a.modules, given, a.place, said, a.launch, (a.lines, a.source_root),
+                                                             named=named)))
         print(f"wrote {path}")
     except (_Refused, *_USER_ERRORS) as e:
         return _fail(e)
@@ -333,7 +367,7 @@ def run_session(a) -> int:
         takes = _gathered(a.modules, "RUN_TAKES")
         made = {}
 
-        def write_manifest(s, where, got, build):
+        def write_manifest(s, where, got, build, named):
             #: a session's run manifest is one launch's: with a record a rep, the first rep's (the overlay reads them all)
             given = {takes[flag].gives: list(c.paths)[:1] if flag == "--stamps" else list(c.paths) for flag, c in got.items()}
             said = {takes[flag].gives: c.said for flag, c in got.items()}
@@ -342,9 +376,10 @@ def run_session(a) -> int:
                 said.setdefault(SELECTED, ())
                 said[SELECTED] = (*said[SELECTED], f"note: floor: the session ran {s.reps} rep(s); its counts are one launch's")
             made["manifest"] = made_run_manifest(a.modules, given, s.place, said, s.launch, (s.lines, s.source_root), priced,
-                                                 build)
+                                                 build, named, s.identity)
             (where / RUN_MANIFEST).write_text(manifest_mod.dumps(made["manifest"]))
             print(f"{s.name}: wrote {where / RUN_MANIFEST}")
+            return next(p.place for p in made["manifest"].places if p.kernel)
 
         root, doc = session_mod.run(spec, a.out, takes, write_manifest)
         print(f"{spec.name}: wrote {root / session_mod.SESSION_FILE}")
@@ -620,8 +655,10 @@ def register(sub) -> None:
     rm.add_argument("--profile", metavar="CSV", action="append",
                     help="a Nsight Compute export (`--page details --csv`, or `--page source --print-source sass --csv`; "
                          "the checker's); repeat for both pages")
-    rm.add_argument("--place", metavar="NAME", required=True,
-                    help="the kernel the run is of: its demangled name, the static manifest's place (`sample::tile()`)")
+    rm.add_argument("--place", metavar="NAME",
+                    help="the kernel the run is of: its demangled name, the static manifest's place (`sample::tile()`); "
+                         "default: what ran, the profile's one kernel (a profile of several is refused, naming them; a profile "
+                         "of one kernel that is not NAME is refused by name); records alone, which name no kernel, need it")
     rm.add_argument("--launch", metavar="I", type=int,
                     help="the kernel's I-th launch in the profile (0 the first, in the order its regions captured them): "
                          "its counters, instances and rules alone (a profile of several launches writes no counters without it)")
@@ -651,7 +688,7 @@ def register(sub) -> None:
     rm.add_argument("--text", action="store_true", help="print every field as `path = value` (what a bound or coverage names)")
     rm.set_defaults(fn=write_run_manifest)
     rn = sub.add_parser("run", help="a RUN of the task: the command run once, stamped, profiled or both, its records and the "
-                                    "profiler's exports collected into a directory, with the run manifest (--place)")
+                                    "profiler's exports collected into a directory, with the run manifest of the kernel that ran")
     rn.add_argument("--stamps", action="store_true",
                     help="collect the records the task writes (the recorder's): `Record::write_to_run` in the task")
     rn.add_argument("--profile", metavar="SPEC", action="append",
@@ -659,9 +696,10 @@ def register(sub) -> None:
                          "section identifiers and metrics (an item with `__` is a metric) and at most one "
                          "`clock-control=base|none` (the profiler's --clock-control); repeat to add")
     rn.add_argument("--place", metavar="NAME",
-                    help="the kernel the run is of (its demangled name): write DIR/run.manifest.json")
+                    help="the kernel the run is of (its demangled name), as `run-manifest --place` takes it; default: what "
+                         "ran, the profile's one kernel or the `kernel` the run's conditions name (WARPLINE_CONDITIONS)")
     rn.add_argument("--launch", metavar="I", type=int,
-                    help="with --place: the kernel's I-th launch in the profile, as `run-manifest --launch` reads it")
+                    help="the kernel's I-th launch in the profile, as `run-manifest --launch` reads it")
     rn.add_argument("--lines", metavar="LISTING",
                     help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
                          "its cubin, built with `--generate-line-info`): the profile's samples grouped into the kernel's regions, "
@@ -674,11 +712,11 @@ def register(sub) -> None:
     se = sub.add_parser("session", help="a SESSION: one build of a kernel run under one setting of the instruments, its call "
                                         "`reps` times, all they yield collected with the conditions it ran under "
                                         "(docs/guides/run-layer.md#a-session)")
-    se.add_argument("spec", help="the session's spec (`warpline-session/4`): the kernel, this build's place, its binary, its "
-                                 "command, its instruments")
+    se.add_argument("spec", help="the session's spec (`warpline-session/5`): its identity, its binary, its command, its "
+                                 "instruments")
     se.add_argument("-o", "--out", metavar="DIR", required=True, help="the session's directory: made, refused when not empty")
     se.set_defaults(fn=run_session)
-    ov = sub.add_parser("overlap", help="an OVERLAP: sessions of one kernel composed into one view, the promise between "
+    ov = sub.add_parser("overlap", help="an OVERLAP: sessions of one identity composed into one view, the promise between "
                                         "their builds checked, the stamped ones merged, the samples laid under the stamps")
     ov.add_argument("sessions", nargs="+", metavar="SESSION", help="a session's directory (`warpline session -o`)")
     ov.add_argument("-o", "--out", metavar="DIR", required=True, help="the overlap's directory: made, refused when not empty")

@@ -397,6 +397,56 @@ def kernel_key(name: str) -> str:
     return re.sub(r"\bfalse\b", "0", re.sub(r"\btrue\b", "1", name))
 
 
+#: A CAST AND ITS VALUE as the profiler writes a non-type template argument (`(int)900`, `(unsigned int)2`, `(bool)1`)
+_CAST_VALUE = re.compile(r"\((?P<type>(?:unsigned |signed )?(?:bool|char|short|int|long long|long|__int128))\)(?P<value>-?\d+)")
+#: the suffix `c++filt` writes an integer literal of each type with: a type not here it writes as a cast, as the profiler does
+#: (`(char)65`)
+_LITERAL = {"int": "", "unsigned int": "u", "long": "l", "unsigned long": "ul", "long long": "ll", "unsigned long long": "ull"}
+
+
+def _literal(m: re.Match) -> str:
+    kind, value = m["type"], m["value"]
+    if kind == "bool":
+        return "false" if value == "0" else "true"
+    return value + _LITERAL[kind] if kind in _LITERAL else m[0]
+
+
+def static_place(name: str) -> str:
+    """A kernel's name as the profiler prints it (`void ns::k<Build{(int)900}, (bool)1>(Args)`) in THE STATIC MANIFEST'S FORM,
+    `c++filt`'s (`void ns::k<Build{900}, true>(Args)`): each cast before a template argument written as `c++filt` writes the
+    literal (`(int)2` as `2`, `(unsigned int)2` as `2u`, `(bool)1` as `true`), and the profiler's `void ` dropped from a
+    function that is no template's instance (`c++filt` writes a return type for a template's alone: `sample::tile()`). What it
+    cannot restore is what the profiler left out: a bool template argument on a page that prints no cast (`k<1>` where
+    `c++filt` writes `k<true>`) and the namespaces Nsight Compute 2026 leaves off on some pages; `kernel_key` is the join
+    whatever the spelling."""
+    name = _CAST_VALUE.sub(_literal, name)
+    depth = 0
+    for i, c in enumerate(name):
+        depth += (c == "<") - (c == ">")
+        if c == "(" and depth == 0:
+            head = name[:i]
+            if head.startswith("void ") and not head.rstrip().endswith(">"):
+                return name[len("void "):]
+            break
+    return name
+
+
+def kernels_of(texts: list[str]) -> list[str]:
+    """The kernels a profile's exports hold, one a `kernel_key`, in the order they first appear, each in THE STATIC MANIFEST'S
+    FORM (`static_place`) of the spelling that keeps most: a source page's (its casts name each template argument's type) where
+    a source page is of the kernel, else the details page's."""
+    found: dict[str, tuple[bool, str]] = {}
+    for text in texts:
+        if kind_of(text) == "details":
+            for _, kernel in details_results(text):
+                found.setdefault(kernel_key(kernel), (False, kernel))
+        else:
+            kernel = source_rows(text).kernel
+            if not found.get(kernel_key(kernel), (False, ""))[0]:
+                found[kernel_key(kernel)] = (True, kernel)
+    return [static_place(kernel) for _, kernel in found.values()]
+
+
 def profiles_of(texts: list[str]) -> list[Profile]:
     """The exports of a profile, any number of either page: a Profile a kernel, its pages paired by `kernel_key` and named as
     the first page to name it does, in the order kernels first appear."""

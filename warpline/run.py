@@ -13,14 +13,24 @@ neither module (docs/specs/platform/modules.md).
 
 THE DIRECTORY `DIR` is the run's: it is made, and refused when it exists and holds anything, so nothing of another run is
 collected. A command that fails (a nonzero exit) is not a run: nothing is collected and the runner exits 2.
+
+THE RUN'S CONDITIONS: the task is told a file in `DIR` (`WARPLINE_CONDITIONS`, `conditions.json`) it may write the conditions it
+ran under to, one JSON object (a harness's reps, warm-up, flush). Its one field the runner reads is `kernel`: THE LAUNCHED
+KERNEL'S NAME, as the harness learned it at run time, which names the place of a run no profile names (`conditions`).
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
+
+
+#: the variable that tells the task where it may write the conditions it ran under, and the file's name in the run's directory
+CONDITIONS = "WARPLINE_CONDITIONS"
+CONDITIONS_FILE = "conditions.json"
 
 
 class RunError(ValueError):
@@ -70,7 +80,7 @@ def run(out: str, instruments: list[tuple[str, Takes, list[str]]], command: list
         raise RunError("no command: give the task after `--` (`warpline run ... -o DIR -- ./task args`)")
     out = directory(out)
     started = [(flag, takes, values, takes.start(out, values)) for flag, takes, values in instruments]
-    env = dict(os.environ)
+    env = dict(os.environ, **{CONDITIONS: str(out / CONDITIONS_FILE)})
     prefix: list[str] = []
     for *_, s in started:
         env.update(s.env)
@@ -79,3 +89,18 @@ def run(out: str, instruments: list[tuple[str, Takes, list[str]]], command: list
     if done.returncode:
         raise RunError(f"the command exited {done.returncode}: a failed task is not a run, and nothing is collected")
     return out, {flag: takes.collect(out, values) for flag, takes, values, _ in started}
+
+
+def conditions(out: Path) -> dict:
+    """THE RUN'S CONDITIONS, as the task wrote them into its run's directory `out` (`CONDITIONS_FILE`), `{}` where it wrote
+    none; refused where the file is not one JSON object, or its `kernel` (the launched kernel's name) is not a text."""
+    path = Path(out) / CONDITIONS_FILE
+    if not path.exists():
+        return {}
+    try:
+        doc = json.loads(path.read_text())
+    except ValueError as e:
+        raise RunError(f"{path}: the run's conditions are not JSON ({e})") from e
+    if not isinstance(doc, dict) or ("kernel" in doc and (not isinstance(doc["kernel"], str) or not doc["kernel"])):
+        raise RunError(f"{path}: the run's conditions are one JSON object, its `kernel` the launched kernel's name (a text)")
+    return doc

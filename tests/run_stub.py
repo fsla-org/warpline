@@ -1,8 +1,9 @@
 """Two stand-ins for `tests/test_run.py`, so the runner is tested with no GPU and no profiler.
 
-    run_stub.py task [--record SRC NAME]... [--note FILE] [--exit N] [ARG...]
+    run_stub.py task [--record SRC NAME]... [--note FILE] [--kernel NAME] [--exit N] [ARG...]
         A user's task: copies each SRC into the run's record directory (WARPLINE_RECORD_DIR) as NAME.record.json, writes
-        its own arguments and that variable to FILE, and exits N (default 0).
+        its own arguments and that variable to FILE, writes the run's conditions (WARPLINE_CONDITIONS) naming the launched
+        kernel NAME as a harness that learned it at run time would, and exits N (default 0).
     run_stub.py ncu ARG...
         Nsight Compute as the runner calls it, every call appended to STUB_NCU_LOG as a JSON line:
         `--version`; a profiled run (`--profile-from-start off --export P ... <command>`: runs the command, then writes
@@ -18,7 +19,7 @@ from pathlib import Path
 
 
 def task(argv):
-    note, code, rest = None, 0, []
+    note, code, rest, kernel = None, 0, [], None
     while argv:
         arg = argv.pop(0)
         if arg == "--record":
@@ -26,10 +27,14 @@ def task(argv):
             shutil.copy(src, Path(os.environ["WARPLINE_RECORD_DIR"]) / f"{name}.record.json")
         elif arg == "--note":
             note = argv.pop(0)
+        elif arg == "--kernel":
+            kernel = argv.pop(0)
         elif arg == "--exit":
             code = int(argv.pop(0))
         else:
             rest.append(arg)
+    if kernel:
+        Path(os.environ["WARPLINE_CONDITIONS"]).write_text(json.dumps({"reps": 1, "warmup": 3, "flush": None, "kernel": kernel}))
     if note:
         Path(note).write_text(json.dumps({"args": rest, "record_dir": os.environ.get("WARPLINE_RECORD_DIR")}))
     return code

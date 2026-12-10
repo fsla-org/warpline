@@ -49,9 +49,9 @@ and the overlay says `SEGMENTS DIFFER`. The overlay is a table, a row a bin of t
 
 `warpline set <manifest>` (and an overlap's merge, `warpline overlap`) takes the variants a user promises are one kernel: the
 plain build and its stamped builds, each with its stamp records, one a rep, and its sampled exports, one a launch (`variants`).
-The manifest's `kernel` names the kernel, never one build of it: an overlap writes its sessions' one `kernel`
-([a session](../../guides/run-layer.md#a-session)), the same for builds whose names as the profiler prints them differ in how
-they are instrumented (a stamp level that is a template argument), and refuses sessions of different kernels.
+The manifest's `kernel` names what the variants are of, never one build of it: an overlap writes its sessions' one identity,
+the caller's own name ([a session](../../guides/run-layer.md#a-session)), the same for builds whose compiled names differ in
+how they are instrumented (a stamp level that is a template argument), and refuses sessions of different identities.
 
 - LAUNCH: a variant's launch length from its samples: each export's live span times the interval, the median over its exports.
 - PROMISE: a variant's launch over the plain one's is its cost; beyond the bound (6%, either way) it is not the same kernel and
@@ -69,3 +69,7 @@ we consider the whole call one segment generically), and then we just genericall
 resources, etc, with a check that all segments are generally the same length within some tolerance". The window overlay that
 searched the samples for a period and aligned it by correlation is gone: "why do. we need more than the stamp overlay and the
 launch overlap".
+
+Blake (2026-12-10), on a session's name being a kernel's: "and why does the warpline session name to be couple dot a kernel. why
+cant it just be the cell name"; shown the two jobs separated -- a session's identity whatever the caller passes, a run's place
+read from what ran: "ok".
