@@ -3,7 +3,7 @@ run's manifest and a profiled run's counters, into `tests/floor/fixtures/<device
 `//tests/floor/fixtures:fixtures.<device>` holds the floor and the counters against them at the card's facts, with no GPU. The card's
 facts are recorded apart, by its probe (`//probes/record:card`, docs/specs/facts/hardware-facts.md#a-card).
 
-    bazel build //tests/floor:h100_recording                          # on an H100 the router places it on
+    bazel build --gpu_work //tests/floor:h100_recording                          # on an H100 the router places it on
     bazel run //tests/floor:record -- --from .bazel/bin/tests/floor/h100_recording   # into the checkout's fixtures
     bazel run //tests/floor:record                                    # on a machine with a GPU, the counters granted: both
     bazel run //tests/floor:record -- --out DIR                       # elsewhere than the checkout's fixtures

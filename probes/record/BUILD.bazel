@@ -76,7 +76,7 @@ warpline_py_test(
 #: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (the card to
 #: itself, its SM clock locked: a provider whose host agent offers the clock lock), each the probe sm_90a's at one level,
 #: 900 to 1980 MHz (the H100 SXM's default) 150 MHz apart, its commit the checkout's HEAD; `h100` is all 8:
-#: `bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)`, then
+#: `bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)`, then
 #: `bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*` writes their points into the card
 probe_recordings(
     name = "h100",
@@ -105,7 +105,7 @@ probe_recordings(
 )
 
 #: THE H100's RECORDING AS A SAMPLE OF THE RESULTS STORE, at the label `@warpline//probes/record:h100` (fsla-results' `records/warpline/probes/record/h100/<run>`):
-#: `bazel build //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` records it and stores it (fsla-devtools' store
+#: `bazel build --gpu_work //probes/record:h100.store --define=probe_commit=$(git rev-parse HEAD)` records it and stores it (fsla-devtools' store
 #: step, `h100.store`, on the machine whose sandbox mounts the store), and the card is written from the stored sample's `h100_*`
 #: (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/h100/<run>/h100_*`), which cites it
 probe_recording_sample(

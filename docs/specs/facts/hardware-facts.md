@@ -81,7 +81,7 @@ writes the rest from the probe's run ([the probes](../floor/floor.md#the-probes)
 measured held to the architecture's file (a card that differs is refused), and, recorded at several locked SM clocks,
 each row a list of points ([below](#the-rates)). The H100's, at 8 clocks, 900 to 1980 MHz:
 
-    bazel build //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
+    bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*
 
 Shipped: `h100-80gb-hbm3`, its rates measured by the probes at 48c7c5b at 8 locked SM clocks, 900 to 1980 MHz (under load

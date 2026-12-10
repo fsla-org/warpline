@@ -84,7 +84,7 @@ py_binary(
 )
 
 #: THE RECORDING ON AN H100, a device action the router places on a card that serves its needs (the profiler's counters, the
-#: card to itself; the clocks the card's own): `bazel build //tests/floor:h100_recording`, then
+#: card to itself; the clocks the card's own): `bazel build --gpu_work //tests/floor:h100_recording`, then
 #: `bazel run //tests/floor:record -- --from .bazel/bin/tests/floor/h100_recording` keeps it as the fixtures
 floor_recording(
     name = "h100_recording",
@@ -128,7 +128,7 @@ warpline_py_test(
 )
 
 #: THE DEVICE TEST: the H100 recording's runs judged at the H100's facts as the build has them (`--fresh`: a refuted floor
-#: held by name): `bazel test //tests/floor:h100_test` runs the kernels on an H100 the router places the recording on
+#: held by name): `bazel test --gpu_work //tests/floor:h100_test` runs the kernels on an H100 the router places the recording on
 warpline_py_test(
     name = "h100_test",
     size = "small",

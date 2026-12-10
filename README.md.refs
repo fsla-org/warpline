@@ -13,8 +13,8 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/facts/hardware-facts.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
-{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "357e5681a2827b62", "target": "docs/specs/floor/floor.md#the-floors-tests"}
-{"pinned_at": "5729a7200d31", "reviewed": true, "sha256": "28d38ddbd8958124", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "aaf6e53f603d6f8c", "target": "docs/specs/floor/floor.md#the-floors-tests"}
+{"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "63e3bb913ab229ed", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/record/format.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
