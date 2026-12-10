@@ -8,10 +8,13 @@ filegroup(
     visibility = ["//:__subpackages__"],
 )
 
-#: the stub, which `//toolchain:stub` holds to fsla-devtools' own
+#: the stub, which `//toolchain:checks.stub` holds to fsla-devtools' own
 exports_files(
     ["bazel"],
-    visibility = ["//:__subpackages__"],
+    visibility = [
+        "//:__subpackages__",
+        "@fsla_devtools//bazel/private/macro:__pkg__",
+    ],
 )
 
 #: a session's tool, run by fsla-devtools' instrument in its tree (`warpline_session`), which another repository's sessions run

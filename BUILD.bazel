@@ -5,16 +5,25 @@ each an alias of the target of the package that holds it, and the wheel. The sou
 load("@rules_python//python:packaging.bzl", "py_package", "py_wheel")
 
 #: `defs.bzl` (the build rules and macros, re-exported from `bazel/private/`); `MODULE.bazel`, the checkout's anchor for the docs' check
-#: (`docs/BUILD.bazel`), which runs in the checkout; `.bazelversion`, for `//toolchain:bazelversion`; `.bazelrc` and `MODULE.bazel.lock`,
-#: which `//toolchain:hermetic` reads
+#: (`docs/BUILD.bazel`), which runs in the checkout; `.bazelversion`, for `//toolchain:checks.bazelversion`; `.bazelrc` and `MODULE.bazel.lock`,
+#: which `//toolchain:checks.hermetic` reads
+exports_files(
+    [
+        ".bazelversion",
+        "MODULE.bazel",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
 exports_files(
     [
         ".bazelrc",
-        ".bazelversion",
-        "MODULE.bazel",
         "MODULE.bazel.lock",
     ],
-    visibility = ["//:__subpackages__"],
+    visibility = [
+        "//:__subpackages__",
+        "@fsla_devtools//bazel/private/macro:__pkg__",
+    ],
 )
 
 exports_files(
@@ -25,11 +34,21 @@ exports_files(
 #: the hooks the repository's checks hold to fsla-devtools' own, named by the files' paths (`repo_checks`' `hooks` and `rules_hook`)
 exports_files(
     [
-        ".githooks/pre-commit",
-        ".githooks/pre-push",
         ".claude/hooks/rules.py",
     ],
     visibility = ["//:__subpackages__"],
+)
+
+#: the two git hooks, which `repo_checks` names by their folder and reads from its own package (`//toolchain:checks.hook_pre_commit`)
+exports_files(
+    [
+        ".githooks/pre-commit",
+        ".githooks/pre-push",
+    ],
+    visibility = [
+        "//:__subpackages__",
+        "@fsla_devtools//bazel/private/macro:__pkg__",
+    ],
 )
 
 #: THE HARDWARE FACTS (docs/specs/facts/hardware-facts.md), public and generic: the module, and the files alone for a consumer that reads
