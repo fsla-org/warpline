@@ -9,6 +9,8 @@ ledger, notes or manifest file is not usable.
 - `warpline regions --profile CSV --lines LISTING [--source-root DIR] [--place NAME] [--launch I]`: a profile's per-instruction
   samples grouped into the kernel's regions (`regions.py`: the `@region` markers of its sources), as text; the same figures are the
   run manifest's `regions`.
+- `warpline lines --lines LISTING (--kernel REGEX | --place NAME) [--source-root DIR] [--region NAME] [--frames]`: with no profile, one
+  kernel's instructions by region with their source lines, from the listing alone (`lines.sass_view`).
 - `warpline lines --profile CSV --lines LISTING [--source-root DIR] [--region NAME] [--instructions] [--top N]`: inside a region
   (`lines.py`): its source lines by samples, its instructions in order with their stall reasons, its opcodes; the source page held
   to the listing's function instruction for instruction first.
@@ -117,9 +119,10 @@ def give_place(paths: list[str], place: str | None) -> tuple[str, tuple[str, ...
 RUN_PLACE = {"--profile": give_place}
 
 
-def _demangle(names: list[str]) -> dict[str, str]:
-    """`c++filt` over mangled names (a listing of several functions is read at the profiled kernel's)."""
-    done = subprocess.run([runner.demangler()], input="\n".join(names) + "\n", capture_output=True, text=True, check=True)
+def _demangle(names: list[str], toolkit: str | None = None) -> dict[str, str]:
+    """`c++filt` over mangled names (a listing of several functions is read at the profiled kernel's), the toolkit's `cu++filt`
+    where `toolkit` is given."""
+    done = subprocess.run([runner.demangler(toolkit)], input="\n".join(names) + "\n", capture_output=True, text=True, check=True)
     return readers.demangled(done.stdout, names)
 
 
@@ -186,13 +189,27 @@ def regions_binary(a) -> int:
 
 def lines_binary(a) -> int:
     """`lines`: a region's source lines and instructions with their samples (`lines.report`), the source page and the listing
-    checked to be of one build (`one_build`) and to correspond first."""
+    checked to be of one build (`one_build`) and to correspond first; with no `--profile`, one kernel's instructions by region
+    from the listing alone (`lines.sass_view`)."""
     try:
+        root = Path(a.source_root or ".")
+        if not a.profile:
+            for flag, given in (("--instructions", a.instructions), ("--top", a.top), ("--launch", a.launch is not None)):
+                if given:
+                    raise formats.InputError(f"{flag} needs --profile (the samples it prints)")
+            text, said = lines.sass_view(Path(a.lines).read_text(), root, a.place, a.kernel, a.region, a.frames,
+                                         lambda names: _demangle(names, a.toolkit))
+            sys.stdout.write(text)
+            for line in said:
+                print(line, file=sys.stderr)
+            return 0
+        for flag, given in (("--kernel", a.kernel), ("--frames", a.frames)):
+            if given:
+                raise formats.InputError(f"{flag} is for the listing alone (no --profile)")
         one_build(a.profile, a.lines)
         texts = [Path(p).read_text() for p in a.profile]
         if a.launch is not None:
             texts = manifest_mod.one_launch(texts, a.place, a.launch)
-        root = Path(a.source_root or ".")
         found, marked, said = lines.placed(texts, Path(a.lines).read_text(), root, a.place, _demangle)
         sys.stdout.write(lines.report(found, marked, root, a.region, a.instructions, a.top))
         for line in said:
@@ -402,22 +419,30 @@ def register(sub) -> None:
     rg.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the profile (needs its details page)")
     rg.set_defaults(fn=regions_binary)
     ln = sub.add_parser("lines", help="a region's source lines by samples, its instructions in order and its opcodes, from a profile's "
-                                      "per-instruction counters beside the binary's line listing")
-    ln.add_argument("--profile", metavar="CSV", action="append", required=True,
+                                      "per-instruction counters beside the binary's line listing; with no profile, one kernel's "
+                                      "instructions by region with their source lines, from the listing alone")
+    ln.add_argument("--profile", metavar="CSV", action="append",
                     help="a Nsight Compute export of a profile with the section SourceCounters (`source.<I>.csv`; with --launch, "
-                         "also the details page)")
+                         "also the details page); without it, the listing alone is read (--place or --kernel names the kernel)")
     ln.add_argument("--lines", metavar="LISTING", required=True,
                     help="the binary's disassembly with source-line marks and their callers (`nvdisasm --print-line-info-inline` of "
-                         "a cubin built with `--generate-line-info`; `warpline_listing`'s): its function is checked to be the "
-                         "profiled one, instruction for instruction")
+                         "a cubin built with `--generate-line-info`; `warpline_listing`'s): with a profile, its function is checked "
+                         "to be the profiled one, instruction for instruction")
     ln.add_argument("--source-root", metavar="DIR", help="where the sources the listing names are read (default: here)")
-    ln.add_argument("--place", metavar="NAME", help="the kernel (its demangled name); default: the profile's lone kernel")
+    ln.add_argument("--place", metavar="NAME", help="the kernel (its demangled name); default: the profile's lone kernel, or with no "
+                                                    "profile the listing's lone function")
+    ln.add_argument("--kernel", metavar="REGEX", help="with no profile, the kernel as a regex searched in the listing's functions' "
+                                                      "demangled and mangled names (it must name one function)")
     ln.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the profile (needs its details page)")
     ln.add_argument("--region", metavar="NAME", help="the one region printed (a `@region` marker's name, or `other`); default: "
-                                                     "every region, the most sampled first")
+                                                     "every region (with a profile, the most sampled first)")
     ln.add_argument("--instructions", action="store_true", help="also print each region's instructions in order, with their "
                                                                 "samples, executions, stall reasons, SASS and line")
     ln.add_argument("--top", metavar="N", type=int, help="print a region's N most sampled source lines (default: every line)")
+    ln.add_argument("--frames", action="store_true", help="with no profile, each instruction's whole inline chain (innermost "
+                                                          "first), not its innermost source line alone")
+    ln.add_argument("--toolkit", metavar="DIR", help="with no profile, the CUDA toolkit whose `cu++filt` demangles the listing's "
+                                                     "functions (default: CUDA_HOME, else PATH)")
     ln.set_defaults(fn=lines_binary)
     mg = sub.add_parser("merge-manifests", help="the static manifests of a program's units, each read alone (`manifest`), written as one")
     mg.add_argument("manifest_file", nargs="+", help="a static manifest")

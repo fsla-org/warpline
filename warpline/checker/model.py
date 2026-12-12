@@ -13,7 +13,7 @@ its assembled instructions (`code`).
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from . import loops as loops_mod
@@ -567,6 +567,62 @@ def _cold_blocks(entry: str, by_block: dict[str, list[Instruction]], successors:
                 seen.add(nxt)
                 work.append(nxt)
     return set(successors) - seen
+
+
+def cold_addresses(sass: Sequence[readers.SassLine], labels: Mapping[str, int]) -> set[int]:
+    """THE COLD INSTRUCTIONS OF A LISTING, with no graph file: the addresses of the instructions of a function listed by `nvdisasm`
+    (`readers.listed_sass`, its `labels` the targets its branches name) that `_cold_blocks` calls cold. The blocks are the listing's
+    own: one starts at the first instruction, at a branch's target and after a branch; its successors are the branch's target, its
+    fall-through where the branch is predicated or is none, and what a `BSSY` or a `CALL` in it names; a listing that names a label it
+    does not define has no cold instruction. The function's tail (the
+    self-branch and the `NOP`s after it) is no block."""
+    body = [Instruction(s.address, s.predicate, s.opcode, _resolved(s, labels), "") for s in without_padding(sass, labels)]
+    if not body or any(i.base in ("BRA", "BSSY", "CALL", "JMP") and ".L_" in i.operands for i in body):
+        return set()          # a label the listing does not define (a listing cut short): no block is called cold
+    leaders = {body[0].address}
+    for k, ins in enumerate(body):
+        if ins.base in ("BRA", "EXIT", "RET", "BSYNC", "JMP", "BRX") and k + 1 < len(body):
+            leaders.add(body[k + 1].address)
+        if ins.base in ("BRA", "BSSY", "CALL", "JMP") and ins.target is not None:
+            leaders.add(ins.target)
+    by_block: dict[str, list[Instruction]] = {}
+    owner: dict[int, str] = {}
+    bid = ""
+    for ins in body:
+        bid = hex(ins.address) if ins.address in leaders else bid
+        by_block.setdefault(bid, []).append(ins)
+        owner[ins.address] = bid
+    successors: dict[str, list[str]] = {bid: [] for bid in by_block}
+    for bid, ins_list in by_block.items():
+        last = ins_list[-1]
+        extra = {owner[i.target] for i in ins_list if i.base in ("BSSY", "CALL") and i.target in owner}
+        if last.base in ("BRA", "JMP") and last.target in owner:
+            successors[bid].append(owner[last.target])
+        ends = last.base in ("EXIT", "RET", "BSYNC") or (last.base in ("BRA", "JMP") and not last.predicate)
+        nxt = last.address + 0x10
+        if (not ends or last.predicate) and nxt in owner:
+            successors[bid].append(owner[nxt])
+        successors[bid] += sorted(extra - set(successors[bid]))
+    cold = _cold_blocks(next(iter(by_block)), by_block, successors)
+    return {i.address for bid in cold for i in by_block[bid]}
+
+
+def without_padding(sass: Sequence[readers.SassLine], labels: Mapping[str, int]) -> Sequence[readers.SassLine]:
+    """A listed function's instructions up to its tail: the branch to itself the function ends in and the `NOP`s after it."""
+    stop = next((k for k, s in enumerate(sass) if s.opcode == "BRA" and not s.predicate and _label_of(s, labels) == s.address),
+                len(sass))
+    return sass[:stop]
+
+
+def _label_of(line: readers.SassLine, labels: Mapping[str, int]) -> int | None:
+    found = re.search(r"\.L_\w+", line.operands)
+    return labels.get(found.group(0)) if found else None
+
+
+def _resolved(line: readers.SassLine, labels: Mapping[str, int]) -> str:
+    """The operands with a label named by a branch written as the address it stands at (`(.L_x_3)` as `0x2a0`), as `cuobjdump -sass`
+    writes it."""
+    return re.sub(r"`?\((\.L_\w+)\)", lambda m: hex(labels[m.group(1)]) if m.group(1) in labels else m.group(0), line.operands)
 
 
 def _calls(instructions: tuple[Instruction, ...], blocks: dict[str, Block]) -> tuple[Call, ...]:

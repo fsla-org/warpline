@@ -11,7 +11,8 @@ under `bazel/private/`; this file defines nothing.
   `bazel/private/probe.bzl`
 - a session (one build under one setting of the instruments, on fsla-devtools' harness: `warpline_session`) and an overlap of
   sessions into one view (`warpline_overlap`): `bazel/private/session.bzl`
-- a built library's line listing and SASS (`warpline_listing`): `bazel/private/listing.bzl`
+- a built library's line listing and SASS (`warpline_listing`): `bazel/private/listing.bzl`; one kernel arm's instructions by region
+  with their source lines, read from that listing (`warpline_sass`): `bazel/private/sass.bzl`
 
     load("@warpline//:defs.bzl", "warpline_check_test")
 """
@@ -31,6 +32,7 @@ load(
     _warpline_run_floor_test = "warpline_run_floor_test",
 )
 load("//bazel/private:listing.bzl", _warpline_listing = "warpline_listing")
+load("//bazel/private:sass.bzl", _warpline_sass = "warpline_sass")
 load("//bazel/private:pricing.bzl", _warpline_card_header = "warpline_card_header")
 load("//bazel/private:session.bzl", _warpline_overlap = "warpline_overlap", _warpline_session = "warpline_session")
 load(
@@ -49,6 +51,7 @@ warpline_floor_test = _warpline_floor_test
 warpline_run_floor_test = _warpline_run_floor_test
 warpline_card_header = _warpline_card_header
 warpline_listing = _warpline_listing
+warpline_sass = _warpline_sass
 warpline_cuda_toolchain = _warpline_cuda_toolchain
 warpline_rates_probe = _warpline_rates_probe
 warpline_session = _warpline_session

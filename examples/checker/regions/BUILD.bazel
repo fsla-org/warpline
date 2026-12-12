@@ -1,6 +1,7 @@
 """THE KERNELS THE RULE `region_marks` IS SHOWN ON, compiled with line information: their sources' `@region` markers hold every
 instruction (`marked`), or leave the kernel's lines out and mark a helper it never calls (`gaps`)."""
 
+load("//:defs.bzl", "warpline_sass")
 load("//bazel/private:cuda.bzl", "kernel_outputs_each")
 
 kernel_outputs_each(
@@ -19,5 +20,26 @@ exports_files(
         "gaps.cu",
         "marked.cu",
     ],
+    visibility = ["//:__subpackages__"],
+)
+
+#: THE KERNEL'S SASS BY REGION (`warpline_sass`, `<name>.sass.txt`): `marked`'s instructions as its sources' markers group them, and
+#: the one region `load` alone
+warpline_sass(
+    name = "marked_sass",
+    kernel = "marked",
+    listing = ":kernels.marked.lines",
+    sources = ["marked.cu"],
+    toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_sass(
+    name = "marked_load_sass",
+    kernel = "marked",
+    listing = ":kernels.marked.lines",
+    region = "load",
+    sources = ["marked.cu"],
+    toolkit = "@cuda_tools//:toolkit",
     visibility = ["//:__subpackages__"],
 )

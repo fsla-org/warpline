@@ -1,7 +1,7 @@
 """THE CHECKER'S EXAMPLES (docs/guides/checking.md): small kernels compiled with the pinned toolkit, their saved tool outputs
 (`//tests/checker/fixtures` lays them out for the checker's tests) and the checker as build actions over them."""
 
-load("//:defs.bzl", "warpline_check", "warpline_check_test")
+load("//:defs.bzl", "warpline_check", "warpline_check_test", "warpline_sass")
 load("//bazel/private:cuda.bzl", "kernel_outputs", "kernel_outputs_each")
 load(":directory.bzl", "units_directory")
 
@@ -292,4 +292,22 @@ filegroup(
     srcs = [":collectives_check"],
     output_group = "manifest",
     visibility = ["//tests/checker:__pkg__"],
+)
+
+#: THE SAME KERNEL'S SASS, with the lines inserted above its loops and without (`warpline_sass`): the instructions are the same, their
+#: source lines are not
+warpline_sass(
+    name = "held_many_sass",
+    kernel = "held_many",
+    listing = ":held.held_many.lines",
+    toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
+)
+
+warpline_sass(
+    name = "shifted_sass",
+    kernel = "held_many",
+    listing = "//examples/checker/shifted:held_many.lines",
+    toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
 )

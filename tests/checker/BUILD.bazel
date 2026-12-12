@@ -69,6 +69,29 @@ warpline_py_test(
     deps = ["//warpline/checker"],
 )
 
+#: THE KERNEL'S SASS FROM THE GRAPH (`warpline_sass`, `graph_sass.py`): `held_many`'s text and the shifted one's, and `marked`'s text by
+#: region and its `load` region alone.
+warpline_py_test(
+    name = "graph_sass_test",
+    size = "small",
+    srcs = ["graph_sass.py"],
+    args = [
+        "$(rootpath //examples/checker:held_many_sass)",
+        "$(rootpath //examples/checker:shifted_sass)",
+        "$(rootpath //examples/checker/regions:marked_sass)",
+        "$(rootpath //examples/checker/regions:marked_load_sass)",
+    ],
+    data = [
+        "//examples/checker:held_many_sass",
+        "//examples/checker:shifted_sass",
+        "//examples/checker/regions:marked_load_sass",
+        "//examples/checker/regions:marked_sass",
+    ],
+    main = "graph_sass.py",
+    tier = "integration",
+    visibility = ["//:__subpackages__"],
+)
+
 #: THE CURSOR'S PARK / RESUME, on the pinned toolkit's build of `examples/checker/park.cu`: a parked cursor holds no registers
 #: through a register-heavy region (`park_sass.py`)
 warpline_py_test(
