@@ -18,14 +18,23 @@ THE TEXT (`report`), a region at a time, the most sampled first (or the one regi
 - with `instructions`, its INSTRUCTIONS in the listing's order: the offset, samples, executions, the stall reasons' split of its
   samples, the SASS text and its line;
 - a SUMMARY BY OPCODE (the opcode without its modifiers): samples, sites, executions and samples a thousand executions.
+
+WITH NO PROFILE (`sass_view`) the verb prints one kernel's instructions, read from the listing alone: the kernel the demangled name
+`place` (`manifest.same_kernel`) or the regex `kernel` names (one function of the listing, else refused), its instructions in address
+order grouped by region (the sources' `@region` markers in the order of their files and lines, then `other`), each region a header
+line and a line an instruction: its offset, the SASS (predicate, opcode, operands, a label a branch names left as the listing
+spells it), its innermost source `file:line` (`frames`: the whole inline chain, innermost first) and `cold` where a converged warp
+never runs it (`model.cold_addresses`: a `BRA.DIV` fallback). The listing's encodings, `//##` marks, padding and section headers
+are left out.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import ncu, readers, regions as regions_mod
+from . import model, ncu, readers, regions as regions_mod
 from .readers import ReaderError
 
 
@@ -148,3 +157,70 @@ def report(found: list[Placed], marked: dict[str, tuple[regions_mod.Span, ...]],
             s, e = sum(p.row.samples for p in ps), sum(p.row.executed for p in ps)
             out.append(f"  {op:<12} {s:>9} {len(ps):>6} {e:>12} {f'{1000 * s / e:.2f}' if e else '-':>11}")
     return "\n".join(out) + "\n"
+
+
+def _function_named(listing: str, place: str | None, kernel: str | None,
+                    demangle: Callable[[list[str]], dict[str, str]]) -> tuple[str, str]:
+    """The listing's one function that `place` (a demangled name, matched as a profile's kernel is: `manifest.same_kernel`) or
+    `kernel` (a regex searched in the demangled and the mangled name) names, as (mangled, demangled); the lone function where neither is
+    given and the listing holds one. Refused where none or several are named, naming what the listing holds."""
+    from .manifest import same_kernel
+    names = list(readers.listed_sass(listing))
+    if not names:
+        raise ReaderError("the listing holds no function (`nvdisasm` of the binary's cubin)")
+    known = demangle(names)
+    if place is not None:
+        found = [n for n in names if same_kernel(place, known[n])]
+        what = f"--place {place!r}"
+    elif kernel is not None:
+        try:
+            pattern = re.compile(kernel)
+        except re.error as e:
+            raise ReaderError(f"--kernel {kernel!r}: {e}") from e
+        found = [n for n in names if pattern.search(known[n]) or pattern.search(n)]
+        what = f"--kernel {kernel!r}"
+    elif len(names) == 1:
+        found, what = names, ""
+    else:
+        raise ReaderError(f"the listing holds {len(names)} functions: name one (--place its demangled name, --kernel a regex)")
+    if len(found) != 1:
+        shown = lambda picked: ", ".join(known[n] for n in picked[:6]) + (f", ... ({len(picked)} in all)" if len(picked) > 6 else "")
+        raise ReaderError(f"{what} names {len(found)} of the listing's {len(names)} functions, not one: "
+                          f"{'it holds ' + shown(names) if not found else shown(found)}")
+    return found[0], known[found[0]]
+
+
+def sass_view(listing: str, root: Path, place: str | None, kernel: str | None, region: str | None, frames: bool,
+              demangle: Callable[[list[str]], dict[str, str]]) -> tuple[str, list[str]]:
+    """ONE KERNEL'S INSTRUCTIONS, FROM ITS LISTING ALONE (`_function_named`), in address order grouped by region (the module's
+    text), every region or `region` alone, and the lines said. The model and the regions are the checker's own:
+    `readers.listed_sass`, `readers.inline_frames`, `regions.markers_of`, `regions.placing`, `model.cold_addresses`."""
+    name, demangled = _function_named(listing, place, kernel, demangle)
+    function = readers.listed_sass(listing)[name]
+    table = readers.inline_frames(listing).get(name, {})
+    marked, absent = regions_mod.markers_of([file for chain in table.values() for file, _ in chain], root)
+    said = [f"note: regions: {len(absent)} source file(s) the line info names are not under {root} (their instructions are their "
+            f"caller's, or `{regions_mod.OTHER}`)"] if absent and marked else []
+    if not table:
+        said.append(f"note: {demangled}: no line info in the listing (build with `--generate-line-info`): no source lines")
+    elif not marked:
+        said.append(f"note: no `@region NAME` marker in the sources under {root}: every instruction is in `{regions_mod.OTHER}`")
+    names = [*marked, regions_mod.OTHER]
+    if region is not None and region not in names:
+        raise ReaderError(f"no region {region!r} in the kernel's sources (its regions: {', '.join(names)})")
+    body = model.without_padding(function.instructions, function.labels)
+    cold = model.cold_addresses(body, function.labels)
+    by: dict[str, list[tuple[readers.SassLine, tuple[tuple[str, int], ...]]]] = {n: [] for n in names}
+    for ins in body:
+        chain = table.get(ins.address, ())
+        by[regions_mod.placing(chain, marked)[0]].append((ins, chain))
+    out = [f"// {demangled}: {len(body)} instructions, {len(cold)} cold"]
+    for n in [region] if region is not None else [n for n in names if by[n]]:
+        mine = by[n]
+        out += ["", f"@{n}: {len(mine)} instructions, {sum(1 for i, _ in mine if i.address in cold)} cold"]
+        shown = [" ".join(f"{i.predicate} {i.opcode} {i.operands}".split()) for i, _ in mine]
+        width = max(map(len, shown), default=0)
+        for (ins, chain), text in zip(mine, shown):
+            where = " <- ".join(_at(w) for w in chain) if frames and chain else _at(chain[0] if chain else None)
+            out.append(f"  {ins.address:#06x}  {text:<{width}}  {where}{'  [cold]' if ins.address in cold else ''}")
+    return "\n".join(out) + "\n", said

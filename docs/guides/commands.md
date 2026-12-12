@@ -167,6 +167,12 @@ the most sampled first, or the one `--region` names. It first holds the profile 
 to the listing's function instruction for instruction (the count, each opcode, each offset) and refuses where they differ ([the run
 layer](run-layer.md#a-regions-lines-and-instructions-warpline-lines)). Plain text; exit 0, and 2 when refused.
 
+With no `--profile`, `python -m warpline lines --lines LISTING (--place NAME | --kernel REGEX) [--source-root DIR] [--region NAME]
+[--frames] [--toolkit DIR]` prints ONE KERNEL'S INSTRUCTIONS from the listing alone ([the SASS view](run-layer.md#one-kernels-sass-warpline-lines-with-no-profile)):
+the kernel is the one function of the listing that the demangled name or the regex names (none or several refused, naming what the
+listing holds), its instructions in address order grouped by region. `--instructions`, `--top` and `--launch` are the profile's, and
+refused without one.
+
 With `--rates CARD` (`--clock GHZ` and `--grid CTAS` where the profile counted no clock and no grid, `--unit NAME=COUNT`) the run
 manifest holds THE RUN'S FLOOR, `figures/floor`: what the launch executed (its source page's instructions by class, its MMAs, its
 shared wavefronts and L2 sectors, by region with `--lines`; its counters' HBM, L2 and shared bytes where the profile collected

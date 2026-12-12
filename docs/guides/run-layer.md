@@ -321,6 +321,42 @@ list.loop --top 3 --instructions`:
 the lister's loop waiting on its two barriers (a free list entry, line 30; its staged words, line 26) where the region's total read
 as a busy loop.
 
+### One kernel's SASS: `warpline lines` with no profile
+
+The compiled code is read like any other code, with no run: `warpline lines --lines LISTING --kernel REGEX [--source-root DIR]
+[--region NAME] [--frames]` prints ONE kernel's instructions from the line listing alone. `--kernel` is a regex searched in the
+listing's functions' demangled and mangled names, `--place` the demangled name as a profile names a kernel; the listing holds many
+kernels (every arm of a library), and the command refuses a name that is not exactly one, listing what the listing holds. It reads
+the listing with the checker's own readers (`readers.listed_sass`, `readers.inline_frames`) and places each instruction in its region
+as the breakdown does (`regions.placing`), so no second reader of SASS text stands beside them. The text, a region at a time (the
+sources' `@region` markers in the order of their files and lines, then `other`; `--region` the one):
+
+- a head: the kernel's demangled name, its instructions and how many are cold;
+- a header a region (`@load: 4 instructions, 0 cold`) and a line an instruction: its offset, the SASS (predicate, opcode, operands, as
+  the listing spells them), its innermost source `file:line` (`--frames`: the whole inline chain, the innermost first, `a.cuh:7 <-
+  k.cu:60`) and `[cold]` where a converged warp never runs it (a `BRA.DIV` fallback: `model.cold_addresses`, the checker's own cold
+  blocks, of the listing's labels and branches; a listing that names a label it does not define marks none);
+- left out: the encodings, the `//##` marks, the function's padding (its self-branch and `NOP`s) and the section headers.
+
+The `marked` kernel of `examples/checker/regions`, `warpline lines --lines kernels.marked.lines --source-root examples/checker/regions --region load`:
+
+    // marked(const float *, float *, int): 18 instructions, 0 cold
+
+    @load: 4 instructions, 0 cold
+      0x0080  LDC.64 R2, c[0x0][0x210]    marked.cu:6
+      0x0090  ULDC.64 UR4, c[0x0][0x208]  marked.cu:6
+      0x00b0  IMAD.WIDE R2, R7, 0x4, R2   marked.cu:6
+      0x00c0  LDG.E R2, desc[UR4][R2.64]  marked.cu:6
+
+What is said (sources not found, a listing without line info, sources with no marker) goes to the standard error, so the text is the
+standard output alone. Exit 0, and 2 where refused (no kernel, several, an unknown region).
+
+THE SASS IN THE BUILD GRAPH is `defs.bzl`'s `warpline_sass(name, listing, kernel, region = "", frames = False, sources = [], toolkit)`:
+a build action that writes the text as `<name>.sass.txt`, so a consumer declares one target an arm (or an arm and a region) and reads
+the file. `listing` is `warpline_listing`'s `<name>.lines`, `kernel` the regex, `sources` the files the listing names (their markers
+are the regions, read under the working directory), `toolkit` the workspace's toolkit (its `cu++filt` demangles the listing's names).
+`examples/checker/regions` has the target of the `marked` kernel and of its `load` region.
+
 ## Where it lives
 
 The runner is in the COMMON part (`warpline/run.py`, the verb in `warpline/cli.py`), by the modules' rule ([the two

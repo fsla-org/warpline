@@ -130,6 +130,13 @@ files alone, a run manifest the project keeps ([in the build graph](../specs/run
 tools. `fixture = "tile"` instead checks saved tool outputs (`tile.sass`, `tile.cfg.dot`, `tile.res`, listed in `data`): the example, and
 what `bazel test //...` runs with no GPU and no toolkit installed.
 
+`warpline_sass(name, listing, kernel, region = "", sources = [], toolkit)` writes one kernel's instructions by region with their source
+lines as `<name>.sass.txt`, from a line listing alone (`warpline lines` with no profile, [the run layer](run-layer.md#one-kernels-sass-warpline-lines-with-no-profile)):
+
+    load("@warpline//:defs.bzl", "warpline_sass")
+    warpline_sass(name = "arm_sass", listing = ":lib.listing", kernel = "my_kernel<4>", region = "fold", sources = ["kernel.cu"],
+                  toolkit = "@cuda//:toolkit")
+
 `warpline_check(name, binary, declarations)` is the same check as two BUILD actions, the manifest and then the comparison, with the
 manifest a side output (`manifest` output group); a refusal fails the build ([the manifest](../specs/checker/manifest.md#as-build-actions)).
 `warpline_check_actions(ctx, name, binary, declarations, ...)` makes the same two actions inside a rule of the project's own (the

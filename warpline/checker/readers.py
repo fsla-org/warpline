@@ -243,33 +243,58 @@ def inline_frames(text: str) -> dict[str, dict[int, tuple[tuple[str, int], ...]]
     return found
 
 
-def listed_instructions(text: str) -> dict[str, list[tuple[int, str]]]:
+@dataclass(frozen=True)
+class Listed:
+    """One function of a disassembly by `nvdisasm`: its instructions in the listing's order and its labels (`.L_x_3:` stands
+    before the instruction it names: label to that instruction's address)."""
+    instructions: tuple[SassLine, ...]
+    labels: dict[str, int]
+
+
+_LABEL_LINE = re.compile(r"^(\.L_\w+):\s*$")
+
+
+def listed_sass(text: str) -> dict[str, Listed]:
     """Every function of a disassembly by `nvdisasm` (a `.text.<name>` section, with or without source-line marks): its
-    instructions in the listing's order, each `(address, opcode)`, the opcode with its modifiers and its predicate left off, as
-    a source page spells it (`ncu.SourceRow.opcode`). A function listed twice (the cubins of a library concatenated) is read once
-    where its two listings are the same, and refused where they differ."""
-    found: dict[str, list[tuple[int, str]]] = {}
+    instructions in the listing's order, each as a `cuobjdump -sass` listing's (`SassLine`: address, predicate, opcode with its
+    modifiers, operands), and its labels. A function listed twice (the cubins of a library concatenated) is read once where its
+    two listings are the same, and refused where they differ."""
+    found: dict[str, Listed] = {}
     name: str | None = None
-    current: list[tuple[int, str]] = []
+    current: list[SassLine] = []
+    labels: dict[str, int] = {}
+    pending: list[str] = []
 
     def close() -> None:
         if name is None:
             return
-        if name in found and found[name] != current:
+        now = Listed(tuple(current), labels)
+        if name in found and found[name] != now:
             raise ReaderError(f"function {name} is listed twice with different instructions (one build's listing)")
-        found[name] = current
+        found[name] = now
 
     for line in text.splitlines():
         if m := TEXT_SECTION.match(line):
             close()
-            name, current = m.group(1), []
+            name, current, labels, pending = m.group(1), [], {}, []
         elif line.lstrip().startswith(".section"):
             close()
-            name, current = None, []
+            name, current, labels, pending = None, [], {}, []
+        elif name is not None and (m := _LABEL_LINE.match(line)):
+            pending.append(m.group(1))
         elif name is not None and (m := INSTRUCTION.match(line)):
-            current.append((int(m.group(1), 16), m.group(3)))
+            current.append(SassLine(int(m.group(1), 16), (m.group(2) or "").strip(), m.group(3), m.group(4)))
+            labels.update({label: current[-1].address for label in pending})
+            pending = []
     close()
     return found
+
+
+def listed_instructions(text: str) -> dict[str, list[tuple[int, str]]]:
+    """Every function of a disassembly by `nvdisasm` (`listed_sass`): its instructions in the listing's order, each
+    `(address, opcode)`, the opcode with its modifiers and its predicate left off, as a source page spells it
+    (`ncu.SourceRow.opcode`)."""
+    return {name: [(i.address, i.opcode) for i in f.instructions] for name, f in listed_sass(text).items()}
 
 
 @dataclass(frozen=True)
