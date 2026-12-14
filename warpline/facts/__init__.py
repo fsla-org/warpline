@@ -101,6 +101,9 @@ class Stream:
     situated_by: tuple[str, ...] = ()
     #: what its rows are, where the schema says (`""` where it says nothing past its name, covers and unit)
     doc: str = ""
+    #: whether the SM CLOCK moves its rate in its native unit (the schema's `situated_by` names `clock`, `CLOCK`): a card's
+    #: recording measures its rows at every locked clock, a clock-independent stream's once (docs/specs/facts/hardware-facts.md#the-rates)
+    clocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,11 @@ class Schema:
     measures: dict[str, MeasureSpec] = field(default_factory=dict)
 
 
+#: THE SM CLOCK as a stream's situation: named in a stream's `situated_by` (and declared among the `situations`, its type
+#: `clock`) where the clock moves the stream's rate in its native unit; a point states it as its `clock_ghz`, never by this key
+CLOCK = "clock"
+
+
 def load_schema(text: str) -> Schema:
     doc = _json(text, "schema")
     _need(isinstance(doc, dict) and doc.get("format") == FORMAT, f"schema: not the facts' schema (format {FORMAT!r})")
@@ -157,10 +165,15 @@ def load_schema(text: str) -> Schema:
                           for f in doc[side]}
     rates = doc["rates"]
     _need(rates.get("format") == RATES_FORMAT, f"schema: its rates are {RATES_FORMAT!r}")
-    situations = {x["name"]: SituationSpec(x["name"], x["type"], x["doc"]) for x in rates.get("situations", [])}
-    _need(all(x.type in ("count", "flag") for x in situations.values()), "schema: a situation's type is count or flag")
+    declared = {x["name"]: SituationSpec(x["name"], x["type"], x["doc"]) for x in rates.get("situations", [])}
+    _need(all(x.type in ("count", "flag") or (x.name == CLOCK and x.type == CLOCK) for x in declared.values()),
+          "schema: a situation's type is count or flag (the SM clock's, `clock`, its own)")
+    situations = {k: x for k, x in declared.items() if k != CLOCK}
+    _need(all(k in declared for s in rates["streams"] for k in s.get("situated_by", ())),
+          "schema: a stream is situated by the schema's situations")
     streams = {s["name"]: Stream(s["name"], tuple(s["covers"]), s["scope"], s["unit"], tuple(s.get("keyed_by", ())),
-                                 tuple(s.get("situated_by", ())), s.get("doc", ""))
+                                 tuple(k for k in s.get("situated_by", ()) if k != CLOCK), s.get("doc", ""),
+                                 CLOCK in s.get("situated_by", ()))
                for s in rates["streams"]}
     _need(all(s.scope in SCOPES for s in streams.values()), "schema: a stream's scope is sm or device")
     _need(all(k in situations for s in streams.values() for k in s.situated_by), "schema: a stream is situated by the "

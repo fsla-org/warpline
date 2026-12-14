@@ -35,11 +35,11 @@
   "about": "a card's measured rates: a row a stream, its `rate` in its scope's native unit (an SM's own stream, `sm`: its work a cycle an SM; the device's, `device`: its work a nanosecond, the row's `sms` SMs at once), or, for a fact that depends on its situation, its `points` (each its `rate` in a SITUATION: the SM clock its launches ran at, `clock_ghz`, absent where it holds at every clock, and the stream's `situated_by` keys it states, `situations`: the rate at a declared situation is, of each situation that matches it, the faster of its two points nearest the clock, and the fastest of those), measured on `sms` SMs (the table's by default), and a cost an operation, its `cycles` the operation's of the SM's clock; a floor reconciles the units at the SM clock it is asked at. The probes write it (an architecture's probe program, probes/sm90a.cu), a card file holds it as `rates`",
   "sources": {"measured": ["card", "probe"], "spec": ["from"]},
   "streams": [
-   {"name": "hbm.read", "covers": ["hbm.read"], "scope": "device", "unit": "bytes"},
-   {"name": "hbm.write", "covers": ["hbm.write"], "scope": "device", "unit": "bytes"},
-   {"name": "hbm", "covers": ["hbm.read", "hbm.write"], "scope": "device", "unit": "bytes"},
-   {"name": "l2.own", "covers": ["l2.own"], "scope": "device", "unit": "bytes"},
-   {"name": "l2.shared", "covers": ["l2.shared"], "scope": "device", "unit": "bytes", "keyed_by": ["footprint"], "doc": "a row a footprint: the bytes every CTA reads from, `footprint`"},
+   {"name": "hbm.read", "covers": ["hbm.read"], "scope": "device", "unit": "bytes", "situated_by": ["clock"]},
+   {"name": "hbm.write", "covers": ["hbm.write"], "scope": "device", "unit": "bytes", "situated_by": ["clock"]},
+   {"name": "hbm", "covers": ["hbm.read", "hbm.write"], "scope": "device", "unit": "bytes", "situated_by": ["clock"]},
+   {"name": "l2.own", "covers": ["l2.own"], "scope": "device", "unit": "bytes", "situated_by": ["clock"]},
+   {"name": "l2.shared", "covers": ["l2.shared"], "scope": "device", "unit": "bytes", "keyed_by": ["footprint"], "situated_by": ["clock"], "doc": "a row a footprint: the bytes every CTA reads from, `footprint`"},
    {"name": "shared.read", "covers": ["shared.read"], "scope": "sm", "unit": "bytes"},
    {"name": "shared.write", "covers": ["shared.write"], "scope": "sm", "unit": "bytes"},
    {"name": "shared", "covers": ["shared.read", "shared.write"], "scope": "sm", "unit": "bytes"},
@@ -47,6 +47,7 @@
    {"name": "issue", "covers": ["issue"], "scope": "sm", "unit": "warp instructions", "keyed_by": ["class"], "doc": "`issue` prices every warp instruction (the MMAs too) at the FRONT END'S CAP: the most warp instructions an SM issues a cycle when two pipes share the work (its probe, FFMA and LOP3 interleaved: about one a sub-core); `issue.<class>` one instruction class alone, spelled as a static manifest's `class/<name>`, one pipe's rate (`issue.float`, the FFMA; the others their fastest kind's, `issue.kind`): a class with a row of its own is priced by it and the whole count by the cap, the larger binding"}
   ],
   "situations": [
+   {"name": "clock", "type": "clock", "doc": "the SM clock the launches ran at (a point's `clock_ghz`): a stream situated by it moves with the clock in its native unit and is recorded at every locked clock (the device's streams: HBM's and the L2's, on clocks of their own, their rate a nanosecond rising with the SM's until the memory binds); a stream it does not situate holds one rate in its native unit at every clock (the SM's own: shared memory, the tensor pipe, the issue, within 1% across the H100's 8 locks) and is recorded once"},
    {"name": "warpgroups", "type": "count", "doc": "the warpgroups of an SM issuing the instruction at once, a warpgroup 4 warps (a warp-level MMA's warps over 4)"},
    {"name": "chain", "type": "flag", "doc": "whether each warp's (each warpgroup's) steps form a dependent chain, each into the accumulator the one before it wrote (true), or are independent, as many in flight as the probe swept (false)"},
    {"name": "a_registers", "type": "flag", "doc": "whether the MMA's A operand comes from registers (true: a warp-level MMA's fragments, a warpgroup MMA's register-A form) or from shared memory (false: a warpgroup MMA's descriptor), the operand source of the instruction a kernel issues"},

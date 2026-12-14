@@ -118,13 +118,14 @@ warpline_check(
     visibility = ["//:__subpackages__"],
 )
 
-#: sm_100a's: the generic primitives plus the tcgen05 and tensor-memory ones
+#: sm_100a's: the generic primitives plus the tcgen05 and tensor-memory ones and the diagnostics' kernels, sm_100a's own declarations
+#: first (the first declaration of a rule whose kernel matches gives its allowance: a diagnostic's stamps over the generic span's)
 warpline_check(
     name = "sm100a_check",
     binary = ":sm100a_kernels.cubin",
     declarations = [
-        "//probes/common:declarations.json",
         "//probes/common:sm_100a.declarations.json",
+        "//probes/common:declarations.json",
     ],
     lines = ":sm100a_kernels.lines",
     toolkit = "@cuda_tools//:toolkit",

@@ -47,7 +47,7 @@ from warpline import facts
 
 
 #: THE PROBE'S OWN FILES: what measures (the primitives, the descriptors and their build), not this writer
-PROBE_FILES = ("probes/common", "probes/sm90a.cu", "probes/sm80.cu", "probes/BUILD.bazel")
+PROBE_FILES = ("probes/common", "probes/sm100a.cu", "probes/sm90a.cu", "probes/sm80.cu", "probes/BUILD.bazel")
 
 
 def probe_commit(checkout: Path) -> str:
@@ -81,6 +81,17 @@ KEEP = ("stream", "cost", "measure", "footprint", "shape", "dtype", "op", "rows"
 #: THE SITUATION a recording's row states past the clock (the schema's `situations`: a tensor row's warpgroups issuing at
 #: once and whether its steps form a chain): a probe writes a row a situation, the card a row its points in each
 SITUATION = tuple(facts.SCHEMA.situations)
+
+
+def clocked_facts() -> list[str]:
+    """THE FACTS THE SM CLOCK MOVES: the streams the schema situates by the clock (`Stream.clocked`: HBM's and the L2's), the
+    facts a recording at each lock below the highest measures; every other row, cost, measure and fact is the highest lock's."""
+    return [name for name, stream in facts.SCHEMA.streams.items() if stream.clocked]
+
+
+def _clocked(r: dict) -> bool:
+    stream = "issue" if r["stream"].startswith("issue.") else r["stream"]
+    return stream in facts.SCHEMA.streams and facts.SCHEMA.streams[stream].clocked
 
 
 def _facts(r: dict) -> dict:
@@ -255,7 +266,9 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     situation whose points' rates are all equal is one rate of no clock, and a row of one such and no situation that `rate`.
     The costs, facts and source are the highest lock's recording's; a row another recording lacks is refused (they are one
     probe's), and so is one recording given twice. One recording is its rates, each row a situation's best rate (no clock
-    to say)."""
+    to say). A row of a stream the SM clock does not move (`_clocked`: its `situated_by` names no `clock`) that only the highest
+    lock recorded (the locks below it measured the clocked facts alone, `clocked_facts`) is one rate of no clock in each
+    situation; one every lock recorded (the H100's recordings, every fact at every lock) is its points as any row's."""
     tables = sorted(tables, key=lambda t: t.get("locked_mhz") or 0)
     locks = [t.get("locked_mhz") for t in tables]
     home = tables[-1]
@@ -285,6 +298,13 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     others = [{(_ident(r), tuple(sorted(_where(r).items()))): r for r in t.get("rows", [])} for t in tables]
     for r in home.get("rows", []):
         where = _where(r)
+        key = (_ident(r), tuple(sorted(where.items())))
+        if not _clocked(r) and all(key not in by for by, t in zip(others, tables) if t is not home):
+            #: A CLOCK-INDEPENDENT ROW RECORDED ONCE (its stream's `situated_by` names no `clock`, and only the highest lock
+            #: measured it, `clocked_facts`): one rate of no clock in its situation
+            first.setdefault(_ident(r), r)
+            points.setdefault(_ident(r), []).append({**where, "rate": _in_time(r)["rate"]})
+            continue
         clocked = []
         for t, by in zip(tables, others):
             o = by.get((_ident(r), tuple(sorted(where.items()))))
@@ -305,7 +325,7 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     base["about"] = (f"{home.get('about', '').split(':')[0]} at {home.get('source', {}).get('probe', '?')[:12]}, recorded at {len(tables)} locked SM "
                      f"clocks ({', '.join(map(str, locks))} MHz): a row a list of points (each its situation: the SM clock "
                      f"its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), "
-                     f"the costs the {home['locked_mhz']} MHz recording's"
+                     f"the rows of the streams the SM clock does not move, the costs and the measures the {home['locked_mhz']} MHz recording's"
                      + (f"; built from the recording {recording}" if recording else ""))
     return base
 
@@ -504,6 +524,9 @@ def main(argv=None) -> int:
                                                           "clock disagreements) and write nothing")
     ap.add_argument("--legacy", action="store_true", help="the recordings are of a probe before situations (`LEGACY`): read "
                                                           "as it ran them (`legacy`), their probe commit kept")
+    ap.add_argument("--clocked-only", action="store_true", help="with --probe-bin: measure only the facts whose streams the SM clock "
+                                                                "moves (the schema's `situated_by` names `clock`: `clocked_facts`), "
+                                                                "a recording at a lock below its highest")
     ap.add_argument("--ncu", help="Nsight Compute's `ncu` (with --probe-bin): the probe run again under it with "
                                   "WARPLINE_PROBE_COUNTERS=1, one scattered-read launch a (read size, grain), its DRAM bytes "
                                   f"({DRAM_METRIC}) written into each `hbm.scatter` measure as `dram_bytes_per_read`")
@@ -529,7 +552,8 @@ def main(argv=None) -> int:
         out = here / a.out if a.out else Path(tmp)
         out.mkdir(parents=True, exist_ok=True)
         probe = Path(a.probe_bin) if Path(a.probe_bin).exists() else here / a.probe_bin
-        subprocess.run([str(probe.resolve()), str(out / "rates.json"), commit], check=True)
+        only = [f"--facts={','.join(clocked_facts())}"] if a.clocked_only else []
+        subprocess.run([str(probe.resolve()), str(out / "rates.json"), commit, *only], check=True)
         table = json.loads((out / "rates.json").read_text())
         facts.rates_from(table)
         if a.ncu:

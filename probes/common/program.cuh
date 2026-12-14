@@ -3,7 +3,9 @@
 // the descriptor's order by its primitives, and writes the card's table, `warpline-rates/1`: every row and cost whose check
 // is exact, and the facts the card states of itself (`facts`, each with what measured it).
 //
-//   <arch>.bin rates.json COMMIT   # every row and cost; one whose check fails is not written and the program exits 1
+//   <arch>.bin rates.json COMMIT                 # every row and cost; one whose check fails is not written and the program exits 1
+//   <arch>.bin rates.json COMMIT --facts=A,B,...  # the facts named alone (a card's recording at a lock below its highest: the
+//                                                 # facts whose streams the SM clock moves, docs/specs/floor/floor.md#the-probes)
 //
 // COMMIT is the probe's: the warpline commit this program was built from (a consumer's pin of warpline), written as the
 // table's `source` with the card's name (`{"kind": "measured", "card": ..., "probe": COMMIT}`, docs/specs/floor/floor.md#the-rates).
@@ -157,10 +159,17 @@ inline int write_table(const char* path, const Device& d, const std::string& com
 template <const auto& D>
 int run(int argc, char** argv, Program program) {
   static_assert(Unanswered<unanswered(D)>::none);
-  if (argc != 3 || !argv[2][0]) {
-    std::fprintf(stderr, "usage: %s OUT.json COMMIT (the warpline commit this probe was built from)\n", argv[0]);
+  const std::string only = argc == 4 && std::strncmp(argv[3], "--facts=", 8) == 0 ? std::string(argv[3] + 8) : std::string();
+  if ((argc != 3 && only.empty()) || !argv[2][0]) {
+    std::fprintf(stderr, "usage: %s OUT.json COMMIT [--facts=A,B,...] (COMMIT the warpline commit this probe was built from)\n", argv[0]);
     return 2;
   }
+  //: whether a fact is measured: every fact, or the ones `--facts=` names
+  const auto chosen = [&](std::string_view fact) {
+    if (only.empty()) return true;
+    const std::string list = "," + only + ",";
+    return list.find("," + std::string(fact) + ",") != std::string::npos;
+  };
   const std::string commit = argv[2], file(program.file);
   Device d;
   CK(cudaGetDeviceProperties(&d.prop, 0));
@@ -191,6 +200,7 @@ int run(int argc, char** argv, Program program) {
     return 0;
   }
   for (const Answer& a : D) {
+    if (!chosen(a.fact)) continue;
     if (!a.count)
       std::printf("not measurable here: %.*s: %.*s\n", static_cast<int>(a.fact.size()), a.fact.data(),
                   static_cast<int>(a.why.size()), a.why.data());

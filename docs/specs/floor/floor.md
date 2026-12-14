@@ -769,7 +769,15 @@ environment of fsla-devtools', `@warpline_env`, routed to the machine whose sand
 STORED sample's `h100_*` and CITES IT
 (`record_card.recording_cited`: its `about` names the label, the run and the sample's path in the store, as fsla cites a record); the 2026-12-02 recordings are
 backfilled samples of that label. `//probes/record:b200` is the B200's the same way (the probe `sm100a`, `sm_100a`,
-900 to 1950 MHz, with `b200.sample` and `b200.store`), which a machine whose router serves no `sm_100a` platform refuses.
+900 to 1950 MHz, with `b200.sample` and `b200.store`), which a machine whose router serves no `sm_100a` platform refuses, with
+one difference: EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
+clock moves its rate in its native unit (its `situated_by` names `clock`: [the rates](../facts/hardware-facts.md#the-rates)):
+HBM's and the L2's do, the SM's own streams do not (within 1% across the H100's 8 locks). Its 1950 MHz lock runs every fact; each
+lock below it runs the clocked streams' facts alone (`record_card --clocked-only`, the probe's `--facts=`), so a
+clock-independent row, every cost and every measure is measured once, at the highest lock, and nothing re-measures it; the
+writer takes such a row as one rate of no clock (`merged`), and a clocked row's points from every lock, refusing a lock that
+lacks one. The H100's recording runs every fact at every lock, as its card was written. The B200's locks run on one box behind
+its DIAGNOSTICS ([the diagnostics](../probes/diagnostics.md)), the box affinity `b200` theirs and the locks'.
 
 `--legacy` writes the card from recordings of the probe before situations (`record_card.LEGACY`, e6b937d: the H100's
 shipped card), each read as that probe ran it (`record_card.legacy`), their commit kept as the card's source.
@@ -839,3 +847,7 @@ Blake (2026-12-08), on the run's floor: "in theory you could remove the static f
 Blake (2026-12-08), asked whether to apply the fix of the run's floor -- an asynchronous copy's landing priced as shared-port
 bytes on the launch and the regions alike, its data-stage wavefronts a figure; the regions summing to the launch; the launch's
 issue the hardware's count, its classes held under it: "Yes".
+
+Blake (2026-12-13), on the B200's recording: "I thought we would only vary facts by the environment that actually impact them" /
+"Yes, we should fix it before wasting money"; and "And I don't want that periodic thing": a clock-independent row runs once, at
+one lock, and nothing re-measures it at another.

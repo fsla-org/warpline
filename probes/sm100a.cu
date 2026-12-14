@@ -3,6 +3,17 @@
 // program (`probes/common/program.cuh`) refuses to compile where a fact is left unanswered, and writes the card's table:
 //
 //   sm100a.bin rates.json COMMIT
+//
+// and THE DIAGNOSTICS of the card (`sm100a_cases`, docs/specs/probes/diagnostics.md), each a case of its own identifier, written apart
+// from the card's table (`probes/common/diagnose.cuh`):
+//
+//   sm100a.bin --cases cases.json
+//   sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...
+#include "common/diag_tensor.cuh"
+#include "common/diag_moves.cuh"
+#include "common/diag_supply.cuh"
+#include "common/diag_tmem.cuh"
+#include "common/diagnose.cuh"
 #include "common/program.cuh"
 
 namespace {
@@ -73,6 +84,188 @@ constexpr Answer kSm100a[] = {
     {"handoff", handoffs()},
 };
 
+std::string num(long long v) { return std::to_string(v); }
+
+std::string bf16_params(int m, int n, int depth, const std::string& mode, const char* a) {
+  return "\"m\": " + num(m) + ", \"n\": " + num(n) + ", \"depth\": " + num(depth) + ", \"mode\": \"" + mode + "\", \"a\": \"" + a +
+         "\", \"dtype\": \"bf16.f32\"";
+}
+
+//: THE DIAGNOSTIC CASES (docs/specs/probes/diagnostics.md), each group's core cases first: group 1 (the tensor step's shapes,
+//: lane placements and bursts), 2 (tensor memory's transfers and their overlap with the step), 3 (the unsigned integer Gram and
+//: its mix with bf16), 4 (hand-offs, matrix moves, instruction issue), 5 (contention and supply). A shape the PTX ISA does not
+//: allow (kind::f16 with A in tensor memory at M128 takes N a multiple of 16, 16 to 256) is listed unsupported and its nearest
+//: legal shape is run beside it
+std::vector<DiagCase> sm100a_cases() {
+  std::vector<DiagCase> v;
+  const char* modes[] = {"fixed", "columns", "halves"};
+  const auto tier_of = [](int depth) { return depth == 8 ? Tier::core : Tier::sweep; };
+  const auto illegal = [&](const std::string& id, int group, Tier tier, DiagRun run, std::initializer_list<long long> p,
+                           const std::string& params, const std::string& instead) {
+    v.push_back(diag_case(id, group, tier, run, p, params,
+                          "unsupported: kind::f16 with A in tensor memory at M128 takes N a multiple of 16 (16 to 256); " + instead +
+                              " is run beside it",
+                          0, false));
+  };
+  // ---- group 1: M64 placements against M128 (N40, N64, N72; A in tensor memory), 8 steps a commit group first, then 4, 16, 32
+  for (int depth : {8, 4, 16, 32})
+    for (int n : {40, 64, 72}) {
+      for (int mode : {kFixed, kColumns, kHalves})
+        v.push_back(diag_case("g1.m64." + std::string(modes[mode]) + ".n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case,
+                              {mode, 64, n, depth, 1, kF16}, bf16_params(64, n, depth, modes[mode], "tmem"),
+                              "m64n" + num(n) + "k16 kind::f16, A in tensor memory, " + modes[mode] + ": 16384 steps, the cycles a step",
+                              0.5));
+      const int full = n % 16 == 0 ? n : n + 8;
+      if (full != n)
+        illegal("g1.m128.full.n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case, {kFixed, 128, n, depth, 1, kF16},
+                bf16_params(128, n, depth, "full", "tmem"), "g1.m128.full.n" + num(full) + ".d" + num(depth));
+      v.push_back(diag_case("g1.m128.full.n" + num(full) + ".d" + num(depth), 1, tier_of(depth), seq_case,
+                            {kFixed, 128, full, depth, 1, kF16}, bf16_params(128, full, depth, "full", "tmem"),
+                            "m128n" + num(full) + "k16 kind::f16, A in tensor memory, one A and D: 16384 steps" +
+                                (full != n ? ", the nearest legal width above N" + num(n) : std::string()),
+                            0.5));
+    }
+  // the producer's and the denominator's narrow shapes, M128: SS at N16, N32 (beside the card's N64 to N256), TS at N16, N32
+  for (int depth : {8, 4, 16})
+    for (int n : {16, 32}) {
+      v.push_back(diag_case("g1.m128.ss.n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case, {kFixed, 128, n, depth, 0, kF16},
+                            bf16_params(128, n, depth, "full", "smem"),
+                            "m128n" + num(n) + "k16 kind::f16, A and B shared tiles: 16384 steps", 0.5));
+      v.push_back(diag_case("g1.m128.ts.n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case, {kFixed, 128, n, depth, 1, kF16},
+                            bf16_params(128, n, depth, "narrow", "tmem"),
+                            "m128n" + num(n) + "k16 kind::f16, A in tensor memory: 16384 steps" +
+                                (n == 16 ? std::string(", the nearest legal width to the denominator's N8") : std::string()),
+                            0.5));
+    }
+  illegal("g1.m128.ts.n8.d8", 1, Tier::core, seq_case, {kFixed, 128, 8, 8, 1, kF16}, bf16_params(128, 8, 8, "narrow", "tmem"),
+          "g1.m128.ts.n16.d8");
+  // short bursts at N72 (M128: N80), issue through completion, a commit and its wait a burst
+  for (int burst : {1, 2, 4, 8, 0}) {
+    v.push_back(diag_case("g1.burst.m64.n72.b" + num(burst), 1, Tier::core, burst_case, {64, 72, burst, 1, kF16, 2048, 0, 0},
+                          "\"m\": 64, \"n\": 72, \"burst\": " + num(burst) + ", \"a\": \"tmem\", \"dtype\": \"bf16.f32\"",
+                          burst ? "m64n72k16 TS: 2048 bursts of " + num(burst) + " steps, each committed and waited for"
+                                : std::string("the commit and its wait alone (no step): the empty burst"),
+                          0.5));
+    v.push_back(diag_case("g1.burst.m128.n80.b" + num(burst), 1, Tier::core, burst_case, {128, 80, burst, 1, kF16, 2048, 0, 0},
+                          "\"m\": 128, \"n\": 80, \"burst\": " + num(burst) + ", \"a\": \"tmem\", \"dtype\": \"bf16.f32\"",
+                          "m128n80k16 TS (the nearest legal width above N72): 2048 bursts of " + num(burst) + " steps", 0.5));
+  }
+  illegal("g1.burst.m128.n72.b8", 1, Tier::core, burst_case, {128, 72, 8, 1, kF16, 2048, 0, 0},
+          "\"m\": 128, \"n\": 72, \"burst\": 8, \"a\": \"tmem\", \"dtype\": \"bf16.f32\"", "g1.burst.m128.n80.b*");
+  // active output rows by the disable-output-lane mask: M64 N72 TS, the same steps, D onto a sentinel
+  for (int depth : {8, 16})
+    for (int rows : {64, 32, 16})
+      v.push_back(diag_case("g1.mask.m64.n72.rows" + num(rows) + ".d" + num(depth), 1, tier_of(depth), seq_case,
+                            {kFixed, 64, 72, depth, 1, kF16, rows}, bf16_params(64, 72, depth, "fixed", "tmem") + ", \"rows\": " + num(rows),
+                            "m64n72k16 TS, " + num(rows) + " rows enabled by the mask (the low halves of the first " + num(rows / 16) +
+                                " lane quarters), every other lane's bit set; D accumulates onto -1",
+                            0.5));
+  // ---- group 2: register <-> tensor memory transfers, 4 warps then 16
+  for (int warps : {4, 16})
+    for (int batch : {8, 4, 16}) {
+      const Tier t = batch == 8 ? Tier::core : Tier::sweep;
+      const std::string w = ", \"warps\": " + num(warps) + ", \"batch\": " + num(batch);
+      v.push_back(diag_case("g2.st.16x256b.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kSt16, batch, warps},
+                            "\"op\": \"tcgen05.st\", \"shape\": \"16x256b.x1\"" + w, "16x256b.x1 stores, 512 bytes an instruction", 0.6));
+      v.push_back(diag_case("g2.ld.16x256b.dep.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kLd16Dep, batch, warps},
+                            "\"op\": \"tcgen05.ld\", \"shape\": \"16x256b.x1\", \"dependent\": true" + w,
+                            "16x256b.x1 loads, each address dependent on the sum so far: dependency-limited", 0.6));
+      v.push_back(diag_case("g2.ld.16x256b.ind.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kLd16Ind, batch, warps},
+                            "\"op\": \"tcgen05.ld\", \"shape\": \"16x256b.x1\", \"dependent\": false" + w,
+                            "16x256b.x1 independent burst, one wait: sustained transfer", 0.6));
+      if (batch != 16)
+        v.push_back(diag_case("g2.ld.32x32b.x8.ind.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kLd32Ind, batch, warps},
+                              "\"op\": \"tcgen05.ld\", \"shape\": \"32x32b.x8\", \"dependent\": false" + w,
+                              "32x32b.x8 independent burst (the 32-lane control), one wait", 0.6));
+    }
+  // the overlap of the step (M64 N72 TS) with stores and loads, calibrated; the dependent hand-off at 1 and 2 stages
+  v.push_back(diag_case("g2.overlap.mma_st_ld", 2, Tier::core, overlap_case<true>, {7, 64, 72},
+                        "\"roles\": \"mma+stores+loads\", \"m\": 64, \"n\": 72, \"a\": \"tmem\"",
+                        "M64 N72 TS issuer, 4 store warps, 4 load warps: each alone (calibrated), every pair and all three", 4));
+  for (int stages : {1, 2})
+    v.push_back(diag_case("g2.handoff.stages" + num(stages), 2, Tier::core, handoff_case, {stages}, "\"stages\": " + num(stages),
+                          "a producer's A store, the step, a consumer's read of D: a transaction's cycles", 0.5));
+  // ---- group 3: u8 x u8 -> s32 K32, SS, M64 and M128 at N64 and N128; the eight-step Gram; the mix; the relay
+  for (int depth : {8, 4, 16})
+    for (int m : {64, 128})
+      for (int n : {64, 128})
+        v.push_back(diag_case("g3.u8.m" + num(m) + ".n" + num(n) + ".ss.d" + num(depth), 3, tier_of(depth), seq_case,
+                              {kFixed, m, n, depth, 0, kI8},
+                              "\"m\": " + num(m) + ", \"n\": " + num(n) + ", \"depth\": " + num(depth) + ", \"a\": \"smem\", \"dtype\": \"u8.s32\", \"k\": 32",
+                              "kind::i8 u8 x u8 -> s32, A bytes 129 and 255 alternating, B 1: 16384 steps", 0.5));
+  for (int depth : {8, 4, 16})
+    v.push_back(diag_case("g3.u8.m128.n64.ts.d" + num(depth), 3, Tier::optional, seq_case, {kFixed, 128, 64, depth, 1, kI8},
+                          "\"m\": 128, \"n\": 64, \"depth\": " + num(depth) + ", \"a\": \"tmem\", \"dtype\": \"u8.s32\", \"k\": 32",
+                          "kind::i8 with A in tensor memory (the reader operand reused)", 0.5));
+  for (int m : {64, 128})
+    for (int n : {64, 128})
+      v.push_back(diag_case("g3.u8.gram8.m" + num(m) + ".n" + num(n), 3, Tier::core, burst_case, {m, n, 8, 0, kI8, 2048, 2, 1},
+                            "\"m\": " + num(m) + ", \"n\": " + num(n) + ", \"burst\": 8, \"a\": \"smem\", \"dtype\": \"u8.s32\", \"k\": 32",
+                            "the eight-step sequence (256 digits), a fresh Gram each burst: issue through completion", 0.5));
+  v.push_back(diag_case("g3.u8.gram255", 3, Tier::core, burst_case, {128, 64, 8, 0, kI8, 1, 3, 1},
+                        "\"m\": 128, \"n\": 64, \"burst\": 8, \"dtype\": \"u8.s32\", \"bytes\": 255",
+                        "one 256-digit Gram of all-255 bytes: every word 16,646,400", 0.3));
+  const char* orders[] = {"interleaved", "blocks", "i8_alone", "f16_alone"};
+  for (int order : {0, 1, 2, 3})
+    for (int block : order == 1 ? std::initializer_list<int>{3, 24} : std::initializer_list<int>{0}) {
+      const std::string name = std::string(orders[order]) + (order == 1 ? num(block) : std::string());
+      v.push_back(diag_case("g3.mixed." + name, 3, Tier::core, mixed_case, {order, block, 128, 80},
+                            "\"schedule\": \"" + name + "\", \"i8\": \"m128n64k32 SS\", \"f16\": \"m128n80k16 TS\"",
+                            "kind::i8 and kind::f16 in commit groups of 12 steps, " + name, 0.5));
+    }
+  illegal("g3.mixed.f16n72", 3, Tier::core, mixed_case, {0, 0, 128, 72}, "\"schedule\": \"interleaved\", \"f16\": \"m128n72k16 TS\"",
+          "g3.mixed.* at m128n80k16");
+  for (int f : {1, 2})
+    v.push_back(diag_case("g3.relay.f" + num(f), 3, Tier::core, relay_case, {f}, "\"fragments\": " + num(f),
+                          "s32 fragment -> f32 -> x0.5 -> bf16 pairs -> tensor memory, " + num(f) + " in flight", 0.4));
+  // ---- group 4: hand-offs, matrix moves, issue
+  for (int partner : {1, 4})
+    v.push_back(diag_case("g4.pingpong.w0w" + num(partner), 4, Tier::core, pingpong_case, {partner}, "\"warps\": \"0/" + num(partner) + "\"",
+                          "two warps' round trip through shared memory and two mbarriers", 0.4));
+  const char* moves[] = {"ldmatrix.m16n16.x1.trans.b8", "ldmatrix.m8n8.x2.b16", "stmatrix.m8n8.x2.b16"};
+  for (int op : {kLdm16Trans, kLdm8x2, kStm8x2})
+    v.push_back(diag_case(std::string("g4.move.") + moves[op], 4, Tier::core, matmove_case, {op}, std::string("\"op\": \"") + moves[op] + "\"",
+                          "4 warps, 256 labelled bytes an instruction, 8 a trip", 0.4));
+  for (int op = kPrmt; op <= kRsqrt; ++op) {
+    v.push_back(diag_case(std::string("g4.issue.") + kIssueNames[op] + ".latency", 4, Tier::core, issue_case, {op, 1, 1},
+                          std::string("\"op\": \"") + kIssueNames[op] + "\", \"warps\": 1, \"chains\": 1", kIssueSass[op], 0.3));
+    v.push_back(diag_case(std::string("g4.issue.") + kIssueNames[op] + ".throughput", 4, Tier::core, issue_case, {op, 16, 8},
+                          std::string("\"op\": \"") + kIssueNames[op] + "\", \"warps\": 16, \"chains\": 8", kIssueSass[op], 0.3));
+  }
+  // ---- group 5: the drain's reductions, the warmed gather, contiguous tiles, the producer's overlap
+  for (int rotated : {0, 1})
+    for (int extra : {0, 1, 2}) {
+      const std::string name = std::string(rotated ? "rotated" : "in_phase") + (extra == 1 ? ".denominator" : extra == 2 ? ".beside_mma" : "");
+      v.push_back(diag_case("g5.red." + name, 5, extra ? Tier::sweep : Tier::core, red_case, {rotated, extra == 1, extra == 2},
+                            "\"rows\": 1024, \"channels\": 64, \"op\": \"red.global.add.v2.f32\", \"drain_warps\": 4, \"start\": \"" +
+                                std::string(rotated ? "rotated" : "in_phase") + "\", \"denominator\": " + (extra == 1 ? "true" : "false") +
+                                ", \"beside_mma\": " + (extra == 2 ? "true" : "false"),
+                            "every CTA the same 1,024 rows a pass, " + std::string(rotated ? "from its own start" : "from row 0"), 0.4));
+    }
+  for (int row : {128, 64})
+    for (int path : {0, 1})
+      v.push_back(diag_case(std::string("g5.gather.") + (path ? "cp_async" : "gather4") + ".row" + num(row), 5, row == 128 ? Tier::core : Tier::sweep,
+                            gather_case, {path, row}, std::string("\"path\": \"") + (path ? "cp.async.cg.16" : "tile::gather4") +
+                                "\", \"row_bytes\": " + num(row) + ", \"slot_rows\": 64, \"slots_in_flight\": 2, \"table_bytes\": 16777216",
+                            "irregular rows of a warmed 16 MiB table into 64-row slots, two in flight, a consumer warp", 0.5));
+  for (int bytes : {8192, 16384})
+    for (int stages : {1, 2})
+      v.push_back(diag_case("g5.tile." + num(bytes / 1024) + "k.s" + num(stages), 5, Tier::core, tile_case, {bytes, stages},
+                            "\"tile_bytes\": " + num(bytes) + ", \"stages\": " + num(stages),
+                            "contiguous 2D tiles of the 1 GiB table by tile-mode TMA, a consumer warp", 0.5));
+  v.push_back(diag_case("g5.overlap.mma_math", 5, Tier::core, overlap_case<false>, {9, 128, 128},
+                        "\"roles\": \"mma+math\", \"m\": 128, \"n\": 128, \"a\": \"smem\"",
+                        "M128 N128 SS projection beside 4 warps of f32 multiply-adds, a warp reduction, rcp and rsqrt", 3));
+  v.push_back(diag_case("g5.overlap.mma_math_drain", 5, Tier::sweep, overlap_case<false>, {13, 128, 128},
+                        "\"roles\": \"mma+loads+math\", \"m\": 128, \"n\": 128, \"a\": \"smem\"",
+                        "the same with 4 warps draining an independent completed tile from tensor memory", 6));
+  return v;
+}
+
 }  // namespace
 
-int main(int argc, char** argv) { return probes::run<kSm100a>(argc, argv, {"probes/sm100a.cu", 10, 0}); }
+int main(int argc, char** argv) {
+  if (argc > 1 && std::string(argv[1]).rfind("--", 0) == 0)
+    return probes::diagnose(argc, argv, sm100a_cases(), "probes/sm100a.cu", 10, 0);
+  return probes::run<kSm100a>(argc, argv, {"probes/sm100a.cu", 10, 0});
+}

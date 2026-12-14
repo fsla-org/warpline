@@ -9,7 +9,8 @@ part each lock's table is) and the parts `<directory>/rates.json`, unchanged. Th
 measures (the probe's file, the card, the locks); its provenance names the checkout and the commit the probe ran at (the tables' own
 `source.probe`: one commit, not `-dirty`), so the store refuses nothing a timing needs. The store step stores it at its label
 (`records/<workspace>/<package>/<target>/<run>.json`, its folder `<run>/` the parts), where `record_card --from` reads it
-back (`<run>/h100_*`) and cites it. Standard library alone; the store step is fsla-devtools' (`store_samples`,
+back (`<run>/h100_*`) and cites it. `--diagnostics` lays out a card's diagnostics' directories the same way (`build_diagnostics`:
+each directory's case files, manifest and summary its parts). Standard library alone; the store step is fsla-devtools' (`store_samples`,
 `//probes/record:h100.store`), run in the graph on warpline's environment of fsla-devtools'.
 """
 from __future__ import annotations
@@ -63,14 +64,58 @@ def build(label: str, recordings: list[Path], out: Path, extra: dict | None = No
     return out
 
 
+def build_diagnostics(label: str, recordings: list[Path], out: Path, run: str | None = None) -> Path:
+    """The sample directory `out` of a card's diagnostics' directories (`probe_diagnostics`'s: each its case files, its
+    manifest and its summary `diagnostics.json`): the output `recording.json` (the label, the card, the commit, the lock, each
+    directory's summary) and every file of each directory a part, unchanged."""
+    summaries = {where.name: json.loads((where / "diagnostics.json").read_text()) for where in recordings}
+    if not summaries:
+        raise SystemExit("sample: no diagnostics given")
+    commits = {s.get("commit", "") for s in summaries.values()}
+    if len(commits) != 1 or "" in commits:
+        raise SystemExit(f"sample: the diagnostics name probe commits {sorted(commits)}, not one")
+    commit = commits.pop()
+    if commit.endswith("-dirty"):
+        raise SystemExit(f"sample: the diagnostics were made by a dirty tree ({commit}): a stored number names a commit")
+    cards = {s.get("card") for s in summaries.values()} - {None}
+    if len(cards) > 1:
+        raise SystemExit(f"sample: the diagnostics are of cards {sorted(cards)}, not one")
+    card = cards.pop() if cards else None
+    parts = []
+    out.mkdir(parents=True, exist_ok=True)
+    for where in sorted(recordings, key=lambda w: w.name):
+        (out / where.name).mkdir(exist_ok=True)
+        for f in sorted(where.iterdir()):
+            if f.is_file():
+                (out / where.name / f.name).write_bytes(f.read_bytes())
+                parts.append(f"{where.name}/{f.name}")
+    first = next(iter(summaries.values()))
+    (out / OUTPUT).write_text(json.dumps(
+        {"format": "warpline-diagnostics-recording/1", "label": label, "card": card, "probe": first.get("program"), "commit": commit,
+         "summaries": {name: {k: v for k, v in s.items() if k != "states"} for name, s in sorted(summaries.items())}},
+        indent=1, sort_keys=True) + "\n")
+    semantics = {"measures": "a card's diagnostic cases by the probe at one locked SM clock", "probe": first.get("program"),
+                 "card": card, "locked_mhz": sorted({s.get("locked_mhz") for s in summaries.values()} - {None})}
+    provenance = {"checkouts": {"warpline": {"checkout": "warpline", "branch": None, "git_sha": commit, "diff_sha256": None}},
+                  "device": card, "inputs": {}}
+    (out / SAMPLE).write_text(json.dumps(
+        {"label": label, "semantics": semantics, "provenance": provenance, "run": run, "output": OUTPUT, "error": None,
+         "parts": parts, "extra": {}, "timing": True, "unless_stored": False}, indent=1, sort_keys=True) + "\n")
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="sample", description=__doc__.split("\n\n")[0])
     ap.add_argument("--label", required=True, help="the label the sample is stored at (`@warpline//probes/record:h100`)")
     ap.add_argument("--out", required=True, type=Path, help="the sample directory to write")
     ap.add_argument("--run", help="the run's name (`<YYYYMMDDTHHMMSSZ>-<token>`), where the recording was made before it was stored")
     ap.add_argument("--extra", help="JSON the sample keeps as given (a backfilled sample's `backfilled` and `utc`)")
+    ap.add_argument("--diagnostics", action="store_true", help="the directories are a card's diagnostics' (`build_diagnostics`)")
     ap.add_argument("recordings", nargs="+", type=Path, help="the recording's directories, one a locked clock")
     a = ap.parse_args(argv)
+    if a.diagnostics:
+        print(f"wrote {build_diagnostics(a.label, a.recordings, a.out, a.run)}")
+        return 0
     print(f"wrote {build(a.label, a.recordings, a.out, json.loads(a.extra) if a.extra else None, a.run)}")
     return 0
 

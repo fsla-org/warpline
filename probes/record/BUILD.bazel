@@ -7,7 +7,7 @@ load("@fsla_devtools//bazel:defs.bzl", "store_samples")
 load("@rules_python//python:defs.bzl", "py_binary")
 load("@warpline_env//:flags.bzl", "VENV")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//bazel/private:recording.bzl", "probe_recording_sample", "probe_recordings")
+load("//bazel/private:recording.bzl", "probe_diagnostics", "probe_recording_sample", "probe_recordings")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
 #: THE WRITER: `--from` recordings' directories into the checkout's card (several locked clocks': its points); on a machine with the
@@ -16,12 +16,22 @@ py_binary(
     name = "card",
     srcs = ["record_card.py"],
     data = [
+        "//probes:sm100a",
         "//probes:sm80",
         "//probes:sm90a",
     ],
     main = "record_card.py",
     visibility = ["//:__subpackages__"],
     deps = ["//warpline/facts"],
+)
+
+#: THE DIAGNOSTICS' RUNNER (`diagnose.py`, docs/specs/probes/diagnostics.md): a card's diagnostic cases on the card, their pass or their run,
+#: and `--read` the tables of a result's directories (`bazel run //probes/record:diagnose -- --read DIR ...`)
+py_binary(
+    name = "diagnose",
+    srcs = ["diagnose.py"],
+    main = "diagnose.py",
+    visibility = ["//:__subpackages__"],
 )
 
 #: THE RECORDING AS A SAMPLE OF THE RESULTS STORE (`h100.sample` below): the recordings' directories laid out as the store step's sample
@@ -71,6 +81,28 @@ warpline_py_test(
         "//warpline:shared",
         "//warpline/facts",
     ],
+)
+
+#: THE DIAGNOSTICS BEFORE A CARD, no GPU: sm_100a's case manifest, the runner rehearsed on a stand-in probe, the reader on its fixture
+warpline_py_test(
+    name = "test_diagnose",
+    size = "medium",
+    srcs = [
+        "diagnose.py",
+        "sample.py",
+        "test_diagnose.py",
+    ],
+    args = [
+        "$(rootpath //probes:sm100a)",
+        "$(rootpath //probes/record/fixtures:diagnostics.jsonl)",
+    ],
+    data = [
+        "//probes:sm100a",
+        "//probes/record/fixtures:diagnostics.jsonl",
+    ],
+    imports = ["."],
+    main = "test_diagnose.py",
+    tier = "unit",
 )
 
 #: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (the card to
@@ -125,11 +157,78 @@ store_samples(
     venv = VENV,
 )
 
-#: THE B200's RECORDING AT ITS CLOCKS: as the H100's, the probe sm_100a's on a card of compute capability 10.0 the router places
-#: (the card to itself, its SM clock locked), 900 to 1950 MHz 150 MHz apart: `bazel build --gpu_work //probes/record:b200
-#: --define=probe_commit=$(git rev-parse HEAD)`, its sample `b200.sample` and its store `b200.store` as the H100's
+#: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on), in its
+#: order: the diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz), then the diagnostics
+#: (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass lost
+#: not run again), then the card's recording (`b200`), each lock behind the diagnostics; the samples and stores as the H100's:
+#:     bazel build --gpu_work //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+probe_diagnostics(
+    name = "b200_check",
+    affinity = "b200",
+    clock_mhz = 1500,
+    needs = [
+        "sm_100a",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 1200,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_diagnostics(
+    name = "b200_diagnostics",
+    affinity = "b200",
+    checked = ":b200_check",
+    clock_mhz = 1500,
+    needs = [
+        "sm_100a",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 2400,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_diagnostics.sample",
+    diagnostics = True,
+    recording = "b200_diagnostics",
+    recordings = [
+        ":b200_check",
+        ":b200_diagnostics",
+    ],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_diagnostics.store",
+    samples = [":b200_diagnostics.sample"],
+    venv = VENV,
+)
+
+#: THE B200's RECORDING AT ITS CLOCKS: the probe sm_100a's on a card of compute capability 10.0 the router places (the card to
+#: itself, its SM clock locked), 900 to 1950 MHz 150 MHz apart, each fact at the clocks that move it (`once_at_highest`): every
+#: fact at 1950 MHz, and below it the streams the schema situates by the clock (HBM's and the L2's) alone; on the session's box
+#: behind its diagnostics: `bazel build --gpu_work //probes/record:b200 --define=probe_commit=$(git rev-parse HEAD)`, its sample
+#: `b200.sample` and its store `b200.store` as the H100's
 probe_recordings(
     name = "b200",
+    affinity = "b200",
+    after = [":b200_diagnostics"],
     clocks_mhz = [
         900,
         1050,
@@ -145,6 +244,7 @@ probe_recordings(
         "gpu_exclusive",
         "gpu_clock_lock",
     ],
+    once_at_highest = True,
     probe = "//probes:sm100a",
     tags = [
         "gpu",
