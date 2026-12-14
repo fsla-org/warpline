@@ -105,8 +105,9 @@ warpline_py_test(
     tier = "unit",
 )
 
-#: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (the card to
-#: itself, its SM clock locked: a provider whose host agent offers the clock lock), each the probe sm_90a's at one level,
+#: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (an H100,
+#: `card_h100`: a recording is one card's; the card to itself, its SM clock locked: a provider whose host agent offers the clock
+#: lock), each the probe sm_90a's at one level,
 #: 900 to 1980 MHz (the H100 SXM's default) 150 MHz apart, its commit the checkout's HEAD; `h100` is all 8:
 #: `bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)`, then
 #: `bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*` writes their points into the card
@@ -123,7 +124,7 @@ probe_recordings(
         1980,
     ],
     needs = [
-        "sm_90a",
+        "card_h100",
         "gpu_exclusive",
         "gpu_clock_lock",
     ],
@@ -157,25 +158,28 @@ store_samples(
     venv = VENV,
 )
 
-#: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on), in its
-#: order: the diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz), then the diagnostics
-#: (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass lost
-#: not run again), then the card's recording (`b200`), each lock behind the diagnostics; the samples and stores as the H100's.
-#: EVERY ACTION ENDS WITH ITS RAW OUTPUT WRITTEN, whatever it measured: the diagnostics' runner and each lock's recording end
-#: within their deadlines (their timeouts less their start) and exit 0, a case or a fact they lost written so, so no action
-#: fails for what it observed and the stores take what was recorded (a lock with no rows named in its sample, never a refusal).
-#: Bazel runs no action whose input failed: a diagnostics action that failed (the box lost) runs no lock, and one lock that
-#: failed so runs no `b200.sample`; `--keep_going` keeps every branch that does not depend on it going (the diagnostics' store
-#: beside the locks), and a lock that passed is in the remote cache, so building `b200.store` again takes it as it is.
-#: THE SESSION'S WORST CASE is its timeouts' sum: 900 + 1500 + 1500 (1950 MHz) + 7 x 900 (the lower locks, the clocked facts
-#: alone) = 10,200 s = 2.83 h, about $9.4 at $3.3/h, $10.2 with the box's start, within the money left:
+#: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on; each
+#: needs the card, `card_b200`), THE CARD FIRST: the card's recording (`b200`, its 8 locks, behind nothing), then the
+#: diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz, behind every lock), then the
+#: diagnostics (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case
+#: the pass lost not run again), so a diagnostic that wedges the card costs no lock; the samples and stores as the H100's.
+#: EVERY ACTION ENDS WITH ITS RAW OUTPUT WRITTEN, whatever it measured: each lock's recording and the diagnostics' runner end
+#: within their deadlines (their timeouts less their start) and exit 0, a fact, a measure or a case they lost written so (a
+#: process that cannot be reaped starts no other), so no action fails for what it observed and the stores take what was
+#: recorded (a lock with no rows named in its sample, never a refusal).
+#: Bazel runs no action whose input failed: a lock that failed so (the box lost) runs no diagnostics and no `b200.sample`;
+#: `--keep_going` keeps every branch that does not depend on it going (the card's store beside the diagnostics), and an action
+#: that passed is in the remote cache, so building the stores again takes it as it is.
+#: THE SESSION'S WORST CASE is its timeouts' sum: 1500 (1950 MHz) + 7 x 900 (the lower locks, the clocked facts alone) + 900
+#: + 1500 = 10,200 s = 2.83 h, about $9.4 at $3.3/h, $10.2 with the box's start, within the money left:
 #:     bazel build --gpu_work --keep_going //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 probe_diagnostics(
     name = "b200_check",
     affinity = "b200",
+    after = [":b200"],
     clock_mhz = 1500,
     needs = [
-        "sm_100a",
+        "card_b200",
         "gpu_exclusive",
         "gpu_clock_lock",
     ],
@@ -194,7 +198,7 @@ probe_diagnostics(
     checked = ":b200_check",
     clock_mhz = 1500,
     needs = [
-        "sm_100a",
+        "card_b200",
         "gpu_exclusive",
         "gpu_clock_lock",
     ],
@@ -228,17 +232,16 @@ store_samples(
     venv = VENV,
 )
 
-#: THE B200's RECORDING AT ITS CLOCKS: the probe sm_100a's on a card of compute capability 10.0 the router places (the card to
-#: itself, its SM clock locked), 900 to 1950 MHz 150 MHz apart, each fact at the clocks that move it (`once_at_highest`): every
-#: fact at 1950 MHz, and below it the facts the schema situates by the clock alone (HBM's and the L2's streams, and the L2- and
-#: HBM-bound costs and measures: `global.reduce`, `l2.atomic`, `hbm.scatter`, `bulk.rows`, `handoff`'s copies), each lower lock
-#: its own timeout (`lower_timeout_s`); on the session's box
-#: behind its diagnostics: `bazel build --gpu_work //probes/record:b200 --define=probe_commit=$(git rev-parse HEAD)`, its sample
-#: `b200.sample` and its store `b200.store` as the H100's
+#: THE B200's RECORDING AT ITS CLOCKS: the probe sm_100a's on a B200 the router places (`card_b200`; the card to itself, its SM
+#: clock locked), 900 to 1950 MHz 150 MHz apart, each fact at the clocks that move it (`once_at_highest`): every fact at 1950
+#: MHz, and below it the facts the schema situates by the clock alone (HBM's and the L2's streams, and the L2- and HBM-bound
+#: costs and measures: `global.reduce`, `l2.atomic`, `hbm.scatter`, `bulk.rows`, `handoff`'s copies), each lower lock its own
+#: timeout (`lower_timeout_s`); the session's first actions, behind nothing (the diagnostics behind them):
+#: `bazel build --gpu_work //probes/record:b200 --define=probe_commit=$(git rev-parse HEAD)`, its sample `b200.sample` and its
+#: store `b200.store` as the H100's
 probe_recordings(
     name = "b200",
     affinity = "b200",
-    after = [":b200_diagnostics"],
     clocks_mhz = [
         900,
         1050,
@@ -250,7 +253,7 @@ probe_recordings(
         1950,
     ],
     needs = [
-        "sm_100a",
+        "card_b200",
         "gpu_exclusive",
         "gpu_clock_lock",
     ],

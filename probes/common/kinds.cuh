@@ -602,6 +602,9 @@ constexpr Measure placed_kinds() { return {&placed_kinds_run}; }
 //: BESIDE: a CTA of 32 warps an SM; the PROBE warp `probe` runs `iters` trips of 4 LOP3 rings, then raises the CTA's flag; the
 //: warps of `busy` run the same trips until they see it, each its trips counted; the rest wait at the span's barrier
 constexpr int kBesideThreads = 1024, kBesideIters = 4096;
+//: the most trips a busy warp runs, a multiple of the probe warp's: far past any share of the sub-core's issue the probe warp
+//: gets (a busy warp that reaches it ran while the probe warp did not end)
+constexpr int kBesideCap = 64;
 
 //: a beside trip: 96 steps of 4 LOP3 rings (a macro, so the probe's loop and the busy warps' sit at lines of their own: the
 //: static manifest keys a loop by its source line, and one inlined function's two loops would be one key)
@@ -635,11 +638,14 @@ __global__ void __launch_bounds__(kBesideThreads, 1) beside_loop(int iters, int 
     __syncwarp();
     if ((threadIdx.x & 31) == 0) done = 1;
   } else if (__all_sync(0xffffffffu, (busy >> warp) & 1)) {
+    //: until the probe warp ends, or (a probe warp that never ends: a hang) kBesideCap x its trips, whichever is first: a busy
+    //: warp's loop is bounded, and one that reached its cap is the check's (`beside_one`)
+    const int cap = iters * kBesideCap;
 #pragma unroll 1
     do {
       PROBES_BESIDE_TRIP(x);
       ++n;
-    } while (done == 0);
+    } while (done == 0 && n < cap);
   }
   if ((threadIdx.x & 31) == 0 && (warp == probe || ((busy >> warp) & 1))) trips[blockIdx.x * 32 + warp] = n;
   span_end(s);
@@ -687,6 +693,7 @@ inline void beside_one(Device& d, int k, bool same, bool youngest) {
             for (int l = 0; l < 32; ++l) h.lane[l] = kind_init(kLop3, w * 32 + l);
             host_trips<kLop3, 4>(h, w == probe ? kBesideIters : n[c * 32 + w]);
             if (w == probe) wrong += n[c * 32 + w] != kBesideIters;
+            else ++checked, wrong += n[c * 32 + w] >= kBesideIters * kBesideCap;
             for (int l = 0; l < 32; ++l)
               for (int i = 0; i < 12; ++i, ++checked)
                 wrong += got[(static_cast<size_t>(c) * kBesideThreads + w * 32 + l) * kKindWords + i] != h.lane[l][i];

@@ -8,10 +8,18 @@
 //   <arch>.bin rates.json COMMIT                 # every fact; exits 0 once the table is written, whatever it observed
 //   <arch>.bin rates.json COMMIT --facts=A,B,...  # the facts named alone (a card's recording at a lock below its highest: the
 //                                                 # facts the SM clock moves, docs/specs/floor/floor.md#the-probes)
+//   <arch>.bin rates.json COMMIT --facts=A --from-measure=K   # one fact from its measure K (0 its first): the writer's run
+//                                                 # past a measure a process died in (record_card.py's `probe_table`)
+//
+// THE TABLE IS WRITTEN AFTER EVERY MEASURE (`write_table`): the facts finished (`measured`) and, inside a fact, the measures of it
+// done (`partial`: the fact and the index of the measure it is on), so a process that dies loses the measure it died in, never
+// the fact's measures before it; each fact's start is a line `fact NAME` on the standard error, which the writer's run reads to
+// bound a fact's time.
 //
 // COMMIT is the probe's: the warpline commit this program was built from (a consumer's pin of warpline), written as the
 // table's `source` with the card's name (`{"kind": "measured", "card": ..., "probe": COMMIT}`, docs/specs/floor/floor.md#the-rates).
 #pragma once
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -105,12 +113,13 @@ std::string observed_text(const R& r) {
 }
 
 //: THE TABLE a run writes at `path` (`kTableFormat`): every row, cost and measure with its observations (`observed_text`), and
-//: the facts the card states of itself, and the facts whose primitives all ran (`measured`, in their order: a run written after
-//: each fact, so a process that dies leaves the table of the facts before the one it died in). Written whole beside `path` and
-//: renamed over it (a death mid-write leaves the last table). 0 where it is written (whatever it observed: the writer judges),
-//: 2 where it cannot be. Needs no card: a test writes a table of its own
+//: the facts the card states of itself, the facts whose primitives all ran (`measured`, in their order), and where the run is
+//: inside a fact the measures of it done (`partial`: `{"fact", "next"}`, its measures before `next` in the table): a run written
+//: after each measure, so a process that dies leaves the table of every measure before the one it died in. Written whole beside
+//: `path` and renamed over it (a death mid-write leaves the last table). 0 where it is written (whatever it observed: the writer
+//: judges), 2 where it cannot be. Needs no card: a test writes a table of its own
 inline int write_table(const char* path, const Device& d, const std::string& commit, const std::string& file,
-                       const std::vector<std::string>& measured = {}) {
+                       const std::vector<std::string>& measured = {}, std::string_view partial = {}, int next = 0) {
   const std::string part = std::string(path) + ".part";
   FILE* f = std::fopen(part.c_str(), "w");
   if (!f) {
@@ -156,7 +165,10 @@ inline int write_table(const char* path, const Device& d, const std::string& com
   std::fprintf(f, "%s", first ? "" : "}");
   std::string done;
   for (const std::string& m : measured) done += (done.empty() ? "" : ", ") + json_text(m);
-  std::fprintf(f, ",\n \"measured\": [%s]}\n", done.c_str());
+  std::fprintf(f, ",\n \"measured\": [%s]", done.c_str());
+  if (!partial.empty())
+    std::fprintf(f, ",\n \"partial\": {\"fact\": %s, \"next\": %d}", json_text(std::string(partial)).c_str(), next);
+  std::fprintf(f, "}\n");
   if (std::fclose(f) != 0 || std::rename(part.c_str(), path) != 0) {
     std::fprintf(stderr, "rates: cannot write the table %s\n", path);
     return 2;
@@ -168,9 +180,19 @@ inline int write_table(const char* path, const Device& d, const std::string& com
 template <const auto& D>
 int run(int argc, char** argv, Program program) {
   static_assert(Unanswered<unanswered(D)>::none);
-  const std::string only = argc == 4 && std::strncmp(argv[3], "--facts=", 8) == 0 ? std::string(argv[3] + 8) : std::string();
-  if ((argc != 3 && only.empty()) || !argv[2][0]) {
-    std::fprintf(stderr, "usage: %s OUT.json COMMIT [--facts=A,B,...] (COMMIT the warpline commit this probe was built from)\n", argv[0]);
+  std::string only;
+  int from = 0;
+  bool usage = argc < 3 || !argv[2][0];
+  for (int i = 3; i < argc && !usage; ++i) {
+    if (std::strncmp(argv[i], "--facts=", 8) == 0) only = argv[i] + 8;
+    else if (std::strncmp(argv[i], "--from-measure=", 15) == 0) from = std::atoi(argv[i] + 15);
+    else usage = true;
+  }
+  //: a run from a measure is one fact's
+  usage = usage || from < 0 || (from > 0 && (only.empty() || only.find(',') != std::string::npos));
+  if (usage) {
+    std::fprintf(stderr, "usage: %s OUT.json COMMIT [--facts=A,B,...] [--facts=A --from-measure=K] (COMMIT the warpline commit this "
+                         "probe was built from)\n", argv[0]);
     return 2;
   }
   //: whether a fact is measured: every fact, or the ones `--facts=` names
@@ -208,7 +230,8 @@ int run(int argc, char** argv, Program program) {
         for (int i = 0; i < a.count; ++i) a.by[i].run(d, a.fact, a.by[i]);
     return 0;
   }
-  //: the table written after each fact (`measured`, the facts done): a process that dies leaves the facts before it
+  //: the table written after each measure (`measured`, the facts done; `partial`, the measures of the fact under way): a
+  //: process that dies leaves every measure before the one it died in
   std::vector<std::string> measured;
   for (const Answer& a : D) {
     if (!chosen(a.fact)) continue;
@@ -216,7 +239,12 @@ int run(int argc, char** argv, Program program) {
       std::printf("not measurable here: %.*s: %.*s\n", static_cast<int>(a.fact.size()), a.fact.data(),
                   static_cast<int>(a.why.size()), a.why.data());
     std::fprintf(stderr, "fact %.*s\n", static_cast<int>(a.fact.size()), a.fact.data());
-    for (int i = 0; i < a.count; ++i) a.by[i].run(d, a.fact, a.by[i]);
+    std::fflush(stderr);
+    for (int i = from; i < a.count; ++i) {
+      a.by[i].run(d, a.fact, a.by[i]);
+      if (i + 1 < a.count)
+        if (const int status = write_table(argv[1], d, commit, file, measured, a.fact, i + 1)) return status;
+    }
     measured.emplace_back(a.fact);
     if (const int status = write_table(argv[1], d, commit, file, measured)) return status;
   }

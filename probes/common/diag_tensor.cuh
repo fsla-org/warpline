@@ -19,9 +19,9 @@
 // high (`fill` 0), or 1 + the lane (`fill` 1, the TAGS a single untimed launch checks first, so a permutation of lanes that
 // constants hide is seen); kind::i8's bytes alternate 129 and 255 (`fill` 2: above 127, so a signed reading differs), or are
 // 255 with B 255 (`fill` 3: the all-255 Gram), or 1 + the lane (`fill` 4). B is 1 (bf16 1.0, or the byte 1), or in the tags'
-// launch (1 + n % 8) x (1 + (n / 8) % 4) at its row n (`bfill` 1: distinct across any 32 columns, at most 32, so the tags'
-// largest word, 32 steps x 16 x 128 x 32 = 2^21, stays exact), so D's column n holds its own factor and a permutation of D's
-// columns within 32 (a column moved within its 8, or a block of 8 moved), or a B read at the wrong N rows, is seen.
+// launch 1 + n % 32 at its row n (`bfill` 1: distinct across any 32 consecutive columns, at most 32, so the tags' largest word,
+// 32 steps x 16 x 128 x 32 = 2^21, stays exact), so D's column n holds its own factor and any permutation of D's columns within
+// 32, or a B read at the wrong N rows, is seen.
 #pragma once
 #include <string>
 
@@ -122,8 +122,8 @@ __device__ __forceinline__ void tc_a_tile(uint8_t* a, int fill, int m) {
   }
 }
 
-//: B's value at its row n: 1, or (`bfill` 1, the tags') (1 + n % 8) x (1 + (n / 8) % 4)
-__host__ __device__ constexpr int b_value(int bfill, int n) { return bfill == 1 ? (1 + n % 8) * (1 + (n / 8) % 4) : 1; }
+//: B's value at its row n: 1, or (`bfill` 1, the tags') 1 + n % 32: distinct across any 32 consecutive rows
+__host__ __device__ constexpr int b_value(int bfill, int n) { return bfill == 1 ? 1 + n % 32 : 1; }
 
 template <int KIND>
 __device__ __forceinline__ void tc_b_tile(uint8_t* b, int b_bytes, int fill, int bfill = 0) {

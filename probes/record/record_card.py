@@ -12,9 +12,12 @@ refused at one lock is refused at every lock, and each refused row, cost and mea
 observations (the H100's) states its verdicts itself and is read as it is.
 
 A RECORDING ALWAYS ENDS WITH ITS TABLE (`probe_table`), within its deadline (`--deadline-s`, the device action's): the program
-writes its table after each fact; a run that dies (a CUDA error, a signal) or passes the deadline keeps the facts it finished,
-each fact after them runs again in a process of its own under the time left, the tables joined and the facts not finished
-listed (`lost`), so a fault or a hang costs its facts, never the lock's recording; the recording judges nothing and exits 0.
+writes its table after each measure; a fact is bounded in time (FACT_MIN_S, and past it the time the facts after it are kept);
+a run that dies (a CUDA error, a signal), passes a fact's bound or the deadline keeps every measure it finished, loses the
+measure it was on, and the fact runs on from the measure after it, then each fact after it, a process each under the time left;
+the tables joined and the measures and facts not finished listed (`lost`), so a fault or a hang costs its measure, never the
+fact's other measures nor the lock's recording. A killed process that cannot be reaped (REAP_S) starts no other, its facts left
+written lost. The recording judges nothing and exits 0.
 
 THE MEASURES (`hbm.scatter`, `l2.atomic`: facts no floor prices yet) are the card's `measures`, each its key, its SMs and its rate
 (`KEEP`); the DRAM bytes a scattered read moved, which no probe program reads of itself, are the profiler's: `--ncu NCU` runs
@@ -104,8 +107,8 @@ def all_facts() -> list[str]:
 
 
 def joined(tables: list[dict], lost: list[dict]) -> dict:
-    """Probe tables of disjoint facts (one process a fact) as one: the first's header, every row, cost and measure, every
-    fact the card states, and the facts whose process died (`lost`)."""
+    """Probe tables of disjoint facts and measures (one process a fact, or a fact from a measure) as one: the first's header,
+    every row, cost and measure, every fact the card states, and the facts and measures whose process died (`lost`)."""
     out = {k: v for k, v in tables[0].items() if k not in ("rows", "costs", "measures", "facts")}
     for kind in ("rows", "costs", "measures"):
         out[kind] = [r for t in tables for r in t.get(kind) or []]
@@ -251,59 +254,134 @@ def judged(table: dict) -> dict:
 
 #: THE MARGIN a recording keeps of its deadline: the writing of its table after the probe's last process
 DEADLINE_MARGIN_S = 30
+#: A FACT'S TIME BOUND (`_probe_run`): a fact the probe started (its `fact NAME` line) is stopped once it has run FACT_MIN_S and
+#: the time left falls under FACT_RESERVE_S for each fact after it, so a hang outside any wait costs its own fact's time and
+#: never the later facts' (the per-fact runs after it each get their reserve); its process is killed and the run goes on fact by
+#: fact from the measure after the one it was on
+FACT_MIN_S, FACT_RESERVE_S = 300, 60
+#: THE SECONDS a killed probe process is waited for: a CUDA process killed while its kernel is wedged may sit in the driver's
+#: teardown for long or for good; past this it is left (UNKILLABLE), no process is started after it, and every fact not finished
+#: is written lost, so the recording still ends with its table
+REAP_S = 30
+#: how often a running probe's standard error is read (its `fact` lines) and its bounds compared
+POLL_S = 0.5
 
 
-def _probe_run(probe: Path, path: Path, commit: str, only: list[str], seconds: float) -> tuple[str, dict | None]:
-    """One process of the probe into `path` (`only` its facts, else every fact), stopped past `seconds`: how it ended, and the
-    table it left (the program writes it after each fact, so a process that dies or is stopped leaves the facts before)."""
+def _probe_run(probe: Path, path: Path, commit: str, only: list[str], end: float, after: dict[str, int],
+               start: int = 0) -> tuple[str, dict | None, str | None, bool]:
+    """ONE PROCESS of the probe into `path` (`only` its facts, else every fact; `start` the measure its one fact starts from),
+    stopped at `end` (time.monotonic) or where the fact it is on passes its bound (FACT_MIN_S after its start, and past the time
+    left less FACT_RESERVE_S for each of the `after` facts that follow it): how it ended ("" where it ended itself with 0), the
+    table it left (the program writes it after each measure, so a process that dies or is stopped leaves every measure before),
+    the fact it was on (its last `fact` line), and whether it could not be reaped (killed, still alive REAP_S later)."""
     path.unlink(missing_ok=True)
-    flag = [f"--facts={','.join(only)}"] if only else []
-    if seconds <= 0:
-        return "not run: the recording's deadline passed", None
-    try:
-        run = subprocess.run([str(probe), str(path), commit, *flag], timeout=seconds)
-        how = "" if run.returncode == 0 else f"the probe exited {run.returncode}"
-    except subprocess.TimeoutExpired:
-        how = f"the probe passed its {seconds:.0f} s (the recording's deadline) and was stopped"
-    except OSError as e:
-        how = f"the probe did not start: {e}"
+    flag = ([f"--facts={','.join(only)}"] if only else []) + ([f"--from-measure={start}"] if start else [])
+    if end - time.monotonic() <= 0:
+        return "not run: the recording's deadline passed", None, None, False
+    with tempfile.TemporaryFile("w+b") as err:
+        try:
+            proc = subprocess.Popen([str(probe), str(path), commit, *flag], stderr=err)
+        except OSError as e:
+            return f"the probe did not start: {e}", None, None, False
+        on, began, read, how, stuck = None, time.monotonic(), 0, "", False
+        t0 = began
+        while True:
+            try:
+                code = proc.wait(timeout=POLL_S)
+            except subprocess.TimeoutExpired:
+                code = None
+            err.seek(read)
+            text = err.read().decode(errors="replace")
+            read += len(text.encode())
+            if text:
+                sys.stderr.write(text)
+                sys.stderr.flush()
+            for line in text.splitlines():
+                if line.startswith("fact "):
+                    on, began = line[len("fact "):].strip(), time.monotonic()
+            if code is not None:
+                how = "" if code == 0 else f"the probe exited {code}"
+                break
+            now = time.monotonic()
+            bound = max(began + FACT_MIN_S, end - FACT_RESERVE_S * after.get(on, 0)) if on else end
+            if now >= min(end, bound):
+                how = (f"the probe passed its {end - t0:.0f} s (the recording's deadline) and was stopped" if now >= end
+                       else f"the fact {on} passed its bound ({now - began:.0f} s, the time left kept for the {after.get(on, 0)} "
+                            f"facts after it) and its process was stopped")
+                proc.kill()
+                try:
+                    proc.wait(timeout=REAP_S)
+                except subprocess.TimeoutExpired:
+                    stuck = True
+                    how += f"; the process could not be reaped within {REAP_S} s (unkillable: the card wedged)"
+                break
     try:
         table = json.loads(path.read_text()) if path.exists() else None
     except json.JSONDecodeError:
         table = None
-    return how, table
+    return how, table, on, stuck
+
+
+def _resume_at(table: dict | None, fact: str, start: int) -> int:
+    """The measure of `fact` a process that ended inside it was on: its table's `partial` next where it names the fact, else
+    the measure the process started from."""
+    part = (table or {}).get("partial") or {}
+    return int(part.get("next", start)) if part.get("fact") == fact else start
 
 
 def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_s: float | None = None) -> dict:
     """THE PROBE'S TABLE at `path`, ALWAYS WRITTEN within `deadline_s` seconds (None: no deadline): the probe run once (`only` the
-    facts it measures, else every fact); where it ended before its last fact (an exit, a signal, the deadline), the facts it
-    finished are kept (its table's `measured`), the fact it ended in and each after it run again a process of its own under the
-    time left, the finished facts' tables joined (`joined`) and every other fact `lost`, with how. It judges nothing: every
-    result is kept as the probe wrote it, and the writer judges (`judged`)."""
+    facts it measures, else every fact); where it ended before its last fact (an exit, a signal, a fact past its bound, the
+    deadline), every measure it finished is kept (its table's `measured` facts and the `partial` fact's measures before the one
+    it was on), the MEASURE it ended in is lost, and the fact runs on in a process of its own FROM THE MEASURE AFTER IT
+    (`--from-measure`), again past each measure a process ends in, then each fact after it a process of its own under the time
+    left; the tables joined (`joined`) and every measure and fact not finished `lost`, with how. A process that cannot be reaped
+    (`_probe_run`) starts no other: every fact left is lost. It judges nothing: every result is kept as the probe wrote it, and
+    the writer judges (`judged`)."""
     end = time.monotonic() + (deadline_s if deadline_s is not None else 1e9)
     wanted = only or all_facts()
-    how, table = _probe_run(probe, path, commit, only, end - time.monotonic())
-    done = list((table or {}).get("measured") or [])
+    after = {f: len(wanted) - 1 - i for i, f in enumerate(wanted)}
+    how, table, on, stuck = _probe_run(probe, path, commit, only, end, after)
+    done = set((table or {}).get("measured") or [])
     if not how and table is not None and all(f in done for f in wanted):
         return table
     print(f"record_card: {how or 'the probe left facts unmeasured'}: the facts it did not finish, each again in a process of its "
-          f"own", file=sys.stderr, flush=True)
+          f"own from the measure after the one it ended in", file=sys.stderr, flush=True)
     tables, lost = ([table] if table is not None else []), []
     ended_in = next((f for f in wanted if f not in done), None)
     for name in wanted:
         if name in done:
             continue
-        part = path.with_name(f"rates.{name}.json")
-        one_how, one = _probe_run(probe, part, commit, [name], end - time.monotonic())
-        if one is not None and name in (one.get("measured") or []):
-            tables.append(one)
-        else:
+        start, said = 0, how
+        if name == ended_in and how and on == name:
+            #: the measure the whole run ended in is lost; the fact goes on past it
+            start = _resume_at(table, name, 0)
+            lost.append({"fact": name, "measure": start, "how": f"{how}, in this measure"})
+            print(f"record_card: {name}: measure {start} lost ({lost[-1]['how']})", file=sys.stderr, flush=True)
+            start += 1
+        while True:
+            if stuck:
+                lost.append({"fact": name, "how": "not run: a probe process could not be reaped (the card wedged), so none was started after it"})
+                break
+            part = path.with_name(f"rates.{name}.{start}.json")
+            one_how, one, one_on, stuck = _probe_run(probe, part, commit, [name], end, after, start)
+            part.unlink(missing_ok=True)
+            if one is not None and (one.get("rows") or one.get("costs") or one.get("measures") or one.get("facts")
+                                    or name in (one.get("measured") or [])):
+                tables.append(one)
+            if one is not None and name in (one.get("measured") or []):
+                break
             said = one_how or "the probe wrote no table of it"
-            #: the fact the whole run ended in: how it ended there, then how it ended alone
-            lost.append({"fact": name, "how": f"{how or 'the probe left it unmeasured'}, in this fact; alone: {said}"
-                         if name == ended_in else said})
-            print(f"record_card: {name}: lost ({lost[-1]['how']})", file=sys.stderr, flush=True)
-        part.unlink(missing_ok=True)
+            if one_on != name:
+                #: the process ended before the fact began (the deadline, a start that failed): the fact's measures left, lost
+                lost.append({"fact": name, **({"measure": start} if start else {}), "how": f"{said}, before it began"
+                             if one_how and not one_how.startswith("not run") else said})
+                print(f"record_card: {name}: lost ({said})", file=sys.stderr, flush=True)
+                break
+            at = _resume_at(one, name, start)
+            lost.append({"fact": name, "measure": at, "how": f"alone from measure {start}: {said}, in this measure"})
+            print(f"record_card: {name}: measure {at} lost ({lost[-1]['how']})", file=sys.stderr, flush=True)
+            start = at + 1
     if tables:
         table = joined(tables, lost)
     else:
@@ -311,8 +389,14 @@ def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_
         table = {"format": OBSERVATIONS, "device": "", "sms": 0, "source": {"kind": "measured", "card": "", "probe": commit},
                  "rows": [], "lost": lost}
     table["measured"] = [f for t in tables for f in t.get("measured") or []]
+    table.pop("partial", None)
     path.write_text(json.dumps(table, indent=1) + "\n")
     return table
+
+
+def lost_name(x: dict) -> str:
+    """A lost entry's name: its fact, and the measure of it where one measure was lost (`measure`, its index in the fact's)."""
+    return x["fact"] + (f" measure {x['measure']}" if "measure" in x else "")
 
 
 def refused(tables: list[dict]) -> tuple[list[dict], list[str]]:
@@ -325,7 +409,7 @@ def refused(tables: list[dict]) -> tuple[list[dict], list[str]]:
     for t in tables:
         lock = f"{t.get('locked_mhz')} MHz: " if t.get("locked_mhz") else ""
         why += [f"{lock}{b}" for b in invalid(t)]
-        why += [f"{lock}{x['fact']}: lost ({x['how']})" for x in t.get("lost") or []]
+        why += [f"{lock}{lost_name(x)}: lost ({x['how']})" for x in t.get("lost") or []]
         bad_rows |= {keyed(r) for r in t.get("rows") or [] if r.get("valid") is not True}
     if len(tables) > 1:
         #: a clocked row is a point at every lock: one a lock lacks is refused as a whole
@@ -780,7 +864,7 @@ def report(recorded: list[Path]) -> int:
         for b in bad:
             print(f"  {b}")
         for x in t.get("lost") or []:
-            print(f"  {x['fact']}: lost ({x['how']})")
+            print(f"  {lost_name(x)}: lost ({x['how']})")
     evidence = clock_evidence(tables)
     print(f"clock evidence: {len(evidence)} counts, {sum(not e['agree'] for e in evidence)} disagree")
     for e in evidence:

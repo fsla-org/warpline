@@ -6,6 +6,16 @@
 // the same multiset of rows either way; optionally a scalar denominator add a row (its first lane, `red.global.add.f32`) and an
 // independent M128 N128 SS tensor sequence beside (warp 4's first lane). Each drain warp stamps its last issue, and again after a
 // `fence.acq_rel.gpu` (its reductions performed); the sums are held after the kernel's boundary.
+// `bulk_red<MODE>`: the same drain on the same row lists (warp w the rows w, w + 4, ..., in phase or rotated), the rows' sums
+// held in TENSOR MEMORY (the carry's: a row 64 channels, lane l of the warp's quarter channels 2l and 2l + 1 at the row's two
+// columns, or for v4 a row pair's 16 lanes each 4 channels at 4 columns), the WHOLE PATH each way, 4 rows a trip, the trip's
+// fragment loaded by one `tcgen05.ld.32x32b.x8` and used a trip late (the burst's form): TMEM -> registers ->
+// `red.global.add.v2.f32` (a row a warp instruction) or `.v4.f32` (a row pair); TMEM -> registers -> `st.shared` (the warp's
+// staging rows, two trips' of 4) -> `fence.proxy.async.shared::cta` -> `cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32`
+// (the copy engine's NON-TENSOR bulk reduction, one instruction a 256-byte row from the warp's first lane, a bulk group a
+// trip, the group before last waited read before its staging rows are written again), and its two halves apart: the STAGING
+// alone (TMEM -> registers -> st.shared -> fence, no reduction) and the BULK REDUCTION alone (from rows staged once). Channel c
+// adds c + 1, so a channel moved within its row is seen; the sums are held after the kernel's boundary.
 // `l2_gather<PATH, ROW>`: a warmed table of ROW-byte rows every CTA shares (16 MiB, inside the L2), gathered by irregular row
 // lists (an index array in global memory) into 64-row slots, two in flight: PATH 0 the copy engine's `tile::gather4` (one
 // thread, 16 copies of four rows a slot, the slot's bytes completing its mbarrier), PATH 1 `cp.async.cg` 16 bytes a lane (one
@@ -126,6 +136,179 @@ inline void red_case(Diag& x, const DiagCase& c) {
     r.add("mma_cycles_per_step", "the tensor sequence beside it: cycles a step",
           cycles(x, t, q.mma_steps, [](const Sample& a) { return a.stamps[8]; }));
   r.member("passes", std::to_string(passes));
+  write_result(x, r);
+}
+
+// ---- the bulk-row reduction, from tensor memory
+
+enum BulkRedMode : int { kTmemRedV2 = 0, kTmemRedV4 = 1, kTmemBulk = 2, kStageOnly = 3, kSmemBulk = 4 };
+constexpr const char* kBulkRedNames[] = {"tmem.red_v2", "tmem.red_v4", "tmem.bulk", "tmem.stage", "smem.bulk"};
+//: a row's instructions in the listing's loop (`//probes:sm100a_kernels`, held by sm_100a.declarations.json): its share of the
+//: trip's one LDTM.x8 and the loop's own beside what each mode issues a row
+constexpr const char* kBulkRedSass[] = {
+    "a trip of 4 rows, 31 instructions: LDTM.x8, 4 REDG.E.ADD.F32x2 (a row each), their addresses and the loop's own (~8 a row)",
+    "a trip of 4 rows, 23 instructions: LDTM.x8, 2 REDG.E.ADD.F32x4 (a row pair each), their addresses and the loop's own (~6 a row)",
+    "a trip of 4 rows, 119 instructions: LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S (the proxy fence), DEPBAR (the "
+    "group before last read), 4 UBLKRED.G.S.ADD.F32.RN (a row each, each in the assembler's ELECT / R2UR.BROADCAST loop over the "
+    "issuing lane: its operands made uniform) and the loop's own (~30 a row)",
+    "a trip of 4 rows, 31 instructions: LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S, and the loop's own (~8 a row)",
+    "a trip of 4 rows, 91 instructions: DEPBAR, 4 UBLKRED.G.S.ADD.F32.RN each in its ELECT / R2UR.BROADCAST loop, the addresses and "
+    "the loop's own (~23 a row)"};
+//: the rows a trip (one `tcgen05.ld.32x32b.x8`: 8 columns, 4 rows of 2 or 2 row pairs of 4), a warp's rows a pass
+constexpr int kBulkRedTrip = 4, kBulkRedWarpRows = kRedRows / 4;
+
+//: the word tensor memory holds at (lane, column) of a warp's quarter: the channel's increment c + 1 (f32), channel c of the row
+//: the column's: v2's lane l channels 2l + (column % 2); v4's lanes l < 16 and 16 + l channels 4 (l % 16) + (column % 4)
+__device__ inline uint32_t bulk_red_word(int mode, uint32_t lane, int col) {
+  const int l = static_cast<int>(lane % 32);
+  const int c = mode == kTmemRedV4 ? 4 * (l % 16) + col % 4 : 2 * l + col % 2;
+  return __float_as_uint(static_cast<float>(c + 1));
+}
+
+template <int MODE>
+__global__ void __launch_bounds__(kThreads, 1) bulk_red(RedArgs q, float* rows, uint32_t* staged, unsigned long long* st, Span* s) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  //: a warp's staging rows: two trips of 4 rows, 256 bytes each (16-byte aligned, as the bulk copy needs)
+  __shared__ __align__(128) float stage[4][2 * kBulkRedTrip][kRedChannels];
+  __shared__ uint32_t base_s;
+  tm_alloc(&base_s);
+  tm_sync();
+  const uint32_t base = base_s;
+  tm_fill(base, 0, 512, [](uint32_t lane, int col) { return bulk_red_word(MODE, lane, col); });
+  const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
+  if (MODE == kSmemBulk && w < 4)
+    for (int i = lane; i < 2 * kBulkRedTrip * kRedChannels; i += 32) stage[w][i / kRedChannels][i % kRedChannels] = static_cast<float>(i % kRedChannels + 1);
+  asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+  asm volatile("tcgen05.fence::before_thread_sync;");
+  span_begin(s);
+  asm volatile("tcgen05.fence::after_thread_sync;");
+  if (w < 4) {
+    const int start = q.rotated ? static_cast<int>(__umulhi(blockIdx.x * kRedRows, q.inv)) & ~3 : 0;
+    const uint32_t quarter = base + ((32u * w) << 16);
+    //: the warp's k-th row of its list: (start + w + 4 k) mod 1024
+    const auto row_of = [&](int k) { return static_cast<uint32_t>(start + w + 4 * k) & (kRedRows - 1); };
+    uint32_t r[8] = {};
+    const auto use = [&](int t) {
+      //: the trip t's 4 rows (its fragment in r): reduced, staged, or both
+      if constexpr (MODE == kTmemRedV2) {
+#pragma unroll
+        for (int j = 0; j < kBulkRedTrip; ++j)
+          asm volatile("red.global.add.v2.f32 [%0], {%1, %2};" ::"l"(rows + row_of(kBulkRedTrip * t + j) * kRedChannels + 2 * lane),
+                       "f"(__uint_as_float(r[2 * j])), "f"(__uint_as_float(r[2 * j + 1])) : "memory");
+      } else if constexpr (MODE == kTmemRedV4) {
+#pragma unroll
+        for (int j = 0; j < kBulkRedTrip / 2; ++j)
+          asm volatile("red.global.add.v4.f32 [%0], {%1, %2, %3, %4};"
+                       ::"l"(rows + row_of(kBulkRedTrip * t + 2 * j + lane / 16) * kRedChannels + 4 * (lane % 16)),
+                       "f"(__uint_as_float(r[4 * j])), "f"(__uint_as_float(r[4 * j + 1])), "f"(__uint_as_float(r[4 * j + 2])),
+                       "f"(__uint_as_float(r[4 * j + 3])) : "memory");
+      } else {
+        const int set = t & 1;
+        if constexpr (MODE != kSmemBulk) {
+          //: the staging rows of the trip two before are read by their bulk group: waited (at most one group outstanding)
+          if (MODE == kTmemBulk && lane == 0) asm volatile("cp.async.bulk.wait_group.read 1;" ::: "memory");
+          __syncwarp();
+#pragma unroll
+          for (int j = 0; j < kBulkRedTrip; ++j)
+            *reinterpret_cast<float2*>(&stage[w][kBulkRedTrip * set + j][2 * lane]) = make_float2(__uint_as_float(r[2 * j]), __uint_as_float(r[2 * j + 1]));
+          asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+          __syncwarp();
+        } else if (lane == 0) {
+          asm volatile("cp.async.bulk.wait_group.read 1;" ::: "memory");
+        }
+        if (MODE != kStageOnly && lane == 0) {
+#pragma unroll
+          for (int j = 0; j < kBulkRedTrip; ++j)
+            asm volatile("cp.reduce.async.bulk.global.shared::cta.bulk_group.add.f32 [%0], [%1], 256;"
+                         ::"l"(rows + row_of(kBulkRedTrip * t + j) * kRedChannels), "r"(smem_of(&stage[w][kBulkRedTrip * set + j][0])) : "memory");
+          asm volatile("cp.async.bulk.commit_group;" ::: "memory");
+        }
+      }
+    };
+    constexpr int trips = kBulkRedWarpRows / kBulkRedTrip;
+#pragma unroll 1
+    for (int pass = 0; pass < q.passes; ++pass) {
+#pragma unroll 1
+      for (int t = 0; t <= trips; ++t) {
+        //: the trip before's fragment landed (one wait), used; then this trip's fragment loaded (8 columns: rows 4t to 4t + 3,
+        //: or row pairs 2t and 2t + 1), read only by the next trip
+        if constexpr (MODE != kSmemBulk) asm volatile("tcgen05.wait::ld.sync.aligned;" ::: "memory");
+        if (t > 0) use(t - 1);
+        if (t < trips) {
+          if constexpr (MODE != kSmemBulk)
+            asm volatile("tcgen05.ld.sync.aligned.32x32b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];"
+                         : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]), "=r"(r[4]), "=r"(r[5]), "=r"(r[6]), "=r"(r[7])
+                         : "r"(quarter + 8 * t));
+        }
+      }
+    }
+    if (lane == 0) stamp(st, w);
+    if ((MODE == kTmemBulk || MODE == kSmemBulk) && lane == 0) asm volatile("cp.async.bulk.wait_group 0;" ::: "memory");
+    asm volatile("fence.acq_rel.gpu;" ::: "memory");
+    if (lane == 0) stamp(st, 4 + w);
+  }
+  span_end(s);
+  if (MODE >= kTmemBulk && w < 4) {
+    //: the last trip's staging rows, a lane its own words: each channel's c + 1 (the staged words checked; what keeps the
+    //: staging alone's stores)
+    uint32_t bad = 0;
+    const int set = (kBulkRedWarpRows / kBulkRedTrip - 1) & 1;
+#pragma unroll
+    for (int j = 0; j < kBulkRedTrip; ++j)
+#pragma unroll
+      for (int h = 0; h < 2; ++h) bad += stage[w][kBulkRedTrip * set + j][2 * lane + h] != static_cast<float>(2 * lane + h + 1);
+    staged[blockIdx.x * 128 + threadIdx.x] = bad;
+  }
+  tm_sync();
+  tm_free(base);
+#endif
+}
+
+//: A BULK-ROW REDUCTION CASE: p = {mode, rotated}. Every launch adds into the same rows (zeroed once before): each channel c's sum
+//: is (c + 1) x the launches x the CTAs x the passes, exact in f32 (at most 64 x 8 x 148 x 8 < 2^24); the staging alone adds
+//: nothing (its rows held at 0)
+inline void bulk_red_case(Diag& x, const DiagCase& c) {
+  const int mode = static_cast<int>(c.p[0]), S = x.d.sms, passes = x.quick ? 1 : 8;
+  Result r;
+  r.c = &c;
+  float* rows = reinterpret_cast<float*>(x.d.dst);
+  CK(cudaMemset(rows, 0, kRedRows * kRedChannels * 4));
+  const auto k = mode == kTmemRedV2 ? bulk_red<kTmemRedV2> : mode == kTmemRedV4 ? bulk_red<kTmemRedV4>
+               : mode == kTmemBulk ? bulk_red<kTmemBulk> : mode == kStageOnly ? bulk_red<kStageOnly> : bulk_red<kSmemBulk>;
+  occupy(k);
+  const RedArgs q{passes, static_cast<int>(c.p[1]), 0, 0, 0, static_cast<uint32_t>((1ull << 32) / S)};
+  std::vector<Sample> t = timed(x, S, [&] { k<<<S, kThreads, kDiagOccupy>>>(q, rows, x.d.sums, x.stamps, x.d.spans); });
+  const int launches = x.quick ? 1 : 1 + kDiagRepeats;
+  std::vector<float> got(kRedRows * kRedChannels);
+  CK(cudaMemcpy(got.data(), rows, got.size() * 4, cudaMemcpyDeviceToHost));
+  long long wrong = 0, checked = 0;
+  for (int i = 0; i < kRedRows * kRedChannels; ++i, ++checked)
+    wrong += got[i] != (mode == kStageOnly ? 0.0f : static_cast<float>(i % kRedChannels + 1) * launches * S * passes);
+  r.check(counted(wrong, checked, "channels' sums after the kernels' boundary (channel c adds c + 1)"));
+  if (mode >= kTmemBulk) {
+    std::vector<uint32_t> bad(static_cast<size_t>(S) * 128);
+    CK(cudaMemcpy(bad.data(), x.d.sums, bad.size() * 4, cudaMemcpyDeviceToHost));
+    long long n = 0;
+    for (uint32_t b : bad) n += b;
+    r.check(counted(n, static_cast<long long>(bad.size()) * 2 * kBulkRedTrip, "staged words of the last trip"));
+  }
+  r.check(waits_check(x, S));
+  const double per128 = static_cast<double>(passes) * kRedRows * 256 / 128, rows_a_warp = static_cast<double>(passes) * kBulkRedWarpRows;
+  const auto last = [](const Sample& a, int first) {
+    double m = 0;
+    for (int i = first; i < first + 4; ++i)
+      if (!std::isnan(a.stamps[i])) m = std::max(m, a.stamps[i]);
+    return m;
+  };
+  r.add("issue_cycles_per_128B", "cycles to issue a 128 useful bytes an SM (the drain warps' last issue)",
+        cycles(x, t, per128, [&](const Sample& a) { return last(a, 0); }));
+  r.add("performed_cycles_per_128B", "cycles a 128 useful bytes an SM to the drain warps' fence after their reductions (a bulk "
+        "group's completion waited first)", cycles(x, t, per128, [&](const Sample& a) { return last(a, 4); }));
+  r.add("issue_cycles_per_row", "cycles a drain warp takes to issue a row (its own span, 4 warps at once: the issue slots a row "
+        "its sub-core gives it)", cycles(x, t, rows_a_warp, [&](const Sample& a) { return last(a, 0); }));
+  r.add("kernel_ns", "the launch's time, event to event (the kernel's boundary)", cycles(x, t, card_ghz(x), [](const Sample& a) { return a.event_ns; }));
+  r.member("passes", std::to_string(passes));
+  r.member("instructions_a_row", json_text(kBulkRedSass[mode]));
   write_result(x, r);
 }
 
