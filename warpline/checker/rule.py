@@ -50,12 +50,13 @@ class Rule:
 @dataclass(frozen=True)
 class ProfileRule(Rule):
     """A rule over a profiler's exports: `check(profile) -> findings`. `needs` is the export it reads, `details` (the
-    built-in rules' results) or `source` (the per-instruction counters); a profile without it says the rule was not run.
+    built-in rules' results), `source` (the per-instruction counters) or `sectors` (the source page with the global sectors'
+    ideal and excess, `ncu.GLOBAL_COLUMNS`); a profile without it says the rule was not run.
     Its fixtures are directories under `tests/checker/fixtures/profile_rules/<rule>/<name>/` holding `details.csv` and/or
     `source.csv`. Findings and declarations are as a model rule's: what a declaration allows is the sum of the counts."""
     needs: str = "source"
 
     def __post_init__(self):
         super().__post_init__()
-        if self.needs not in ("details", "source"):
-            raise ValueError(f"rule {self.name}: needs is `details` or `source`")
+        if self.needs not in ("details", "source", "sectors"):
+            raise ValueError(f"rule {self.name}: needs is `details`, `source` or `sectors`")

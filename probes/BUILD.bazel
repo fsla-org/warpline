@@ -56,7 +56,8 @@ warpline_rates_probe(
 
 #: THE WORK A TRIP IS THE SASS'S: each descriptor's program compiled for its architecture, and the primitives' loops' class
 #: counts and instructions held exactly against the constants each primitive prices a trip at (`common/declarations.json`,
-#: and sm_90a's own primitives', `common/sm_90a.declarations.json`)
+#: and sm_90a's own primitives', `common/sm_90a.declarations.json`). The checks read each program's listing with its inline frames
+#: (`<name>.inline`), so a finding in code inlined from a header names its line and the line it was inlined at
 kernel_outputs(
     name = "sm90a_kernels",
     src = "sm90a.cu",
@@ -66,6 +67,7 @@ kernel_outputs(
         "//probes/common",
     ],
     includes = ["include"],
+    inline = True,
     lines = True,
     visibility = ["//:__subpackages__"],
 )
@@ -79,6 +81,7 @@ kernel_outputs(
         "//probes/common",
     ],
     includes = ["include"],
+    inline = True,
     lines = True,
     visibility = ["//:__subpackages__"],
 )
@@ -92,6 +95,7 @@ kernel_outputs(
         "//probes/common",
     ],
     includes = ["include"],
+    inline = True,
     lines = True,
     visibility = ["//:__subpackages__"],
 )
@@ -100,7 +104,7 @@ warpline_check(
     name = "sm80_check",
     binary = ":sm80_kernels.cubin",
     declarations = ["//probes/common:declarations.json"],
-    lines = ":sm80_kernels.lines",
+    lines = ":sm80_kernels.inline",
     toolkit = "@cuda_tools//:toolkit",
     visibility = ["//:__subpackages__"],
 )
@@ -113,7 +117,7 @@ warpline_check(
         "//probes/common:declarations.json",
         "//probes/common:sm_90a.declarations.json",
     ],
-    lines = ":sm90a_kernels.lines",
+    lines = ":sm90a_kernels.inline",
     toolkit = "@cuda_tools//:toolkit",
     visibility = ["//:__subpackages__"],
 )
@@ -127,7 +131,7 @@ warpline_check(
         "//probes/common:sm_100a.declarations.json",
         "//probes/common:declarations.json",
     ],
-    lines = ":sm100a_kernels.lines",
+    lines = ":sm100a_kernels.inline",
     toolkit = "@cuda_tools//:toolkit",
     visibility = ["//:__subpackages__"],
 )

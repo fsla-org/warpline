@@ -62,12 +62,6 @@ class Expansion:
     detail: str
 
 
-def _site(kernel: Kernel, address: int) -> str:
-    """A finding's site: its source line where the kernel has its lines (`file:line`), else its address."""
-    found = kernel.lines.get(address)
-    return f"{found[0]}:{found[1]}" if found else f"{address:#06x}"
-
-
 def _body(kernel: Kernel, target: int | None) -> list[Instruction]:
     """The instructions of a called body: from its target to its first `RET`."""
     out = []
@@ -280,6 +274,6 @@ def check(kind: str):
     name = KINDS[kind][0]
 
     def run(kernel: Kernel) -> list[Finding]:
-        return [Finding(_site(kernel, e.address), 1, f"{name} at {e.address:#06x}: {e.detail}")
+        return [Finding(f"{e.address:#06x}", 1, f"{name} at {e.address:#06x}: {e.detail}")
                 for e in expansions(kernel) if e.kind == kind]
     return run

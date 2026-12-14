@@ -17,7 +17,7 @@ A kernel's FIGURES have no instruction address in any field a checker can read (
      "loops_keyed_by": "source file and position",         # or "nesting path"
      "loops": {"held_many.cu/1": {"at": "held_many.cu:15", "copies": 1, "live": 30, "read": 5, "instructions": 9,
                                   "class": {"tensor": 0, "shared_load": 0, ..., "other": 1},
-                                  "global_loads": 1, "global_stores": 0, "shared_loads": 0, "shared_stores": 0}}}
+                                  "global_loads": 1, "global_stores": 0, "shared_loads": 0, "shared_stores": 0, "branches": 0}}}
 
 A kernel's `code` is its assembled instructions' digest (`readers.sass_code`: SHA-256 over its instruction lines and their encoding
 words, whitespace normalised; the first 13 hex digits as an integer), a field of its own beside the totals (a bound over
@@ -44,7 +44,9 @@ kernel has no line) every loop of the kernel is keyed by its nesting path (`loop
 `live` is the vector registers live at the loop's top, `read` how many of those an instruction of the loop reads (`held.py`),
 `instructions` the loop's instructions (the dead ones excluded, inner loops included) and `class` their counts by the model's unit
 classes (`model.INSTRUCTION_CLASSES`, names with `_` for spaces and slashes, `other` for none). The loads and stores are those of a
-global or shared instruction (atomics and asynchronous copies excluded).
+global or shared instruction (atomics and asynchronous copies excluded). `branches` are its convergence barriers and forward
+conditional branches in the blocks a converged warp runs (`model.loop_branches`: `step_branches`' count, the back edge, the
+collectives' `BRA.DIV`/`BRA.CONV` guards and an exit laid out as the latch left out), inner loops' included.
 
 Beside them, the checker's side of the declarations: the rule names a declaration may name (`rule_names`) and the collection
 and comparison of a binary's kernels in one call (`check`, `figures`, `check_notices`).
@@ -54,13 +56,14 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Collection
+from dataclasses import replace
 
 from .. import declare
 from ..manifest import KEYS, Finding, Manifest, Place, RuleFindings, RunPart
 from . import held as held_mod
 from . import ncu
 from . import notices as notices_mod
-from .model import INSTRUCTION_CLASSES, Kernel, Loop
+from .model import INSTRUCTION_CLASSES, Kernel, Loop, loop_body, loop_branches
 from .ncu import Profile
 from .readers import ReaderError
 from .rule import ProfileRule, Rule
@@ -146,7 +149,8 @@ def _figures(kernel: Kernel, lp: Loop, hold) -> dict:
     count = lambda space, kind: sum(a.space == space and a.kind == kind for a in seen)
     return {"copies": 1, "live": hold.live, "read": sum(g.used for g in hold.groups), "instructions": len(body),
             "class": by_class, "global_loads": count("global", "load"), "global_stores": count("global", "store"),
-            "shared_loads": count("shared", "load"), "shared_stores": count("shared", "store")}
+            "shared_loads": count("shared", "load"), "shared_stores": count("shared", "store"),
+            "branches": len(loop_branches(loop_body(kernel, lp)))}
 
 
 def _merge(a: dict, b: dict) -> dict:
@@ -257,10 +261,23 @@ def _notice_rules(read: list[notices_mod.Notice], ledger: list[notices_mod.Row],
     return by_place
 
 
+#: a site that is an instruction's address in its kernel (`0x0420`), whose source line the listing may give
+_ADDRESS = re.compile(r"^0x[0-9a-f]+$")
+
+
+def sited(kernel: Kernel, found: list[Finding]) -> list[Finding]:
+    """EVERY FINDING AT ITS SOURCE LINE: each finding whose `where` is an instruction's address and that names no line of its own
+    takes the instruction's (`Kernel.source_line`: `file:line`, and the place it was inlined at), where the listing with
+    source-line marks gives one; a finding with none keeps its `where` alone. One pass after the rules run, so no rule sites
+    its findings at lines itself."""
+    return [f if f.line or not _ADDRESS.match(f.where) else replace(f, line=kernel.source_line(int(f.where, 16)))
+            for f in found]
+
+
 def _model_findings(kernel: Kernel, rules: dict[str, Rule]) -> dict[str, RuleFindings]:
     out = {}
     for rule in rules.values():
-        found = rule.check(kernel)
+        found = sited(kernel, rule.check(kernel))
         out[rule.name] = RuleFindings(sum(f.count for f in found), tuple(found), rule.refusal, rule.fix, bound=rule.bound)
     return out
 
@@ -297,7 +314,7 @@ def collect(kernels: list[Kernel], rules: dict[str, Rule], *, notices: list[noti
 def run_rules(profiles: list[Profile], place: str, profile_rules: dict[str, ProfileRule]) -> RunPart:
     """A run manifest's rules: every profile rule on every profile. A profile of the kernel `place` (`same_kernel`, whatever
     the profile holds besides: a lone profile of another kernel is refused before, `run_place`) gives the rules at the place;
-    any other profile gives a place of its own, under the profiler's kernel name, said to match no place. A rule whose page a profile has not got is not run on it, and said;
+    any other profile gives a place of its own, under the profiler's kernel name, said to match no place. A rule whose page a profile has not got is not run on it, and said (a rule over the global sectors' ideal and excess, `needs = "sectors"`, on a source page without them too);
     a rule over the details page's rule results is not run on a details page that carries none (a profile of metrics alone
     collected no section, so no rule of the profiler's ran: `Profile.has_rules`), and said. A site keeps its rule's `where`
     (an instruction's offset in the kernel, a profiler's rule name)."""
@@ -318,6 +335,10 @@ def run_rules(profiles: list[Profile], place: str, profile_rules: dict[str, Prof
             if rule.needs == "details" and not profile.has_rules:
                 said.append(f"note: profile rule {rule.name} not run on {where!r}: its details page carries no rule results "
                             f"(a profile of metrics alone collects no section, whose rules they are)")
+                continue
+            if rule.needs == "sectors" and not profile.has_sector_excess:
+                said.append(f"note: profile rule {rule.name} not run on {where!r}: its source page exports no global sectors' "
+                            f"ideal and excess ({', '.join(ncu.GLOBAL_COLUMNS[1:])})")
                 continue
             found = rule.check(profile)
             entry[rule.name] = RuleFindings(sum(f.count for f in found), tuple(found), rule.refusal, rule.fix, bound=rule.bound)

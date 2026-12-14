@@ -5,9 +5,10 @@ the check is given, `--source-root`, `warpline_check(sources = ...)`), the regio
 by. An instruction is in the region of the innermost line of its inline chain a marker holds (`regions.placing`, the breakdown's
 own placing), so an atom inlined from a file no marker names is its caller's region. The findings:
 
-- instructions no region holds: a finding a source line (their own innermost line, `where` its `file:line`, the count its
-  instructions), and one at `kernel` for the instructions with no line at all;
-- a marker that holds no instruction of the kernel: a finding at the marker (`file:line`), the count 1;
+- instructions no region holds: a finding a source line (their own innermost line; `where` the first one's address, its `line`
+  that line, the count its instructions), and one for the instructions with no line at all (`where` the first one's address,
+  no line);
+- a marker that holds no instruction of the kernel: a finding at `kernel`, its `line` the marker's `file:line`, the count 1;
 - a kernel whose sources mark no region: one finding at `kernel`, the count its every instruction.
 
 Regions do not overlap by construction (a marker runs to the next). Without sources the rule reads nothing: the kernel's
@@ -36,14 +37,15 @@ def check(kernel: Kernel) -> list[Finding]:
             held.add(span)
     found = []
     for line, addresses in sorted(outside.items(), key=lambda kv: kv[1][0]):
-        where = f"{line[0]}:{line[1]}" if line else "kernel"
-        found.append(Finding(where, len(addresses), f"{len(addresses)} instruction(s) {'at ' + where if line else 'with no line'} "
-                                                    f"in no region, the first at {addresses[0]:#06x}"))
+        at = f"{line[0]}:{line[1]}" if line else None
+        found.append(Finding(f"{addresses[0]:#06x}", len(addresses), f"{len(addresses)} instruction(s) "
+                             f"{'at ' + at if at else 'with no line'} in no region, the first at {addresses[0]:#06x}",
+                             kernel.source_line(addresses[0]) if at else None))
     for name, spans in kernel.marked.items():
         for span in spans:
             if span not in held:
-                found.append(Finding(f"{span.file}:{span.lines[0]}", 1, f"the marker of region {name} at {span.file}:"
-                                     f"{span.lines[0]} holds no instruction of the kernel (its lines {span})"))
+                found.append(Finding("kernel", 1, f"the marker of region {name} at {span.file}:{span.lines[0]} holds no "
+                                     f"instruction of the kernel (its lines {span})", f"{span.file}:{span.lines[0]}"))
     return found
 
 

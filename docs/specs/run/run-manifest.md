@@ -167,7 +167,9 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
   window has no `window` and no role's period or phases; waits taken from several records have no standard error.
 - `rules`: the profile rules' findings, written exactly as the static manifest writes a rule's entry (`count`, `bound`,
   `default`, `declarable`, `message`, `fix`, `sites`). A site's `where` is the instruction's offset in the kernel (its address less
-  the first row's: the same axis as a static rule's site), or the profiler's rule name (`profiler_verdicts`).
+  the first row's: the same axis as a static rule's site), or the profiler's rule name (`profiler_verdicts`); a site at an offset
+  has its `line` where the binary's line listing is given (`--lines`: the regions part gives each offset its source line,
+  `RunPart.lines`, and every rule site of the place with no line of its own takes it).
 - `said`: what was not run or not measured: `note: no record given: the run's figures are not measured`, `note: no twin: ...`,
   `note: profile rules not run (no --profile)`, `note: profile rule X not run on 'K': the profile has no details page`, `note: waits not stamped for role X
   (...)`, a record of several that disagrees with the first, the scopes not measured; and, in a manifest `warpline run` wrote,

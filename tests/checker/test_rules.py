@@ -125,10 +125,11 @@ class RegionMarks(unittest.TestCase):
 
     def test_the_lines_in_no_region_a_finding_a_line_and_the_empty_marker(self):
         found = registry()["region_marks"].check(kernel_of(self.GAPS))
-        self.assertEqual([(f.where, f.count) for f in found],
+        self.assertEqual([(f.line, f.count) for f in found],
                          [("examples/checker/regions/gaps.cu:13", 1), ("examples/checker/regions/gaps.cu:14", 4),
                           ("examples/checker/regions/gaps.cu:15", 8), ("examples/checker/regions/gaps.cu:16", 1),
                           ("examples/checker/regions/gaps.cu:9", 1)])
+        self.assertEqual([f.where for f in found], ["0x0000", "0x0010", "0x0050", found[3].where, "kernel"])   # the first address
         self.assertIn("region unused", found[-1].what)
         self.assertIn("first at 0x0050", found[2].what)
 

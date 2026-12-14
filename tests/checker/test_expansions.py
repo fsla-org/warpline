@@ -35,6 +35,12 @@ def kernel(fixture, rule):
     return k
 
 
+def lines(k, name):
+    """The source lines of a rule's sites in the kernel's manifest (`collect`: each finding at its line)."""
+    (place,) = manifest.collect([k], EXPANSIONS).places
+    return [s.line for s in place.rules[name].sites]
+
+
 def refusals(k, entries):
     text = json.dumps({"declarations": entries})
     m = manifest.collect([k], EXPANSIONS)
@@ -47,8 +53,8 @@ class Found(unittest.TestCase):
             with self.subTest(fixture=fixture):
                 k = kernel(fixture, rule)
                 for name, r in EXPANSIONS.items():
-                    found = r.check(k)
-                    self.assertEqual([f.where for f in found], sites if name == rule else [], name)
+                    self.assertEqual(lines(k, name), sites if name == rule else [], name)
+                    self.assertTrue(all(f.where.startswith("0x") for f in r.check(k)), name)    # `where`: its address
 
     def test_the_clean_forms_are_never_flagged(self):
         for fixture, rule in CLEAN.items():
@@ -106,6 +112,15 @@ class Declared(unittest.TestCase):
         at = lambda site: [declare.Declaration(re.compile("float_division"), "expansion_float_division", 1, "r", re.compile(site))]
         self.assertTrue(checkers.unshown(m, at(r"\.cu:99$")))
         self.assertFalse(checkers.unshown(m, at(r"\.cu:4$")))
+
+    def test_a_site_by_its_address(self):
+        k = kernel("int_division", "expansion_integer_division")
+        first, _ = manifest.collect([k], EXPANSIONS).places[0].rules["expansion_integer_division"].sites
+        one = {"kernel": "int_division", "rule": "expansion_integer_division", "at": r"int_division\.cu:5$",
+               "where": f"^{first.where}$", "allow": 1, "reason": "the one of the line's two divisions meant"}
+        (r,) = refusals(k, [one])
+        self.assertEqual((r.count, r.allowed, r.reason), (1, 0, None))          # the line's other site is not the one declared
+        self.assertEqual(refusals(k, [{**one, "allow": 2, "where": "^0x"}]), [])
 
     def test_a_site_is_a_regex(self):
         bad = json.dumps({"declarations": [{"kernel": "k", "rule": "expansion_slow_call", "at": "(", "allow": 1, "reason": "r"}]})

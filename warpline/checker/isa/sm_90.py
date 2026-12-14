@@ -1,7 +1,7 @@
 """The instruction table of Hopper, `sm_90`: Ampere's, and the warpgroup MMA (`wgmma`: `HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`,
 committed in groups and waited on with `WARPGROUP.DEPBAR`), the transaction barrier (`SYNCS`), the bulk and tensor-map copies
-(`UBLKCP`, `UBLKRED`, `UTMALDG`, `UTMASTG`, `UTMAREDG`, `UTMACP`), the matrix store (`STSM`) and the register reallocation
-(`SETMAXREG`)."""
+(`UBLKCP`, `UBLKRED`, `UTMALDG`, `UTMASTG`, `UTMAREDG`, `UTMACP`), the matrix store (`STSM`), the register reallocation
+(`SETMAXREG`) and the global reduction as 13.5 spells it (`REDG`, Ampere's `RED`)."""
 from . import Isa
 from .sm_80 import TABLE as AMPERE
 
@@ -18,7 +18,7 @@ TABLE: Isa = AMPERE.extended(
         "select/compare": ("VIMNMX",),
         "integer/address": ("VIADD",),
     },
-    access={op: ("global", "async") for op in _COPIES},
+    access={"REDG": ("global", "atomic"), **{op: ("global", "async") for op in _COPIES}},
     no_destination=frozenset({"STSM", "HGMMA", "IGMMA", "QGMMA", "BGMMA", "WARPGROUP", "SETMAXREG", *_COPIES}),
     steps={"HGMMA": "async", "IGMMA": "async", "QGMMA": "async", "BGMMA": "async"},
     barriers=("SYNCS",),

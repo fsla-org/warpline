@@ -335,15 +335,17 @@ class Coverage(unittest.TestCase):
     def test_an_uncovered_field_is_refused_by_name(self):
         (r,) = refusals(MANY, coverage=True)
         self.assertEqual(r[0], "held_many(const float *, const float *, float *, int): coverage: "
-                               "61 field(s) neither covered by a checker nor waived")
+                               "63 field(s) neither covered by a checker nor waived")
         fields = r[1:-1]
         self.assertIn("  kernel/registers", fields)
         self.assertIn("  loops/held_many.cu/1/live", fields)
         self.assertIn("  loops/held_many.cu/1/class/tensor", fields)
+        self.assertIn("  loops/held_many.cu/1/branches", fields)
         self.assertIn("  kernel/forms/LDG.E", fields)
         self.assertIn("  code", fields)
         self.assertEqual([f for f in fields if "rules/" in f], [f"  rules/{n}" for n in (          # the bound rules with no bound:
-            "function_size", "loop_held", "step_density", "step_gap", "step_port", "step_work")])   # shown, never refused
+            "constant_reload_in_loop", "function_size", "loop_held", "step_density", "step_gap", "step_port",   # shown, never refused
+            "step_work")])
         self.assertNotIn("  rules/stack_memory", fields)                          # a rule of default 0 is covered by its default
         self.assertIn("fix:", r[-1])
 
@@ -351,6 +353,7 @@ class Coverage(unittest.TestCase):
         covering = [entry(check="bound", figure="kernel/.*", at_most=999, reason="r"),
                     entry(check="hash", fields="loops/.*/(copies|live|read|instructions)", hash="x", reason="r"),
                     entry(rule="function_size", allow=999, reason="r"), entry(rule="loop_held", allow=99, reason="r"),
+                    entry(rule="constant_reload_in_loop", allow=0, reason="r"), self.waive("loops/.*/branches"),
                     self.waive("rules/step_.*"), self.waive("code"),
                     self.waive("loops/.*/class/.*"), self.waive("loops/.*/(global|shared)_.*")]
         got = refusals(MANY, *covering, coverage=True)
@@ -362,7 +365,7 @@ class Coverage(unittest.TestCase):
 
     def test_waiving_the_rest_makes_it_quiet_and_the_waiver_carries_its_reason(self):
         got = run(MANY, self.waive("kernel/.*"), self.waive("code"), self.waive("loops/.*"),
-                  self.waive("rules/(function_size|loop_held|step_.*)", "a figure"), coverage=True)
+                  self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*)", "a figure"), coverage=True)
         self.assertEqual(got.refusals, [])
         with self.assertRaises(checkers.CheckerError):
             checkers.load(json.dumps({"declarations": [self.waive("x", reason="")]}))
@@ -373,7 +376,7 @@ class Coverage(unittest.TestCase):
         rules = {**place.rules, "wgmma_arrive_injected": manifest.RuleFindings(1, (), "m", "f", default=None)}
         f = manifest.Manifest((replace(place, rules=rules),))
         text = json.dumps({"declarations": [BASE, self.waive("kernel/.*"), self.waive("code"), self.waive("loops/.*"),
-                                            self.waive("rules/(function_size|loop_held|step_.*)")],
+                                            self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*)")],
                            "coverage": True})
         decls = declare.load_declarations(text, registry(), [*collection.rule_names()])
         got = declare.compare(f, decls, None, checkers.load(text)).refusals
@@ -385,7 +388,7 @@ class Coverage(unittest.TestCase):
 
     def test_a_kernel_with_no_loop_still_has_its_fields_to_cover(self):
         (r,) = refusals(NONE, coverage=True)
-        self.assertIn("coverage: 27 field(s)", r[0])
+        self.assertIn("coverage: 28 field(s)", r[0])
 
 
 class Presences(unittest.TestCase):
@@ -462,7 +465,7 @@ class Command(unittest.TestCase):
     def test_coverage_through_the_command_and_a_stale_checker(self):
         status, out, _ = self.check({"declarations": [BASE, entry(kernel="^gone", check="waive", fields=".*")], "coverage": True})
         self.assertEqual(status, 1)
-        self.assertIn("coverage: 61 field(s)", out)
+        self.assertIn("coverage: 63 field(s)", out)
         self.assertIn("note: the waive declaration for '^gone' names no kernel", out)
 
     def test_a_bad_checker_is_exit_2(self):

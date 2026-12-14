@@ -35,9 +35,28 @@ class Declaration:
     rule: str
     allow: int
     reason: str
-    #: the SITE it is for, a regex searched in a finding's `where` (a source line `file:line`, an address): the findings at
-    #: the sites it names, and only those, are allowed by it; None, every finding of the rule at the kernel
+    #: the SITE it is for, a regex searched in a finding's source LINE (`file:line`, `Finding.line`), or in its `where` for a
+    #: finding with no line (a clock's name, a profiler rule's, an address where no listing gave lines): the findings at the
+    #: sites it names, and only those, are allowed by it; None, every finding of the rule at the kernel
     at: re.Pattern | None = None
+    #: a regex searched in a finding's `where` (its address): one site of the several one line compiles to, beside `at` or alone
+    where: re.Pattern | None = None
+
+    @property
+    def sited(self) -> bool:
+        """It names a site (`at`, `where` or both)."""
+        return self.at is not None or self.where is not None
+
+    def names(self, finding: Finding) -> bool:
+        """It names the finding's site: `at` searched in its line (its `where` where it has none) and `where` in its `where`,
+        each where given; a declaration with neither names every site."""
+        return ((self.at is None or bool(self.at.search(finding.line if finding.line else finding.where)))
+                and (self.where is None or bool(self.where.search(finding.where))))
+
+    @property
+    def site(self) -> str:
+        """The site it names, as a refusal quotes it."""
+        return " and ".join(f"{k} {v.pattern!r}" for k, v in (("at", self.at), ("where", self.where)) if v is not None)
 
 
 @dataclass(frozen=True)
@@ -55,7 +74,7 @@ class Refusal:
 
     def lines(self) -> list[str]:
         head = f"{self.kernel}: {self.rule}: {self.count} found, {self.allowed} declared ({self.reason or 'undeclared'})"
-        return [head, f"  {self.message}", *[f"  at {f.where} x{f.count}: {f.what}" for f in self.findings],
+        return [head, f"  {self.message}", *[f"  at {f.site} x{f.count}: {f.what}" for f in self.findings],
                 f"  fix: {self.fix}", *([f"  note: {self.note}"] if self.note else [])]
 
 
@@ -147,13 +166,15 @@ def load_declarations(text: str, rules: Collection[str], extra_names: Collection
             pattern = re.compile(kernel)
         except re.error as e:
             raise DeclarationError(f"declaration {i}: kernel is not a regex ({e})") from e
-        at = entry.get("at")
-        if at is not None:
-            try:
-                at = re.compile(at)
-            except (re.error, TypeError) as e:
-                raise DeclarationError(f"declaration {i}: at is a regex of the sites it allows ({e})") from e
-        found.append(Declaration(pattern, rule, allow, reason, at))
+        sites = {}
+        for key, what in (("at", "the source lines"), ("where", "the addresses")):
+            sites[key] = entry.get(key)
+            if sites[key] is not None:
+                try:
+                    sites[key] = re.compile(sites[key])
+                except (re.error, TypeError) as e:
+                    raise DeclarationError(f"declaration {i}: {key} is a regex of {what} it allows ({e})") from e
+        found.append(Declaration(pattern, rule, allow, reason, sites["at"], sites["where"]))
     return found
 
 
@@ -161,26 +182,25 @@ def judge(place: str, rule: str, findings: list[Finding], message: str, fix: str
           declarations: list[Declaration], notes: dict[str, str] | None = None, default: int | None = 0,
           declarable: bool = True) -> list[Refusal]:
     """The refusals of `rule` at `place`: a group of findings whose count is above what is allowed for it. The declarations
-    that name a SITE (`at`, in file order) take the findings whose `where` it matches, each its own group against its own
-    `allow`; the rest are one group, allowed by the first declaration (file order) with no site whose regex matches
+    that name a SITE (`at`, `where`, in file order) take the findings whose site they name (`Declaration.names`: `at` in a
+    finding's line, `where` in its address), each its own group against its own `allow`; the rest are one group, allowed by the first declaration (file order) with no site whose regex matches
     (`re.search`) `place` and names the rule, else `default` (0, a notice row's count, or None: accepted); a declaration may
     be tighter than the default. A rule that is not `declarable` takes no declaration."""
     named = [d for d in declarations if declarable and d.rule == rule and d.kernel.search(place)]
     groups: list[tuple[Declaration | None, list[Finding]]] = []
     rest = list(findings)
-    for d in (d for d in named if d.at is not None):
-        mine = [f for f in rest if d.at.search(f.where)]
-        rest = [f for f in rest if not d.at.search(f.where)]
+    for d in (d for d in named if d.sited):
+        mine = [f for f in rest if d.names(f)]
+        rest = [f for f in rest if not d.names(f)]
         groups.append((d, mine))
-    groups.append((next((d for d in named if d.at is None), None), rest))
+    groups.append((next((d for d in named if not d.sited), None), rest))
     out = []
     for declared, group in groups:
         count = sum(f.count for f in group)
         allowed = declared.allow if declared else default
         if allowed is None or count <= allowed:
             continue
-        reason = (f"{declared.reason}; at {declared.at.pattern!r}" if declared.at is not None else declared.reason) \
-            if declared else None
+        reason = (f"{declared.reason}; {declared.site}" if declared.sited else declared.reason) if declared else None
         out.append(Refusal(place, rule, count, allowed, reason, tuple(group), message, fix, (notes or {}).get(rule)))
     return out
 
@@ -219,7 +239,8 @@ def compare(manifest, declarations: list[Declaration], notes: dict[str, str] | N
             for name, r in place.rules.items():
                 if r.bound and not _declared(declarations, name, place.place):
                     if r.count:
-                        figures.append(f"  {place.place}: {name}: {r.count} (no bound declared): " + "; ".join(s.what for s in r.sites))
+                        figures.append(f"  {place.place}: {name}: {r.count} (no bound declared): " + "; ".join(
+                            f"{s.what} ({s.line})" if s.line else s.what for s in r.sites))
                     continue
                 refusals += judge(place.place, name, list(r.sites), r.message, r.fix, declarations, notes, r.default,
                                   r.declarable)
@@ -234,8 +255,8 @@ def _allowed(declarations: list[Declaration], rule: str, place: str, default: in
     """What a kernel may keep of a rule, as `judge` reads it: its site declarations' allowances beside the first declaration
     with no site that names it, else the rule's default (None: accepted, where nothing names it)."""
     named = [d for d in declarations if d.rule == rule and d.kernel.search(place)]
-    sited = sum(d.allow for d in named if d.at is not None)
-    rest = next((d.allow for d in named if d.at is None), default if not sited else 0)
+    sited = sum(d.allow for d in named if d.sited)
+    rest = next((d.allow for d in named if not d.sited), default if not sited else 0)
     return None if rest is None else sited + rest
 
 

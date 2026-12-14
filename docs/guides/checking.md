@@ -66,7 +66,7 @@ recorder's own checks of a record are `warpline verify` ([the two modules](../sp
     python -m warpline compare build.manifest.json [run.manifest.json ...] --declare <declarations.json>
 
 A refusal prints the kernel, the rule, the count found and declared (and the declared reason, or `undeclared`), what the rule says, each
-finding with where it is, the fix, and the project's note for the rule, if it gave one. Exit 0: nothing refused; 1: a refusal; 2: a tool, text or declarations file that
+finding with where it is (its source line where the listing gives one, and its address), the fix, and the project's note for the rule, if it gave one. Exit 0: nothing refused; 1: a refusal; 2: a tool, text or declarations file that
 is not usable.
 
 ## What a loop holds

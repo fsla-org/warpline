@@ -72,13 +72,16 @@ that stops exporting a column is a refusal, not a silent zero.
   [the floor](../floor/floor.md#the-runs-floor)), and the threads it executed predicated on and its access's bits
   (Predicated-On Thread Instructions Executed and Access Size, `COPY_COLUMNS`, 0 where the page exports none or the
   instruction accesses no memory: what an asynchronous copy, `LDGSTS`, lands, the page refused where it holds one executed
-  without them); `.opcode` is the source's opcode, its predicate left off. The source page's columns
+  without them), and the L2 sectors its global accesses asked for, the profiler's ideal for them and the excess (L2
+  Theoretical Sectors Global, Global Ideal and Global Excessive, `GLOBAL_COLUMNS`: `global_sectors`, `global_ideal`,
+  `global_excess`, read where the page exports all three, the profile's `excess_sectors` true; None where it does not, never 0); `.opcode` is the source's opcode, its predicate left off. The source page's columns
   are the metrics of the sections collected: Address Space, the instructions' counts and the samples are required (`SOURCE_COLUMNS`; a profile without `SourceCounters` has none, and the refusal names the section), and
   the three wavefront columns where an instruction's address space is shared. Nsight Compute exports no wavefront column for a
   kernel with no shared-memory instruction (seen with 2025.3 and the full set): there each instruction's wavefronts are 0,
   since none takes one.
-- `profiles_of(texts)` groups both into a `Profile(kernel, rules, source, has_details, has_source, reasons, has_rules)` for
-  each kernel name (`has_rules`: its details page carries the rule columns): the source pages of several results of one kernel are its rows together (a count over the profiled window).
+- `profiles_of(texts)` groups both into a `Profile(kernel, rules, source, has_details, has_source, reasons, has_rules,
+  has_sector_excess)` for each kernel name (`has_rules`: its details page carries the rule columns; `has_sector_excess`: every
+  source page of it exports `GLOBAL_COLUMNS`): the source pages of several results of one kernel are its rows together (a count over the profiled window).
 
 THE RUN MANIFEST'S PLACE IS THE KERNEL THE PROFILE HOLDS (`warpline.checker.manifest.run_place`, [the run
 manifest](../run/run-manifest.md)): with no `--place`, the profile's one kernel in the static manifest's form
@@ -96,10 +99,11 @@ profile of several a kernel that matches no place is named in a note and judged 
 of its own. A declaration's regex is searched over that place. A rule needs one of the pages (`needs`): where the profile has not
 got it, the run manifest says `profile rule X not run on 'K': the profile has no source page`, never a silent zero; a rule
 over the rule results (`needs = "details"`) on a details page of metrics alone says `... not run on 'K': its details page
-carries no rule results`.
+carries no rule results`; a rule over the global sectors' ideal and excess (`needs = "sectors"`) on a source page without them
+says `... not run on 'K': its source page exports no global sectors' ideal and excess`.
 `warpline.checker.manifest.run_rules(profiles, place, profile_rules)` gives a run manifest its rules.
 
-### The two rules
+### The three rules
 
 A profile rule is a `ProfileRule` (a `Rule` whose `check` takes a profile), in a module of `rules/` that defines
 `PROFILE_RULE`; `rules.profile_registry()` lists them, and `registry()` does not: a binary's rules are the static ones, and a
@@ -108,10 +112,12 @@ holding `details.csv` and/or `source.csv`: small neutral cuts of a real export, 
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
-| `shared_wavefronts_excess` | shared-memory wavefronts in excess of the conflict-free count, by instruction; `where` is the instruction's offset in the kernel (its address less the first row's) | the excess wavefronts EXECUTED, summed: a count over the profiled window | `conflicted` 98304 (three 16-bit loads at 2 wavefronts for 1); quiet: `conflict_free` |
+| `shared_wavefronts_excess` | shared-memory wavefronts in excess of the conflict-free count, by instruction; `where` is the instruction's offset in the kernel (its address less the first row's), and its `line` the instruction's source line where the run manifest is given the binary's line listing (`--lines`: the regions part gives each offset its line; so for every profile rule sited at an offset) | the excess wavefronts EXECUTED, summed: a count over the profiled window | `conflicted` 98304 (three 16-bit loads at 2 wavefronts for 1); quiet: `conflict_free` |
+| `global_sectors_excess` | L2 sectors of global loads, stores, reductions and atomics in excess of what their lanes need, by instruction: the sectors asked for less the profiler's ideal (the sectors the addresses its lanes predicated on touched would take at its access size, perfectly coalesced), the profiler's own `Excessive` column: scattered or padded lanes; `where` is the instruction's offset in the kernel. Not seen, a later stage: lanes clamped onto one address (fewer sectors than lanes, serialized at the L2's atomic unit: no excess) and lines several CTAs touch at once, which need the L2's own atomic and line metrics. `needs = "sectors"` | the excess sectors EXECUTED, summed: a count over the profiled window | `scattered` 131072 (two reductions at 8 sectors a warp where 4 serve); quiet: `coalesced` |
 | `profiler_verdicts` | each `OPT` or `WRN` result of the profiler's built-in rules; `where` is the profiler's rule name, the text its description and estimated speedup; `INF` results are information | 1 a verdict | `fired` 3 (the bank-conflict rule on two kernels); quiet: `informational` |
 
-A declaration allows a count of the profiled window (`shared_wavefronts_excess`), or a number of verdicts
+A declaration allows a count of the profiled window (`shared_wavefronts_excess`, `global_sectors_excess`; a gather scattered by
+design declares its count for its window with the reason), or a number of verdicts
 (`profiler_verdicts`, which does not say which). The profiled window is whatever the profiler captured: a project that
 declares a count states it for its own window.
 

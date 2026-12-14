@@ -1,8 +1,9 @@
 {"python": "3.14"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/checking.md"}
-{"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "d2cb4eba772b1515", "target": "docs/guides/declaring.md#a-site"}
+{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "55b4f62aa27847e7", "target": "docs/guides/declaring.md#a-site"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "cc940bd60baad09c", "target": "docs/guides/declaring.md#beyond-counts"}
-{"pinned_at": "48dd1d1db6ea", "reviewed": true, "sha256": "b482f5cce4485b5b", "target": "docs/guides/writing-a-rule.md#compiler-expansions"}
+{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "b34647d0ad8e0d79", "target": "docs/guides/writing-a-rule.md#compiler-expansions"}
+{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "6d0f18cb1fe9abc4", "target": "docs/guides/writing-a-rule.md#every-finding-at-its-source-line"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/notices.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}

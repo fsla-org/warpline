@@ -49,7 +49,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 FORMAT = "warpline-manifest/1"
@@ -92,10 +92,19 @@ class InputError(ValueError):
 @dataclass(frozen=True)
 class Finding:
     """A SITE of a rule's findings: `where` (an address, an offset, the kernel, a profiler's rule name), `count` (how many sites
-    or units it stands for: what a declaration allows is the sum over a rule's sites) and `what` (the instance in a line)."""
+    or units it stands for: what a declaration allows is the sum over a rule's sites), `what` (the instance in a line) and
+    `line`, its SOURCE LINE where the line info gives one (`file:line`, then ` inlined at file:line` for code inlined into its
+    caller: the innermost inlined frame's place), None where it gives none: the finding keeps `where` alone and says so."""
     where: str
     count: int
     what: str
+    line: str | None = None
+
+    @property
+    def site(self) -> str:
+        """The site as a person reads it: its line and its `where` (`tile.cuh:88 [0x0420]`), or its `where` and that it has
+        no source line."""
+        return f"{self.line} [{self.where}]" if self.line else f"{self.where} (no source line)"
 
 
 @dataclass(frozen=True)
@@ -137,23 +146,28 @@ class RunPart:
     """What a module gives a run manifest from its inputs: the place's figures (the recorder's, from the records), its
     counters, instances and rules (the checker's, from a profiler's exports: each metric collected on the launch, by name, an
     instanced metric's instances by metric and key, and the profile rules' findings), the places a profile names that are not
-    the place, and the lines on what was not run or not measured."""
+    the place, and the lines on what was not run or not measured. `lines`: a site's `where` (an instruction's offset in the
+    kernel) to its source line, given by the module that reads the binary's line listing (`--lines`): every rule site of the place
+    with no line of its own whose `where` it holds takes that line (`run_manifest`)."""
     figures: dict | None = None
     counters: dict[str, int | float] | None = None
     instances: dict[str, dict[str, int | float]] | None = None
     rules: dict[str, RuleFindings] = field(default_factory=dict)
     others: tuple[Place, ...] = ()
     said: tuple[str, ...] = ()
+    lines: dict[str, str] = field(default_factory=dict)
 
 
 def run_manifest(place: str, parts: list[RunPart | str], build: str | None = None) -> Manifest:
     """The run manifest of one run of the kernel `place`, from the parts the modules gave, in order (a text in place of a part
     is a line said: an input not given), of the build `build` (the sha256 of the binary it ran from, `digest_of`). The place's
-    figures are `{}` where no part gives any."""
+    figures are `{}` where no part gives any. A rule site of the place with no line of its own takes the line a part's `lines`
+    gives its `where`."""
     figures: dict = {}
     rules: dict[str, RuleFindings] = {}
     others: list[Place] = []
     said: list[str] = []
+    lines: dict[str, str] = {}
     for part in parts:
         if isinstance(part, str):
             said.append(part)
@@ -166,6 +180,10 @@ def run_manifest(place: str, parts: list[RunPart | str], build: str | None = Non
         rules.update(part.rules)
         others += part.others
         said += part.said
+        lines.update(part.lines)
+    if lines:
+        rules = {name: replace(r, sites=tuple(s if s.line or s.where not in lines else replace(s, line=lines[s.where])
+                                              for s in r.sites)) for name, r in rules.items()}
     return Manifest((Place(place, True, rules, None, figures), *others), tuple(said), None, RUN_FORMAT, build)
 
 
@@ -357,7 +375,8 @@ def report(manifest: Manifest, pattern: str | None = None) -> str:
 
 def _rule_data(r: RuleFindings) -> dict:
     return {"count": r.count, "bound": r.bound, "default": r.default, "declarable": r.declarable, "message": r.message,
-            "fix": r.fix, "sites": [{"where": s.where, "count": s.count, "what": s.what} for s in r.sites]}
+            "fix": r.fix, "sites": [{"where": s.where, **({"line": s.line} if s.line else {}), "count": s.count, "what": s.what}
+                                    for s in r.sites]}
 
 
 def to_data(manifest: Manifest) -> dict:
@@ -425,7 +444,8 @@ def _rules(p: dict) -> dict[str, RuleFindings]:
     for name, r in p["rules"].items():
         where = f"{p['place']}: {name}"
         _need(isinstance(r, dict) and isinstance(r.get("sites"), list), f"{where}: needs sites")
-        sites = tuple(Finding(str(s["where"]), _site_count(s["count"], f"{where}: a site's count"), str(s["what"]))
+        _need(all(s.get("line") is None or isinstance(s["line"], str) for s in r["sites"]), f"{where}: a site's line is a text")
+        sites = tuple(Finding(str(s["where"]), _site_count(s["count"], f"{where}: a site's count"), str(s["what"]), s.get("line"))
                       for s in r["sites"])
         _need(_site_count(r.get("count"), f"{where}: count") == sum(s.count for s in sites), f"{where}: count is not the sites' sum")
         default = r.get("default", 0)

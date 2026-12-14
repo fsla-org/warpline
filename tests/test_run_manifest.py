@@ -209,7 +209,8 @@ class Writing(Files):
         m, _ = self.run_manifest("--record", self.record(), "--profile", SOURCE, "--profile", DETAILS)
         mine = m.places[0]
         self.assertEqual(set(mine.figures), {"health", "launch", "window", "roles"})
-        self.assertEqual({n: r.count for n, r in mine.rules.items()}, {"profiler_verdicts": 2, "shared_wavefronts_excess": 98304})
+        self.assertEqual({n: r.count for n, r in mine.rules.items()},
+                         {"global_sectors_excess": 0, "profiler_verdicts": 2, "shared_wavefronts_excess": 98304})
         other = m.places[1]                                              # the details page's second kernel
         self.assertEqual((other.place, other.kernel, other.figures), ("void sample::edge_kernel<0, 1>(Params)", False, None))
         self.assertIn("note: the profile of 'void sample::edge_kernel<0, 1>(Params)' matches no place "
@@ -341,7 +342,7 @@ class Judging(Files):
         self.assertIn(f"{PLACE}: shared_wavefronts_excess: 98304 found, 0 declared (undeclared)", out)
         code, out, _ = self.compare(path, {"rule": "shared_wavefronts_excess", "allow": 98304})
         self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines()[-1], "1 kernel(s), 1 rule(s): 0 refusal(s)")
+        self.assertEqual(out.splitlines()[-1], "1 kernel(s), 2 rule(s): 0 refusal(s)")     # and global_sectors_excess, 0
 
     def test_a_bound_on_a_run_figure_at_most_or_at_least(self):
         path = self.made("--record", self.record())

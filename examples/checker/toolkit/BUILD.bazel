@@ -1,0 +1,12 @@
+"""FACTS OF THE PINNED TOOLKIT, read off its own output (`tests/checker/test_toolkit.py`): a form the toolkit compiles to
+something other than what was asked, kept as a compile so that a toolkit that fixes or changes it is seen."""
+
+load("//bazel/private:cuda.bzl", "kernel_outputs")
+
+#: the scattered bulk reduction the toolkit compiles to a scattered store
+kernel_outputs(
+    name = "scatter4_reduce",
+    src = "scatter4_reduce.cu",
+    arch = "sm_100a",
+    visibility = ["//:__subpackages__"],
+)

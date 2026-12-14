@@ -38,7 +38,15 @@ ARCHITECTURE ([below](#the-opcode-table)). The graph's instruction offsets must 
 | `marked` | the kernel's MARKED REGIONS: each `@region` name to its spans (`regions.Span`), the markers of the sources its `frames` name, read under the sources' root (`--source-root`, `regions.with_sources`); empty where they mark none, None where no sources were given; not part of what makes two kernels equal. The rule [`region_marks`](../../guides/writing-a-rule.md#region_marks) reads it |
 | `architecture` | the architecture its listing names (`code for sm_100a`, `readers.sass_architectures`), as the hardware facts name it (`sm_100`), whose table read it; None where the listing names none; not part of what makes two kernels equal |
 
-`kernel.async_steps` is the steps of kind `async`.
+`kernel.async_steps` is the steps of kind `async`. `kernel.source_line(address)` is an instruction's SOURCE LINE as a finding
+names it: `file:line` from its inline chain's innermost frame (or `lines`), then ` inlined at file:line` where the chain has a
+caller (`model.line_of`); None where the listing gives none.
+
+`model.loop_branches(body)` is THE BRANCHES OF A LOOP's body (`model.loop_body(kernel, loop)`: its instructions a converged warp
+runs, in address order): each `BSSY` and each forward conditional branch (`model.conditional_branch`: a `BRA` or uniform
+`BRA.U` under a predicate written before it, `@!P0 BRA`, or as its first operand, `BRA.U !UP0, ...`; not `BRA.DIV`, `BRA.CONV`
+or a dead one), the back edge, the guards and an exit laid out as the latch (followed only by register copies and the
+unconditional back edge) left out; `step_branches` and a loop's `branches` figure read it.
 
 `kernel.loop_of(instruction)` is the innermost natural loop around an instruction; `kernel.innermost()` the loops with
 no loop inside them (with a predicate over an instruction, the loops that hold one and no inner loop that does).

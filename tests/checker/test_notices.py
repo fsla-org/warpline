@@ -275,7 +275,7 @@ class Notes(unittest.TestCase):
         lines = {r.rule: r.lines() for r in refusals}["mma_serialized"]
         self.assertEqual(lines[-1], "  note: the project says: see the measurement")
         self.assertTrue(lines[-2].startswith("  fix: "))
-        self.assertTrue(lines[-3].startswith("  at sample::tile() x"))
+        self.assertTrue(lines[-3].startswith("  at sample::tile() (no source line) x"))
         self.assertFalse({r.rule: r.lines() for r in refusals}["wait_injected"][-1].startswith("  note"))
 
 

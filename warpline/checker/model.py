@@ -266,6 +266,12 @@ class Kernel:
     #: table read it; None where the listing names none (every table together). Not part of what makes two kernels equal.
     architecture: str | None = field(default=None, compare=False)
 
+    def source_line(self, address: int) -> str | None:
+        """An instruction's SOURCE LINE as a finding names it (`manifest.Finding.line`): its innermost `file:line`, then, for
+        code inlined into a caller, ` inlined at file:line` (the next frame of its inline chain, `frames`); None where the
+        listing gives it none (or none was given)."""
+        return line_of(self.frames.get(address) or ((self.lines[address],) if address in self.lines else ()))
+
     def registers_of(self, instruction: Instruction) -> tuple[frozenset[str], frozenset[str]]:
         """What an instruction reads and writes: its marks where the kernel has them (`marks`), else its operands'
         (`Instruction.reads`, `Instruction.writes`)."""
@@ -306,6 +312,14 @@ class Kernel:
                  if any(holding(i) for b in lp.blocks for i in self.block(b).instructions)}
         return tuple(lp for lp in self.loops if lp.header in holds
                      and not any(o is not lp and o.blocks < lp.blocks and o.header in holds for o in self.loops))
+
+
+def line_of(chain: Sequence[tuple[str, int]]) -> str | None:
+    """An inline chain (innermost first, `readers.inline_frames`) as a finding's SOURCE LINE: `file:line`, then ` inlined at
+    file:line` where the chain has a caller; None for no chain."""
+    if not chain:
+        return None
+    return f"{chain[0][0]}:{chain[0][1]}" + (f" inlined at {chain[1][0]}:{chain[1][1]}" if len(chain) > 1 else "")
 
 
 #: THE OPCODE TABLE's classes, every architecture's together (`isa.JOINED`; public: a consumer that budgets instructions by
@@ -558,6 +572,50 @@ def _cold_blocks(entry: str, by_block: dict[str, list[Instruction]], successors:
                 seen.add(nxt)
                 work.append(nxt)
     return set(successors) - seen
+
+
+#: a branch's predicate written as its first operand (`BRA.U !UP0, 0x1d0`: Blackwell's uniform branch) rather than before it
+_OPERAND_PREDICATE = re.compile(r"^!?U?P(?:T|[0-9]+)$")
+#: an unpredicated register copy, what may stand between a loop's exit and its back edge in its latch
+_COPY = re.compile(r"^(MOV|IMAD\.MOV(\.U32)?)$")
+
+
+def conditional_branch(ins: Instruction) -> bool:
+    """A `BRA` (or uniform `BRA.U`) under a predicate, before it (`@!P0 BRA`) or as its first operand (`BRA.U !UP0, ...`); not
+    the convergence guards `BRA.DIV` and `BRA.CONV`, and not one under `@!PT` (dead code)."""
+    mods = ins.opcode.split(".")[1:]
+    if ins.base != "BRA" or ins.dead or any(m in ("DIV", "CONV") for m in mods):
+        return False
+    ops = [o.strip() for o in ins.operands.split(",")]
+    return bool(ins.predicate and ins.predicate != "@PT") or (len(ops) > 1 and bool(_OPERAND_PREDICATE.match(ops[0])))
+
+
+def loop_branches(body: Sequence[Instruction]) -> list[Instruction]:
+    """THE BRANCHES OF A LOOP'S BODY (`body`: the instructions of its blocks a converged warp runs, dead ones left out, in address
+    order): each convergence barrier (`BSSY`) and each forward conditional branch (`conditional_branch`, to a higher address).
+    Not counted: the conditional back edge (a backward branch), the `BRA.DIV`/`BRA.CONV` guards of a collective's cold fallback,
+    and the loop's exit laid out as its LATCH: a forward conditional branch out past the body's last instruction, followed by
+    nothing but unpredicated register copies and the unconditional back edge, the body's last instruction."""
+    if not body:
+        return []
+    last = body[-1]
+    latch = last.predicate == "" and not conditional_branch(last)
+    found = []
+    for j, ins in enumerate(body[:-1]):
+        forward = conditional_branch(ins) and ins.target is not None and ins.target > ins.address
+        copies = all(_COPY.match(i.opcode) and i.predicate == "" for i in body[j + 1:-1])
+        if forward and latch and ins.target > last.address and copies:
+            continue
+        if ins.base == "BSSY" or forward:
+            found.append(ins)
+    return found
+
+
+def loop_body(kernel: "Kernel", lp: Loop) -> list[Instruction]:
+    """A loop's instructions a converged warp runs, in address order: those of its blocks that are not cold, dead ones left
+    out (an inner loop's included)."""
+    return sorted((i for b in lp.blocks if not (blk := kernel.block(b)).cold for i in blk.instructions if not i.dead),
+                  key=lambda i: i.address)
 
 
 def cold_addresses(sass: Sequence[readers.SassLine], labels: Mapping[str, int]) -> set[int]:

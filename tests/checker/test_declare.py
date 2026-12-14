@@ -72,8 +72,59 @@ class Declarations(unittest.TestCase):
         (refusal,) = collection.check(kernels("step_rolled", "rolled"), registry(), [])
         text = "\n".join(refusal.lines())
         self.assertIn("sample::tile(): step_rolled: 4 found, 0 declared", text)
-        self.assertIn("at 0x0020 x4", text)
+        self.assertIn("at 0x0020 (no source line) x4", text)
         self.assertIn("fix:", text)
+
+
+class Sites(unittest.TestCase):
+    """EVERY FINDING AT ITS SOURCE LINE, two fields: `where` (the address) and `line`; `at` matches the line (a finding's `where`
+    where it has none), `where` the address."""
+    FOUND = [declare.Finding("0x0100", 1, "one", "k.cu:12"), declare.Finding("0x0180", 1, "two", "k.cu:12"),
+             declare.Finding("0x0200", 1, "three", "tile.cuh:40 inlined at k.cu:20"), declare.Finding("cycle counter", 1, "four")]
+
+    def refused(self, *entries):
+        return declare.judge("tile()", "stack_memory", self.FOUND, "m", "f", decls(*entries))
+
+    def test_at_is_a_line_and_where_an_address(self):
+        (r,) = self.refused({**entry(allow=2), "at": r"k\.cu:12$"})
+        self.assertEqual([f.what for f in r.findings], ["three", "four"])           # the line's two sites allowed, the rest not
+        (rest,) = self.refused({**entry(allow=1), "at": r"k\.cu:12$", "where": "^0x0180$"})   # one of the line's two sites
+        self.assertEqual([f.what for f in rest.findings], ["one", "three", "four"])
+        (r, _) = self.refused({**entry(allow=0), "at": r"k\.cu:12$", "where": "^0x0180$"})
+        self.assertEqual(([f.what for f in r.findings], r.reason), (["two"], "measured and accepted; at " + repr(r"k\.cu:12$") + " and where '^0x0180$'"))
+        self.assertEqual([f.what for f in self.refused({**entry(allow=1), "at": "tile.cuh:40 inlined at k.cu:20"})[0].findings],
+                         ["one", "two", "four"])                                      # a header's line, by its caller
+
+    def test_a_finding_with_no_line_is_matched_at_its_where(self):
+        (r,) = self.refused({**entry(allow=1), "at": "^cycle counter$"})
+        self.assertNotIn("four", [f.what for f in r.findings])
+        (r,) = self.refused({**entry(allow=1), "at": "^0x0100$"})                    # a site with a line is matched at its line
+        self.assertIn("one", [f.what for f in r.findings])
+
+    def test_the_refusal_prints_both(self):
+        (r,) = self.refused()
+        self.assertEqual(r.lines()[2:6], ["  at k.cu:12 [0x0100] x1: one", "  at k.cu:12 [0x0180] x1: two",
+                                          "  at tile.cuh:40 inlined at k.cu:20 [0x0200] x1: three",
+                                          "  at cycle counter (no source line) x1: four"])
+
+    def test_where_is_a_regex(self):
+        with self.assertRaises(declare.DeclarationError):
+            decls({**entry(), "where": "("})
+
+    def test_a_manifest_keeps_the_line(self):
+        from warpline import manifest as manifest_mod
+        rules = {"stack_memory": manifest_mod.RuleFindings(4, tuple(self.FOUND), "m", "f")}
+        m = manifest_mod.Manifest((manifest_mod.Place("tile()", False, rules),))
+        text = manifest_mod.dumps(m)
+        self.assertEqual(manifest_mod.loads(text).places[0].rules["stack_memory"].sites, tuple(self.FOUND))
+        self.assertNotIn('"line": null', text)                                       # a site with no line has no `line`
+
+    def test_a_run_part_gives_its_sites_their_lines(self):
+        from warpline import manifest as manifest_mod
+        found = manifest_mod.RuleFindings(2, (declare.Finding("0x0010", 1, "a"), declare.Finding("0x0020", 1, "b")), "m", "f")
+        m = manifest_mod.run_manifest("tile()", [manifest_mod.RunPart(rules={"shared_wavefronts_excess": found}),
+                                                 manifest_mod.RunPart(lines={"0x0010": "k.cu:3"})])
+        self.assertEqual([s.line for s in m.places[0].rules["shared_wavefronts_excess"].sites], ["k.cu:3", None])
 
 
 class Command(unittest.TestCase):

@@ -114,6 +114,13 @@ class Grouping(unittest.TestCase):
                          (20 + 50, 128 + 128, 64 + 128))
         self.assertEqual(got["store"]["stalls"], {"barrier": 18, "long_sb": 2 + 5, "math": 45})
 
+    def test_the_part_gives_each_offset_its_source_line(self):
+        """A profile rule's site at an offset takes its line from here (`manifest.run_manifest`): the fold helper's lines with
+        the line each was inlined at."""
+        lines = self.part().lines
+        self.assertTrue(lines and all(k.startswith("0x") for k in lines))
+        self.assertTrue(any("carry_fold.cuh:7 inlined at " in v and v.endswith("kernel.cu:60") for v in lines.values()), lines)
+
     def test_lone_page_is_paired_without_a_place(self):
         self.assertEqual(self.part(place=None).figures["regions"], EXPECTED)
 

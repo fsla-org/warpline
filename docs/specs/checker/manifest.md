@@ -67,7 +67,11 @@ bound rule with no declaration, its figure alone), then each bound declared on i
 - A kernel lists every rule of the model that ran, counts of 0 included, in the registry's order. A notice rule is listed
   where a notice was counted under it. No profile rule is ever in it: those are a run's ([the run manifest](../run/run-manifest.md)).
   The counts of a rule are over its SITES (where, how many, what), and `count` is their sum: what a declaration's `allow` is
-  compared with.
+  compared with. A site carries TWO FIELDS for where it is: `where`, the address (or the place a rule names), and `line`, its
+  source line (`file:line`, then ` inlined at file:line` for code inlined into a caller), written where the listing with
+  source-line marks gave one and absent where it gave none ([every finding at its source
+  line](../../guides/writing-a-rule.md#every-finding-at-its-source-line)): `{"where": "0x0420", "line": "tile.cuh:88", "count":
+  1, "what": "..."}`. A declaration's `at` reads the line, its `where` the address ([a site](../../guides/declaring.md#a-site)).
 - `message` and `fix` are the rule's own words (a notice rule's are its rows' reasons and fixes), so the manifest is enough to
   print a refusal.
 - `bound`: the rule reports a figure (a byte count, an instruction count): with no declaration it is shown, never refused.
@@ -116,7 +120,8 @@ The same figures are in the file, in each kernel's `figures`:
                 "loops_keyed_by": "source file and position",
                 "loops": {"held_many.cu/1": {"at": "held_many.cu:15", "copies": 1, "live": 30, "read": 4, "instructions": 8,
                                              "class": {"tensor": 0, ..., "integer_address": 4, "other": 0},
-                                             "global_loads": 1, "global_stores": 0, "shared_loads": 0, "shared_stores": 0}}}
+                                             "global_loads": 1, "global_stores": 0, "shared_loads": 0, "shared_stores": 0,
+                                             "branches": 0}}}
 
 - `code`: the kernel's CODE, its assembled instructions' digest (`readers.sass_code`: SHA-256 over each instruction line and
   each encoding line of its listing, whitespace normalised, in order; the first 13 hex digits as an integer, exact in any JSON
@@ -153,7 +158,10 @@ The same figures are in the file, in each kernel's `figures`:
   not counted, the code of inner loops is); `class/<name>`: those by the model's unit classes ([the model](model.md)),
   spelled with `_` for a space or a slash (`shared_load`, `select_compare`, `integer_address`) and every class present, zeros
   included, with `other` for none; `global_loads`, `global_stores`, `shared_loads`, `shared_stores`: the loop's instructions of
-  those kinds (atomics and asynchronous copies are not counted).
+  those kinds (atomics and asynchronous copies are not counted); `branches`: its convergence barriers (`BSSY`) and forward
+  conditional branches in the blocks a converged warp runs, inner loops' included, the back edge, the collectives'
+  `BRA.DIV`/`BRA.CONV` guards and an exit laid out as the latch left out (`model.loop_branches`, the count `step_branches`
+  reads in a loop of steps): a figure a project bounds, and the branch probe (`branch.taken`) prices.
 - `rules/<rule>`: each rule's count at the kernel: a finding is a field.
 
 A FIELD is the number at a path (the names above joined by `/`). Notices at places that are not kernels have no figures.
@@ -177,7 +185,7 @@ else the rule's default. A refusal names the kernel, the rule, the count found, 
 
     sample::tile(): stack_memory: 128 found, 64 declared (the staging array)
       the kernel uses stack memory (local memory): its accesses are far slower than registers
-      at 0x0020 x128: a 128-byte stack frame; 0 LDL and 0 STL instruction(s) in the listing
+      at 0x0020 (no source line) x128: a 128-byte stack frame; 0 LDL and 0 STL instruction(s) in the listing
       fix: ...
 
 **`bound`**: each field `figure` matches, at each kernel `kernel` matches, is compared with `at_most`, `at_least` (one, a number

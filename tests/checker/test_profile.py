@@ -204,7 +204,7 @@ class Readers(unittest.TestCase):
 
 class Rules(unittest.TestCase):
     def test_the_profile_rules_are_their_own_registry(self):
-        self.assertEqual(sorted(profile_registry()), ["profiler_verdicts", "shared_wavefronts_excess"])
+        self.assertEqual(sorted(profile_registry()), ["global_sectors_excess", "profiler_verdicts", "shared_wavefronts_excess"])
         self.assertFalse(set(profile_registry()) & set(registry()))
 
     def test_each_rule_on_each_fixture(self):
@@ -221,6 +221,24 @@ class Rules(unittest.TestCase):
         self.assertEqual([(f.count) for f in found], [32768] * 3)
         self.assertEqual(found[0].where, f"{0x900f21d90 - 0x900f1e200:#06x}")      # the offset in the kernel
         self.assertIn("LDS.U16 R20, [R0]: 65536 wavefronts, 32768 without conflicts, 32768 in excess", found[0].what)
+
+    def test_global_sectors_in_excess_by_instruction(self):
+        (p,) = profiles("global_sectors_excess", "scattered")
+        self.assertTrue(p.has_sector_excess)
+        found = profile_registry()["global_sectors_excess"].check(p)
+        self.assertEqual([f.count for f in found], [65536] * 2)                    # two reductions at 8 sectors where 4 serve
+        self.assertIn("RED.E.ADD.F32.FTZ.RN.STRONG.GPU [R82.64], R16: 131072 L2 sectors, 65536 for its lanes, 65536 in excess",
+                      found[0].what)
+        (row,) = [r for r in p.source if r.opcode.startswith("LDG")]
+        self.assertEqual((row.global_sectors, row.global_ideal, row.global_excess), (1048576, 1048576, 0))   # coalesced: none
+
+    def test_a_page_without_the_global_ideal_does_not_run_it_and_says_so(self):
+        text = (FIXTURES.parent / "usage" / "source.csv").read_text()                    # sectors, but no ideal or excess
+        (p,) = ncu.profiles_of([text])
+        self.assertEqual((p.has_sector_excess, p.source[0].global_excess), (False, None))
+        part = collection.run_rules([p], p.kernel, profile_registry())
+        self.assertNotIn("global_sectors_excess", part.rules)
+        self.assertTrue(any("global_sectors_excess not run" in s and "no global sectors' ideal and excess" in s for s in part.said))
 
     def test_the_profilers_verdicts_are_findings_named_by_its_rule(self):
         ps = profiles("profiler_verdicts", "fired")

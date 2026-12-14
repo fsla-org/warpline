@@ -49,7 +49,7 @@ from typing import Callable
 from .. import manifest as formats
 from . import ncu, readers
 from .manifest import same_kernel
-from .model import Kernel
+from .model import Kernel, line_of
 from .readers import ReaderError
 
 OTHER = "other"
@@ -257,12 +257,14 @@ def regions_part(texts: list[str], listing: str, root: Path, place: str | None,
                  demangle: Callable[[list[str]], dict[str, str]]) -> formats.RunPart:
     """The run manifest's `regions` part from the profile's exports and the binary's line listing, of
     the kernel `place` (None: the exports' lone kernel): the regions are the markers of the sources the listing names, read under
-    `root`."""
+    `root`. Its `lines` give each instruction's offset its source line (`model.line_of`), the line a profile rule's site at that
+    offset takes (`manifest.run_manifest`)."""
     page = _page(texts, place)
     _, table = _function(listing, page.kernel, demangle)
     regions, absent = marked_regions([file for chain in table.values() for file, _ in chain], root)
     figures, said = group(page, table, regions)
-    return formats.RunPart(figures={"regions": figures}, said=tuple(absent + said))
+    lines = {f"{offset:#06x}": line for offset, chain in table.items() if (line := line_of(chain))}
+    return formats.RunPart(figures={"regions": figures}, said=tuple(absent + said), lines=lines)
 
 
 def report(figures: dict) -> str:

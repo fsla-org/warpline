@@ -4,7 +4,7 @@
 {"pinned_at": "bbd89b3c879f", "reviewed": true, "sha256": "d834794d7be7e2e7", "target": "docs/guides/run-layer.md#a-session"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "d0df38aea1a1fa07", "target": "docs/guides/stamping.md#5-coarse-first-then-one-detail-merged-on-anchors"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
-{"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "9235db14985d6cdd", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
+{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "a51fedd1e642afc4", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/facts/hardware-facts.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "cb3910ffa4b06325", "target": "docs/specs/facts/hardware-facts.md#a-card"}
 {"pinned_at": "58eb354fa908", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}
@@ -28,7 +28,7 @@
 {"pinned_at": "629b6b3d715d", "reviewed": true, "sha256": "4e16054594bff190", "target": "docs/specs/probes/diagnostics.md#the-session"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
 {"pinned_at": "5cc42ecc868c", "reviewed": true, "sha256": "7ebbc0fadf3b0956", "target": "docs/specs/run/run-manifest.md#one-launch"}
-{"pinned_at": "94137bf68372", "reviewed": true, "sha256": "3ad916b6a118ecd1", "target": "docs/specs/run/run-manifest.md#the-twin"}
+{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "6c593c4ae41a35b5", "target": "docs/specs/run/run-manifest.md#the-twin"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "include/warpline/compose.hpp"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "", "target": "include/warpline/pricing.hpp"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common"}

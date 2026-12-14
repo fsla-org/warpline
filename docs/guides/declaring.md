@@ -11,7 +11,8 @@ The module holds no threshold. A project's JSON file says, per kernel and rule, 
 
 - `kernel`: a regex, matched with `re.search` against the DEMANGLED name.
 - `rule`: a registered rule's name (a rule of the model, a [profile rule](../specs/checker/profile.md), or a rule a row of the [notice ledger](../specs/checker/notices.md) counts its notices under). `allow`: the count of its findings the kernel may have (what `Finding.count` sums to). For a notice rule the kernel is the function the notice names (demangled). A declaration carries no architecture: a project attaches its declarations per build target, which is one architecture.
-- `at` (optional): the SITE the declaration is for, a regex searched in a finding's `where` ([a site](#a-site)).
+- `at` (optional): the SITE the declaration is for, a regex searched in a finding's source line (its `where` where it has
+  none); `where` (optional), a regex searched in its address ([a site](#a-site)).
 - `reason`: required, a sentence. An empty reason, an unknown rule or a bad regex is an error (exit 2).
 - Undeclared means the rule's default: zero for a rule of the model, and the notice row's own allowance for a notice (0, a count, or none: accepted). When several declarations match a kernel and a rule, the first in file order applies.
 - A declaration may TIGHTEN as well as allow: `allow: 0` on a notice the ledger accepts by default (`wgmma_arrive_injected`, `unreachable_loop`) refuses it at the kernels the regex names.
@@ -41,18 +42,36 @@ counts alone.
 
 ## A site
 
-A declaration with `at` allows only the findings whose `where` (a source line `file:line` where the listing with source-line
-marks is given, an address, the place a rule names) its regex matches, up to its `allow`; the declarations with a site take
-their findings first, in file order, each judged against its own `allow`, and the rest are judged by the first declaration of
-the rule at the kernel with no site, else the rule's default. So a project opts one finding in where it is, and the same
-finding elsewhere in the kernel is still refused:
+A finding has TWO FIELDS for where it is: `where`, its address (or `kernel`, a clock's name, a profiler rule's name, the place a
+notice names), and `line`, its source line, `file:line`, then ` inlined at file:line` for code inlined into a caller (the line
+it was inlined at), where the listing with source-line marks is given ([every finding at its source
+line](writing-a-rule.md#every-finding-at-its-source-line)). A declaration names a site by either:
+
+- `at`: a regex searched in the finding's `line`, the default; in its `where` for a finding with no line (a clock's name, a
+  profiler rule's, an address where no listing gave lines);
+- `where`: a regex searched in the finding's `where`, for one of the several sites one line compiles to (with `at`, both must
+  match).
+
+It allows only the findings whose site it names, up to its `allow`; the declarations with a site take their findings first, in
+file order, each judged against its own `allow`, and the rest are judged by the first declaration of the rule at the kernel
+with no site, else the rule's default. So a project opts one finding in where it is, and the same finding elsewhere in the
+kernel is still refused:
 
 ```json
 {"kernel": "^my::tile<", "rule": "expansion_float_division", "at": "tile\\.cuh:88$", "allow": 1,
  "reason": "the epilogue's one exact division a CTA: the output's contract is IEEE"}
 ```
 
-A refusal of a sited group names the declaration's reason and its site. Under `"strict": true`, a sited declaration that
+A line in a header is the header's line wherever it is inlined; the line it was inlined at follows it (`at` searches the whole
+text, so `kernel\\.cu:40` names one inlining of it, and `tile\\.cuh:88( |$)` all of them). A refusal prints each finding's line
+and address (`at tile.cuh:88 [0x0420] x1: ...`, or `at 0x0420 (no source line) x1: ...`), and a refusal of a sited group names
+the declaration's reason and its site.
+
+A PROJECT'S DECLARATIONS MOVE TO LINES: a declaration whose `at` named an address (`"at": "^0x0420$"`) still matches where its
+build gives no listing (the finding keeps its `where`); where the build gives one, the finding has a line and `at` is read
+against it, so the declaration is rewritten to the line the refusal prints (`"at": "tile\\.cuh:88$"`), or to `"where":
+"^0x0420$"` to keep naming the address. An `at` that named a source line (an expansion's, `region_marks'`) is unchanged: the
+line moved from `where` to `line`, and `at` reads it there. Under `"strict": true`, a sited declaration that
 allows findings no site it names has is refused. The [compiler-expansion rules](writing-a-rule.md#compiler-expansions) are
 declared this way.
 
@@ -69,7 +88,7 @@ A refusal prints the rule's finding, the rule's generic fix, then the project's 
 
     sample::tile(): stack_memory: 128 found, 0 declared
       the kernel uses stack memory (local memory): its accesses are far slower than registers
-      at 0x0020 x128: a 128-byte stack frame; ...
+      at 0x0020 (no source line) x128: a 128-byte stack frame; ...
       fix: remove the spill (...)
       note: the project's own words ...
 
@@ -85,19 +104,20 @@ from warpline.checker import manifest
 missing = set(manifest.rule_names()) - set(json.load(open("declarations.json")).get("notes", {}))
 ```
 
-Today the list is `accumulator_moved`, `build_info`, `clock_read`, `clock_uniform`, `convergence_call`, `expansion_float_division`,
+Today the list is `accumulator_moved`, `branch_around_access`, `build_info`, `clock_read`, `clock_uniform`, `constant_reload_in_loop`, `convergence_call`, `expansion_float_division`,
 `expansion_float_reciprocal`, `expansion_float_sqrt`, `expansion_integer_division`, `expansion_slow_call`,
-`expansion_transcendental`, `expansion_wide_integer`, `function_size`, `launch_bound_discarded`, `load_behind_load`,
-`load_in_trip`, `local_memory_used`, `loop_convergence`, `loop_held`, `mma_serialized`, `profiler_verdicts`,
-`register_spill`, `setmaxnreg_ignored`, `shared_wavefronts_excess`, `stack_memory`, `step_branches`, `step_conversion`,
+`expansion_transcendental`, `expansion_wide_integer`, `function_size`, `global_sectors_excess`, `launch_bound_discarded`, `load_behind_load`,
+`load_in_trip`, `local_memory_used`, `loop_convergence`, `loop_held`, `mma_serialized`, `profiler_verdicts`, `region_marks`,
+`register_spill`, `setmaxnreg_ignored`, `shared_wavefronts_excess`, `shared_window_in_loop`, `stack_memory`, `step_branches`, `step_conversion`,
 `step_density`, `step_gap`, `step_global`, `step_port`, `step_predicated`, `step_rolled`, `step_serialized`, `step_work`,
 `store_reload`, `store_unfenced`, `tensor_load_in_trip`, `unreachable_loop`, `unused_variable`, `variable_unset`, `wait_after_issue`,
 `wait_all_with_work`, `wait_injected` and `wgmma_arrive_injected`.
 
 ## A bound
 
-Five rules report a figure, not a count: `function_size` (instructions a function, padding excluded), `step_port` (bytes a
-step puts through the shared-memory port), `step_work` (instructions a step), `step_density` (static instructions a step) and
+Seven rules report a figure, not a count: `function_size` (instructions a function, padding excluded), `loop_held` (the most
+registers live at a loop's top), `constant_reload_in_loop` (the parameter-bank loads inside loops), `step_port` (bytes a step
+puts through the shared-memory port), `step_work` (instructions a step), `step_density` (static instructions a step) and
 `step_gap` (the longest run without a step in a step loop). Their `allow` is the project's bound, and with none declared the figure is printed and nothing is refused:
 
 ```json

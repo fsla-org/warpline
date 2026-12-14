@@ -2,6 +2,8 @@
   {"kernel": "^held_many\\(", "rule": "loop_held", "allow": 30, "reason": "the kernel's point: twenty-four loaded words held across the loop"},
   {"kernel": "^held_many\\(", "rule": "load_in_trip", "allow": 1, "reason": "the loop's one load, summed in the trip: not the point"},
   {"kernel": "^held_many\\(", "rule": "function_size", "allow": 110, "reason": "a bound on the kernel's size, with room for a few instructions"},
+  {"kernel": "^held_many\\(", "rule": "constant_reload_in_loop", "allow": 0, "reason": "the loop holds what it reads of its parameters: none loaded again each trip"},
+  {"kernel": "^held_many\\(", "check": "bound", "figure": "loops/.*/branches", "exactly": 0, "reason": "the loop is one straight block and its back edge"},
   {"kernel": "^held_many\\(", "check": "bound", "figure": "kernel/registers", "at_most": 40, "reason": "the register budget of the launch"},
   {"kernel": "^held_many\\(", "check": "bound", "figure": "loops/.*/live", "at_least": 24, "reason": "the held words are the kernel's point: fewer means the example no longer shows them"},
   {"kernel": "^held_many\\(", "check": "hash", "fields": "loops/.*/(live|read|instructions|global_loads)", "hash": "37977f91bc7650c2",

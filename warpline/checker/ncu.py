@@ -25,7 +25,10 @@ are 0 because no instruction takes one. A stall reason is a column too: the reas
 (`SourceProfile.reasons`), so a reason it does not export is told apart from a reason that sampled nothing. THE L2 SECTORS
 (`L2_COLUMNS`: the sectors an instruction's global and local accesses ask of the L2, as their addresses make them) are read
 where the page exports them (`SourceProfile.sectors`, false where it does not: a row's `sectors` is then None, never 0); only
-the run's usage reads them (`usage.py`), and it says when a page has none. THE LANES AND THE ACCESS SIZE (`COPY_COLUMNS`: the
+the run's usage reads them (`usage.py`), and it says when a page has none. THE GLOBAL SECTORS' IDEAL AND EXCESS
+(`GLOBAL_COLUMNS`: the L2 sectors an instruction's global accesses asked for, the profiler's ideal for the addresses its lanes
+touched, and the difference) are read where the page exports all three (`SourceProfile.excess_sectors`; a row's three None
+where it does not, never 0): the profile rule `global_sectors_excess` reads them, and is not run on a page without them. THE LANES AND THE ACCESS SIZE (`COPY_COLUMNS`: the
 threads an instruction executed predicated on, and its access's bits) are what an asynchronous copy (`LDGSTS`) lands in
 shared memory, and are required where the page holds one executed.
 """
@@ -74,6 +77,12 @@ class SourceRow:
     #: where the page exports none or the instruction accesses no memory (`-`)
     lanes: int = 0
     size: int = 0
+    #: the L2 sectors its global accesses asked for, the profiler's ideal for them (the sectors the addresses its lanes
+    #: predicated on touched would take, perfectly coalesced) and the difference (`GLOBAL_COLUMNS`), executed; None where the
+    #: page exports none of them
+    global_sectors: int | None = None
+    global_ideal: int | None = None
+    global_excess: int | None = None
 
     @property
     def opcode(self) -> str:
@@ -87,11 +96,12 @@ class SourceRow:
 class SourceProfile:
     """One result's source page: the kernel, a row an instruction, and the stall reasons the page exports (a row's `stalls`
     leaves out a reason that sampled nothing; a reason not in `reasons` was not exported), and whether it exports the L2
-    sectors (`L2_COLUMNS`)."""
+    sectors (`L2_COLUMNS`) and the global sectors' ideal and excess (`GLOBAL_COLUMNS`)."""
     kernel: str
     rows: tuple[SourceRow, ...]
     reasons: tuple[str, ...] = ()
     sectors: bool = False
+    excess_sectors: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,6 +117,9 @@ class Profile:
     #: its details page carries the rule columns (the profile collected a section, whose rules ran); a details page of
     #: metrics alone does not, and a rule over the rule results is not run on it
     has_rules: bool = False
+    #: every source page of it exports the global sectors' ideal and excess (`GLOBAL_COLUMNS`); a rule over them is not run
+    #: where one does not
+    has_sector_excess: bool = False
 
 
 #: the flags `ncu --import REPORT` prints each page with: the one place the runner and the readers agree on the exports
@@ -140,6 +153,9 @@ L2_COLUMNS = ("L2 Theoretical Sectors Global", "L2 Theoretical Sectors Local")
 #: the columns of what an asynchronous copy into shared memory (`LDGSTS`) lands: its threads predicated on and its access's
 #: bits; the page must have them where it holds such a copy executed (Nsight Compute 2026.4's `SourceCounters` exports both)
 COPY_COLUMNS = ("Predicated-On Thread Instructions Executed", "Access Size")
+#: the columns of the L2 sectors a global access asked for, the profiler's ideal for its lanes and the excess, read where the
+#: page exports all three (`SourceProfile.excess_sectors`), a row's three None where it does not, never 0
+GLOBAL_COLUMNS = ("L2 Theoretical Sectors Global", "L2 Theoretical Sectors Global Ideal", "L2 Theoretical Sectors Global Excessive")
 #: the opcode (its base) of an asynchronous copy from global into shared memory, `cp.async`
 COPY_OPCODE = "LDGSTS"
 
@@ -249,6 +265,7 @@ def source_rows(text: str) -> SourceProfile:
                           f"without them is refused, never read as 0")
     reasons = {name[len("stall_"):]: i for name, i in head.items() if name.startswith("stall_") and "(" not in name}
     sectors = not _missing(head, L2_COLUMNS)
+    excess = not _missing(head, GLOBAL_COLUMNS)
     copies = any(_opcode_base(row[1]) == COPY_OPCODE and _count(row[head["Instructions Executed"]]) for row in table[2:])
     if copies and (missing := _missing(head, COPY_COLUMNS)):
         raise ReaderError(f"the source page has asynchronous copies into shared memory ({COPY_OPCODE}) and lacks the column(s) "
@@ -267,8 +284,9 @@ def source_rows(text: str) -> SourceProfile:
                               {r: _count(row[i]) for r, i in reasons.items() if _count(row[i])},
                               _count(row[head["Warp Stall Sampling (All Samples)"]]),
                               sum(_count(row[head[name]]) for name in L2_COLUMNS) if sectors else None,
-                              *(_size(row[head[name]]) if name in head else 0 for name in COPY_COLUMNS)))
-    return SourceProfile(table[0][1], tuple(rows), tuple(reasons), sectors)
+                              *(_size(row[head[name]]) if name in head else 0 for name in COPY_COLUMNS),
+                              *(_size(row[head[name]]) if excess else None for name in GLOBAL_COLUMNS)))
+    return SourceProfile(table[0][1], tuple(rows), tuple(reasons), sectors, excess)
 
 
 def _opcode_base(source: str) -> str:
@@ -456,6 +474,7 @@ def profiles_of(texts: list[str]) -> list[Profile]:
     named: dict[str, str] = {}
     detailed: set[str] = set()
     ruled: set[str] = set()
+    excess: dict[str, bool] = {}
     for text in texts:
         if kind_of(text) == "details":
             for _, kernel in details_results(text):
@@ -471,6 +490,7 @@ def profiles_of(texts: list[str]) -> list[Profile]:
             named.setdefault(key, sp.kernel)
             sources[key] = sources.get(key, ()) + sp.rows
             reasons[key] = tuple(dict.fromkeys([*reasons.get(key, ()), *sp.reasons]))
+            excess[key] = excess.get(key, True) and sp.excess_sectors
     return [Profile(name, tuple(rules.get(key, ())), sources.get(key, ()), key in detailed, key in sources,
-                    reasons.get(key, ()), key in ruled)
+                    reasons.get(key, ()), key in ruled, excess.get(key, False))
             for key, name in named.items()]

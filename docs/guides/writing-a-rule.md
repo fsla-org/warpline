@@ -20,8 +20,18 @@ RULE = Rule(
 )
 ```
 
-A `Finding` is `(where, count, what)`: an address (or `kernel`), how many sites or units it stands for, and the
-instance in a line. A rule's count on a kernel is the sum of its findings' counts; that is what a declaration allows.
+<a id="every-finding-at-its-source-line"></a>
+
+A `Finding` is `(where, count, what, line)`: an address (or `kernel`, or the place a rule names), how many sites or units it
+stands for, the instance in a line, and its source line. A rule's count on a kernel is the sum of its findings' counts; that is
+what a declaration allows. EVERY FINDING AT ITS SOURCE LINE: a rule sites a finding at an instruction's address and leaves
+`line` empty; one pass after the rules run (`manifest.sited`) gives each finding whose `where` is an address its instruction's
+line (`Kernel.source_line`: `file:line`, then ` inlined at file:line` for code inlined into its caller, the inline chain's next
+frame, where the listing carries the inline frames), where the listing with source-line marks is given (`--lines`,
+`warpline_check(lines = ...)`). A finding with no line keeps its `where` alone, and a refusal says so (`at 0x0020 (no source
+line) x128: ...`); one with both prints both (`at tile.cuh:88 [0x0420] x1: ...`). A rule sets `line` itself only for a site
+that has no address (`region_marks`' empty marker). A declaration matches the line by default
+([a site](declaring.md#a-site)).
 
 ## Fixtures
 
@@ -77,7 +87,7 @@ declared`) and never refused; a declaration's `allow` is the project's bound, an
 | `clock_uniform` | a cycle-counter reading moved into a uniform register (`S2UR`) and summed there (`UIADD3`), until the register is next written | 1 a sum | `summed` 1; quiet: `overwritten`, `vector_sum` |
 | `convergence_call` | a `CALL` into a convergence subroutine (a body of 8 instructions or fewer that syncs the warp, runs one collective and returns) in a block a converged warp reaches; a call behind a `BRA.CONV`, in a `BRA.DIV` fallback or in dead code is cold, and a call into a longer slow path is no subroutine | 1 a call | `hot_call` 1; quiet: `guarded_conv`, `guarded_div`, `slow_path` |
 | `step_predicated` | a tensor step under a predicate (`@P0 HGMMA`), not `@!PT` dead code | 1 a step | `predicated` 1; quiet: `plain`, `dead` |
-| `step_branches` | a `BSSY` or a forward conditional `BRA` inside an innermost loop that holds steps; not the conditional back edge, the `BRA.DIV`/`BRA.CONV` guards, or the exit laid out as the loop's latch (a forward exit after the last step followed only by register copies and the unconditional back edge) | 1 a branch | `in_step` 2; quiet: `latch_exit`, `straight_body` |
+| `step_branches` | a `BSSY` or a forward conditional `BRA` inside an innermost loop that holds steps; not the conditional back edge, the `BRA.DIV`/`BRA.CONV` guards, or the exit laid out as the loop's latch (a forward exit after the last step followed only by register copies and the unconditional back edge): `model.loop_branches`, the count a loop's `branches` figure holds ([the manifest](../specs/checker/manifest.md#a-kernels-figures)) | 1 a branch | `in_step` 2; quiet: `latch_exit`, `straight_body` |
 | `step_conversion` | `F2I`, `I2F`, `F2F` or `MUFU` inside an innermost loop that holds steps | 1 an instruction | `in_loop` 2; quiet: `outside_loop`, `fma_form` |
 | `step_global` | a global access (`LDG`, `STG`, `RED`, `ATOMG`, a bulk copy out) inside an innermost loop that holds steps, other than a staging copy in (`LDGSTS`, `UBLKCP.S.G`, `UTMALDG`) | 1 an instruction | `in_loop` 2; quiet: `staged`, `outside_loop` |
 | `function_size` (bound) | the instructions of a function as the model holds them: the listing up to the graph's last instruction and the bodies the graph does not hold, padding (the self-branch and `NOP`s the toolkit appends) excluded; `@!PT` code stays, it is code the function has | instructions | `small` 4, `padded` 4, `large` 11 (a bound rule that measures every kernel has no quiet fixture: quiet is a kernel under its declared bound) |
@@ -184,9 +194,9 @@ everything else is found inline, outside those.
 | `expansion_transcendental` | a precise sine, cosine, tangent, exponential, power or logarithm | its range reduction: a multiply by 2/pi; a round-to-integer `FFMA.RM` by 12582913; an add of -0x3f2aaaab to the bits | the fast intrinsic where its accuracy allows (`__sinf`, `__expf`, `__logf`: one `MUFU`) |
 | `expansion_slow_call` | a call into an outlined body no other kind names (a `__noinline__` function, an unknown slow path) | a slow-path call whose instructions show none of the above | inline it, or remove the operation that needs it |
 
-A finding's site (its `where`) is its source line, `file:line`, where the listing with source-line marks is given (`--lines`,
-`warpline_check(lines = ...)`), else its address; its text names the expansion, its address and what showed it. A project
-OPTS ONE IN with a declaration of the rule at the kernel, the site and its reason ([declaring](declaring.md#a-site)):
+A finding's `where` is the expansion's address and its `line` its source line, `file:line`, where the listing with source-line
+marks is given (`--lines`, `warpline_check(lines = ...)`); its text names the expansion, its address and what showed it. A project
+OPTS ONE IN with a declaration of the rule at the kernel, the line and its reason ([declaring](declaring.md#a-site)):
 
 ```json
 {"kernel": "^my::tile<", "rule": "expansion_integer_division", "at": "tile\\.cuh:212$", "allow": 1,
@@ -225,8 +235,8 @@ without sources it reads nothing and finds nothing. Regions do not overlap by co
 
 | finding | `where` | count |
 |---|---|---|
-| instructions no region holds | their own innermost line, `file:line` (`kernel` for those with no line) | the instructions there |
-| a marker that holds no instruction of the kernel | the marker's `file:line` | 1 |
+| instructions no region holds, a finding their own innermost line | the first one's address; its `line` that line (none for those with no line) | the instructions there |
+| a marker that holds no instruction of the kernel | `kernel`; its `line` the marker's `file:line` | 1 |
 | sources that mark no region at all | `kernel` | every instruction of the kernel |
 
 A refusal undeclared (a count rule, its default 0); a project opts a finding in where it is, sited `at` its line. The fixtures are
@@ -235,6 +245,53 @@ the toolkit's own output, `examples/checker/regions/marked.cu` (a helper's lines
 calls: 15), saved under `tests/checker/fixtures/rules/region_marks/<kernel>/` with a copy of the source in `kernel.sources/` (a
 fixture's `<stem>.sources/` is its sources' root), laid out by `//tests/checker/fixtures:built`; `//examples/checker:regions_check`
 is `gaps` checked in the build (`warpline_check(lines = ..., sources = ...)`), its findings declared at their sites.
+
+## The loop rules
+
+<a id="the-loop-rules"></a>
+
+Three rules over what a natural loop does every trip that a value held, a predicate or a register would do once. The loop is a
+natural loop that is no barrier's retry (`Loop.spin`); an instruction in a block a converged warp never runs (`Block.cold`) or
+under `@!PT` is not counted. Each finding is sited at its instruction's address, and at its line where the listing is given.
+
+| rule | flags | count | fixtures |
+|---|---|---|---|
+| `shared_window_in_loop` | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA. A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted | 1 a read | `window_in_loop` 2; quiet: `window_hoisted`, `retry`, `cold` |
+| `branch_around_access` | a forward conditional branch inside a loop whose skipped instructions are exactly one store, reduction or atomic that writes no register (`STS`, `STG`, `ST`, `RED`, `REDG`, an atomic into `RZ`), `NOP`s aside; the finding names the convergence region (`BSSY` ... `BSYNC`) around it where there is one. A branch every thread takes alike is counted: it still costs the branch | 1 a guarded access, sited at the branch | `red_predicated` 1, `red_predicated_sm100a` 1; quiet: `store_predicated` |
+| `constant_reload_in_loop` (bound) | a load of the kernel-parameter bank at a fixed offset (`LDC`, `LDCU`, `ULDC` of `c[0x0][imm]`) inside a loop: a parameter loaded again each trip. A figure, because the toolkit does it on purpose to free a register; an operand that names the bank (`c[0x0][0x0]` in an `IMAD`) is no load | loads, a finding each | `param_reload` 1; `param_held` 0 |
+
+The fixtures are the toolkit's own output (13.5, `sm_90a`, with line information): `examples/checker/loops/<kernel>.cu`, laid out
+under `tests/checker/fixtures/rules/<rule>/<kernel>/` by `//tests/checker/fixtures:built`, the predicated reduction also built for
+`sm_100a` (`red_predicated_sm100a`); `shared_window_in_loop`'s `retry` and `cold` are saved listings (a window read in a try-wait's
+retry, and one in a `BRA.DIV` fallback beside one under `@!PT`). `tests/checker/test_loop_rules.py` holds what each finding names
+at its line and the loops' `branches` figure.
+
+- `window_in_loop.cu` reads generic pointers to shared memory from a table and subtracts the array's base each trip, seventy
+  uniform values live across the loop: the toolkit reads `SR_CgaCtaId` and `SR_SWINHI` in the loop (2). With fewer values live it
+  holds the window in a uniform register before the loop and the rule is quiet; `window_hoisted.cu` makes the array's 32-bit
+  shared address once (held through a warp shuffle) and subtracts it from each pointer's 32-bit address: the window is read once,
+  outside the loop. A generic pointer's own 32-bit shared address is its low word (13.5, `sm_90a`): the conversion alone reads
+  no window.
+- `red_predicated.cu` is inline PTX's `@p red.global.add.f32` in a loop, the predicate each thread's own. ptxas (13.5) does not
+  predicate the `REDG`: it wraps it in `BSSY`, `@!P0 BRA` over the `REDG` alone, `BSYNC` (`sm_100a`: a `NOP` before the
+  `BSYNC`), the same on `sm_90a` and on `sm_100a`, scalar and `.v2` alike; `atomicAdd` with its result unused under an `if` the
+  same. `tests/checker/test_toolkit.py` holds that shape on both, so a toolkit that predicates it is seen.
+  `store_predicated.cu`, a store in C++ under the same condition, is predicated (`@P0 STG`): no branch.
+- `param_reload.cu` holds forty floats across a loop under `__maxnreg__(48)`: the toolkit loads the parameter `b` in the loop
+  (`LDC.64 R22, c[0x0][0x218]`, 1). Without the limit, with as many floats held, it still loads it at the loop's head; with
+  four floats held (`param_held.cu`) every parameter is loaded once, before the loop.
+
+WHAT THEY DO NOT DECIDE: whether holding the value would spill (a site where it would is declared at its line with that reason);
+whether a guarded store must not happen (a guard the program needs is declared); a ring's constants read from shared memory each
+trip (`constant_reload_in_loop`'s shared half: whether another warp writes the words is not in the code).
+
+## Facts of the pinned toolkit
+
+`tests/checker/test_toolkit.py` reads the toolkit's own output for forms a rule or a kernel's author relies on, and states what it
+emits, so a toolkit that fixes or changes one is seen: inline PTX's predicated reduction branched around (above), and the
+tensor-map bulk reduction in the four-row scatter mode (`examples/checker/toolkit/scatter4_reduce.cu`,
+`cp.reduce.async.bulk.tensor.2d.global.shared::cta.add.tile::scatter4`, `sm_100a`), which ptxas accepts and compiles to the
+plain scatter store, `UTMASTG.2D.SCATTER4`: the rows overwritten where an addition (`UTMAREDG`) was asked, with no message.
 
 ## Rules over a profile and over a build's notices
 
