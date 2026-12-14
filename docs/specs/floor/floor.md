@@ -723,10 +723,10 @@ THE CLOCK READING OF A LIGHT LOAD: each count writes the card's own reported SM 
 counter reads under 0.8 of it is settled to the card's clock (`settle_clock`, [the clocks](../probes/clocks.md#light-load)).
 
 THE WORK A TRIP IS THE SASS'S: each primitive prices a trip at its count (`TRIP`, `ACC`, `CHAINS`, `STEPS`, a template
-parameter each) or its constants (`kFloatTrip`, `kPortTrip`, `kPortBatch`), and `//probes:sm90a_check` and
-`//probes:sm80_check` (warpline's own, on its pinned toolkit) hold each loop's class counts and instructions to them exactly,
+parameter each) or its constants (`kFloatTrip`, `kPortTrip`, `kPortBatch`), and `//probes:sm90a_check`,
+`//probes:sm100a_check` and `//probes:sm80_check` (warpline's own, on its pinned toolkit) hold each loop's class counts and instructions to them exactly,
 every count the sweep runs, in each descriptor's compiled program (`probes/common/declarations.json`, and the warpgroup MMA's
-and the two-wide reduction's, sm_90a's alone, `probes/common/sm_90a.declarations.json`), on every build. They found four
+and the two-wide reduction's, sm_90a's alone, `probes/common/sm_90a.declarations.json`; sm_100a's own, the calls and joins and spills its assembler makes, `probes/common/sm_100a.declarations.json`), on every build. They found four
 things the assembler does: it folds a chain of adds of a constant into one add (so the integer chains are LOP3s each read
 by two later steps); it hoists a plain `ld.shared` out of a loop (so the shared primitives use `ld.volatile`); given one
 value for an MMA's fragment registers, it copies it into each register every trip, six instructions beside four MMAs (sm_80

@@ -1,0 +1,14 @@
+{"declarations": [
+  {"kernel": "^void probes::tc_steps<", "rule": "expansion_slow_call", "allow": 2,
+   "reason": "the assembler lowers tcgen05.dealloc to calls of its own bodies: two, once a launch, after the span the rate is priced at"},
+  {"kernel": "^void probes::tc_steps<\\(int\\)[0-9]+, \\(bool\\)[01], \\(bool\\)1, \\(int\\)[0-9]+>\\(", "rule": "loop_convergence", "allow": 2,
+   "reason": "a CTA pair's one issuing thread: the divergence guard around its tcgen05.mma and its multicast commit joins each trip (the other threads of its warp wait for it, as a single-thread issue does)"},
+  {"kernel": "^void probes::tmem_loop<", "rule": "expansion_slow_call", "allow": 2,
+   "reason": "the assembler lowers tcgen05.dealloc to calls of its own bodies: two, once a launch, after the span the rate is priced at"},
+  {"kernel": "^void probes::handoff_loop<\\(int\\)6, \\(int\\)[0-9]+>\\(", "rule": "loop_convergence", "allow": 5,
+   "reason": "a lane's bulk copy is the assembler's loop over the warp's lanes (ELECT, its operands moved to the uniform registers), guarded inside each trip: what many small copies a thread each cost"},
+  {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)1, \\(int\\)112>\\(", "rule": "stack_memory", "allow": 704,
+   "reason": "sm_100a's assembler spills the 112 returning atomics' words and counters in the loop (145 STL, 93 LDL): the sweep's last count, taken only if it is the fastest, which a spill makes unlikely; the row's count is in its recording (`in_flight`)"},
+  {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)1, \\(int\\)64>\\(", "rule": "stack_memory", "allow": 56,
+   "reason": "sm_100a's assembler spills a little at 64 returning atomics (17 STL, 13 LDL): a count the unspilled counts before it may beat; the row's count is in its recording (`in_flight`)"}
+]}
