@@ -10,5 +10,17 @@
   {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)1, \\(int\\)112>\\(", "rule": "stack_memory", "allow": 704,
    "reason": "sm_100a's assembler spills the 112 returning atomics' words and counters in the loop (145 STL, 93 LDL): the sweep's last count, taken only if it is the fastest, which a spill makes unlikely; the row's count is in its recording (`in_flight`)"},
   {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)1, \\(int\\)64>\\(", "rule": "stack_memory", "allow": 56,
-   "reason": "sm_100a's assembler spills a little at 64 returning atomics (17 STL, 13 LDL): a count the unspilled counts before it may beat; the row's count is in its recording (`in_flight`)"}
+   "reason": "sm_100a's assembler spills a little at 64 returning atomics (17 STL, 13 LDL): a count the unspilled counts before it may beat; the row's count is in its recording (`in_flight`)"},
+  {"kernel": "^void probes::bulk_gather<\\(int\\)[0-9]+, \\(int\\)4>\\(", "check": "bound", "figure": "kernel/forms/UTMALDG\\.2D\\.GATHER4", "exactly": 4,
+   "reason": "D 4: 4 four-row gathers a trip, the work the rate is priced at"},
+  {"kernel": "^void probes::bulk_scatter<\\(int\\)[0-9]+, \\(int\\)4>\\(", "check": "bound", "figure": "kernel/forms/UTMASTG\\.2D\\.SCATTER4", "exactly": 4,
+   "reason": "D 4: 4 four-row scatters a trip"},
+  {"kernel": "^void probes::bulk_gather<\\(int\\)[0-9]+, \\(int\\)8>\\(", "check": "bound", "figure": "kernel/forms/UTMALDG\\.2D\\.GATHER4", "exactly": 8,
+   "reason": "D 8: 8 four-row gathers a trip, the work the rate is priced at"},
+  {"kernel": "^void probes::bulk_scatter<\\(int\\)[0-9]+, \\(int\\)8>\\(", "check": "bound", "figure": "kernel/forms/UTMASTG\\.2D\\.SCATTER4", "exactly": 8,
+   "reason": "D 8: 8 four-row scatters a trip"},
+  {"kernel": "^void probes::bulk_gather<\\(int\\)[0-9]+, \\(int\\)16>\\(", "check": "bound", "figure": "kernel/forms/UTMALDG\\.2D\\.GATHER4", "exactly": 16,
+   "reason": "D 16: 16 four-row gathers a trip, the work the rate is priced at"},
+  {"kernel": "^void probes::bulk_scatter<\\(int\\)[0-9]+, \\(int\\)16>\\(", "check": "bound", "figure": "kernel/forms/UTMASTG\\.2D\\.SCATTER4", "exactly": 16,
+   "reason": "D 16: 16 four-row scatters a trip"}
 ]}

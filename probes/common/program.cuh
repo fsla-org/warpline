@@ -14,6 +14,7 @@
 
 #include "atomic.cuh"
 #include "attribute.cuh"
+#include "bulkrows.cuh"
 #include "core.cuh"
 #include "descriptor.cuh"
 #include "handoff.cuh"
