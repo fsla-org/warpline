@@ -30,11 +30,13 @@ line judged (`judged`: valid, and its flags: a check that did not hold, the
 waits that gave up, a throttled clock, a light load, how the runner lost it); group 1's cycles a step by width, depth and
 placement with R = 2 c(halves) / c(full) at the same N and the samples' spread, M128's two chains and Full 8 columns wider
 beside it, and the issuer's floor X (the least of the M64 N8 one- and two-chain steps' cycles a step at the depth: the issue's
-own cost), a thread's issue and then the warp's; then every case's series (its median, spread and unit), its validity,
+own cost), a thread's issue and then the warp's, every number of valid full-run lines alone (`_cycles`: never of an invalid
+line, the pass's quick one or a throttled one, whose cell is `-` and why, MARKS; R only where both its lines are taken); then
+every case's series (its median, spread and unit), its validity,
 checks and flags, and THE READER'S FLAGS: `issue-bound` (a step's cycles below 1.5 X, the floor's own cases exempt; R where
 2 X / c(full) passes 0.8: the ratio is the issuer's, not the tensor pipe's), `unsaturated` (a deeper commit group of the same shape at least 5% faster per
 step, or the deepest still 5% faster than the one before it) and group 5's clock (L2 and HBM work counted in SM cycles at the
-lock)."""
+lock), the first two of the taken lines alone."""
 from __future__ import annotations
 
 import argparse
@@ -352,8 +354,35 @@ def _fmt(v, digits: int = 4) -> str:
 ISSUE_NEAR, R_ISSUE, UNSATURATED = 1.5, 0.8, 0.05
 
 
+#: WHY A LINE'S CYCLES ARE NOT THE TABLES' (a cell's mark, its legend): the tables, R, the issuer's floor and the reader's flags
+#: take cycles from valid full-run lines alone, never from a line the reader judged invalid (lost, a check that did not hold, a
+#: wait that gave up, its launches stopped), the pass's (`quick`: its work cut short) or a throttled clock's
+MARKS = {"invalid": "i", "quick": "q", "throttled": "t"}
+
+
+def _not_taken(x: dict | None) -> str | None:
+    """Why a line's cycles are not taken (a key of MARKS), None where they are or there is no line."""
+    if x is None:
+        return None
+    ok, flags = judged(x)
+    if not ok:
+        return "invalid"
+    if x.get("quick"):
+        return "quick"
+    if any(f.startswith("throttled") for f in flags):
+        return "throttled"
+    return None
+
+
 def _cycles(x: dict | None) -> list:
-    return ((x or {}).get("series", {}).get("cycles_per_step") or {}).get("samples", [])
+    """A line's cycles a step where they are taken (`_not_taken`), none of any other line."""
+    return [] if _not_taken(x) else ((x or {}).get("series", {}).get("cycles_per_step") or {}).get("samples", [])
+
+
+def _cell(x: dict | None) -> str:
+    """A table's cell of a line: its median cycles a step, or `-` and the mark of why they are not taken (MARKS)."""
+    why = _not_taken(x)
+    return f"-{MARKS[why]}" if why else _fmt(_median(_cycles(x)))
 
 
 def _depthless(case: str) -> tuple[str, int] | None:
@@ -368,7 +397,7 @@ FLOORS = {"thread": ("g1.m64.fixed.n8.d", "g1.m64.halves.n8.d"), "warp": ("g1.wa
 
 def floors_of(by: dict[str, dict]) -> dict[tuple[str, int], float]:
     """THE ISSUER'S FLOOR X of each issue and depth: the least median cycles a step of its M64 N8 cases (Fixed, one chain, and
-    Halves, two: the issue's own cost, not one chain's accumulate latency)."""
+    Halves, two: the issue's own cost, not one chain's accumulate latency), of their valid full-run lines alone (`_cycles`)."""
     floors: dict[tuple[str, int], float] = {}
     for issue, prefixes in FLOORS.items():
         for prefix in prefixes:
@@ -382,7 +411,8 @@ def floors_of(by: dict[str, dict]) -> dict[tuple[str, int], float]:
 
 def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
     """THE READER'S FLAGS of every case: issue-bound (near its issue's floor at its depth; the floor's own cases exempt),
-    unsaturated (a deeper commit group of the same shape faster a step, or the deepest still falling), group 5's clock."""
+    unsaturated (a deeper commit group of the same shape faster a step, or the deepest still falling), group 5's clock; the
+    first two of valid full-run lines alone (`_cycles`): a line whose cycles are not taken is neither flagged nor compared."""
     out: dict[str, list[str]] = {k: [] for k in by}
     floors = floors_of(by)
     exempt = tuple(p for ps in FLOORS.values() for p in ps)
@@ -416,29 +446,28 @@ def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
 def _table(by: dict[str, dict], prefix: str, issue: str) -> list[str]:
     """Group 1's comparison of one issue (`prefix` its cases' head): per N and depth the placements, Full at the same N, M128's
     two chains (Columns at M128) and Full 8 columns wider, R at the same N and its spread, the issuer's floor X (the least of its
-    M64 N8 one- and two-chain cases) and its share of R (2 X / c(full))."""
+    M64 N8 one- and two-chain cases) and its share of R (2 X / c(full)): every number of valid full-run lines alone (`_cycles`),
+    a cell of any other line `-` and why (MARKS), R and its spread only where Halves and Full both are taken."""
     out = [f"{'N':>4} {'depth':>5} {'fixed':>9} {'columns':>9} {'halves':>9} {'full':>9} {'full 2ch':>9} {'full N+8':>9} {'R':>6} "
            f"{'R spread':>8} {'X':>7} {'2X/full':>7} {'clock MHz':>9}"]
     floors = floors_of(by)
     rows = sorted({(x["params"].get("n"), x["params"].get("depth")) for k, x in by.items()
                    if k.startswith(prefix + "m64.") and x.get("params", {}).get("n") not in (None, 8)})
     for n, depth in rows:
-        def c(mode: str, m: int = 64, width: int = n):
-            x = by.get(f"{prefix}m{m}.{mode}.n{width}.d{depth}")
-            return _cycles(x), x
-        fixed, _ = c("fixed")
-        cols, _ = c("columns")
-        halves, hx = c("halves")
-        full, _ = c("full", 128)
-        two, _ = c("columns", 128)
-        wider, _ = c("full", 128, n + 8)
+        def line(mode: str, m: int = 64, width: int = n) -> dict | None:
+            return by.get(f"{prefix}m{m}.{mode}.n{width}.d{depth}")
+        hx, fx = line("halves"), line("full", 128)
+        halves, full = _cycles(hx), _cycles(fx)
         floor = floors.get((issue, depth))
         r = [2 * h / f for h, f in zip(halves, full) if isinstance(h, (int, float)) and isinstance(f, (int, float)) and f]
+        #: R where Halves and Full are both taken, else `-` and why each is not (Halves's mark, then Full's)
+        why = "".join(dict.fromkeys(MARKS[w] for w in (_not_taken(hx), _not_taken(fx)) if w))
         share = 2 * floor / _median(full) if floor and _median(full) else None
         clock = (hx or {}).get("clock", {}).get("card_mhz")
-        out.append(f"{n:>4} {depth:>5} {_fmt(_median(fixed)):>9} {_fmt(_median(cols)):>9} {_fmt(_median(halves)):>9} "
-                   f"{_fmt(_median(full)):>9} {_fmt(_median(two)):>9} {_fmt(_median(wider)):>9} {_fmt(_median(r), 3):>6} "
-                   f"{_fmt(_spread(r), 2):>8} {_fmt(floor):>7} {_fmt(share, 2):>7} {_fmt(clock, 5):>9}"
+        out.append(f"{n:>4} {depth:>5} {_cell(line('fixed')):>9} {_cell(line('columns')):>9} {_cell(hx):>9} {_cell(fx):>9} "
+                   f"{_cell(line('columns', 128)):>9} {_cell(line('full', 128, n + 8)):>9} "
+                   f"{'-' + why if why else _fmt(_median(r), 3):>6} {'-' + why if why else _fmt(_spread(r), 2):>8} "
+                   f"{_fmt(floor):>7} {_fmt(share, 2):>7} {_fmt(clock, 5):>9}"
                    + (f"  R ISSUE-BOUND ({issue}'s floor share {share:.2f} > {R_ISSUE})" if share and share > R_ISSUE else ""))
     return out
 
@@ -473,7 +502,9 @@ def read(dirs: list[Path]) -> str:
             failures += json.loads(summary_path.read_text()).get("process_failures") or []
     out = ["GROUP 1: cycles a step (median of the samples, spread = (max - min) / median); R = 2 c(halves) / c(full), both at N;",
            "full 2ch: M128 two D tiles alternating (Full's two-chain control); X the issuer's floor (the least of M64 N8 fixed and",
-           "halves at the depth); 2X/full its share of R", "", "ONE THREAD'S ISSUE"]
+           "halves at the depth); 2X/full its share of R. Every number is of valid full-run lines alone: a cell of a line whose",
+           "cycles are not taken is - and why (" + ", ".join(f"{m} {w}" for w, m in MARKS.items()) + "), R only where halves and",
+           "full both are taken; every line is listed below", "", "ONE THREAD'S ISSUE"]
     out += _table(by, "g1.", "thread")
     if any(k.startswith("g1.warp.") for k in by):
         out += ["", "THE WARP'S ISSUE (warp 0 whole, elect.sync once)"] + _table(by, "g1.warp.", "warp")

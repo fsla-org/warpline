@@ -152,9 +152,12 @@ no series) over an observation (the pass's kept, the full run's loss named besid
 group 1's cycles a step by width and depth, a
 thread's issue and the warp's, with R = 2 c(halves) / c(full) at the same N and its spread, M128's two chains and Full 8
 columns wider beside, the issuer's floor X at the depth (the least of its one- and two-chain N8 cases) and its share of R (2 X /
-c(full), R flagged ISSUE-BOUND past 0.8); then every case's series, validity, checks and flags, and the reader's own:
-`issue-bound` (a step's cycles below 1.5 X, every case but the floor's own), `unsaturated` (a deeper commit group of the same
-shape at least 5% faster a step, or the deepest still 5% faster than the one before it) and group 5's clock.
+c(full), R flagged ISSUE-BOUND past 0.8), every number of VALID FULL-RUN LINES ALONE: a cell whose line is invalid, the
+pass's (`--quick`, kept where the full run lost the case) or throttled is `-` and why (`i`, `q`, `t`), and R and its spread
+are printed only where Halves and Full both are taken; then every case's series, validity, checks and flags, and the
+reader's own, of the taken lines alone: `issue-bound` (a step's cycles below 1.5 X, every case but the floor's own),
+`unsaturated` (a deeper commit group of the same shape at least 5% faster a step, or the deepest still 5% faster than the one
+before it), and group 5's clock.
 
 THE B200's SESSION is one box (`//probes/record:b200`'s locks, `:b200_check` and `:b200_diagnostics`, all of the box affinity
 `b200`, [the router](https://github.com/fsla-org/fsla-devtools/blob/master/docs/specs/router/router.md#affinity)), each needing

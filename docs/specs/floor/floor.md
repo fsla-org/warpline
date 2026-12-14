@@ -804,14 +804,19 @@ backfilled samples of that label. `//probes/record:b200` is the B200's the same 
 900 to 1950 MHz), which a machine whose router serves no B200 platform refuses, with two differences. EACH LOCK IS ITS OWN
 SAMPLE AND STORE (`stored`: `b200_<mhz>.sample` and `b200_<mhz>.store`, the lock's table at its own label
 `@warpline//probes/record:b200_<mhz>`), so a lock whose action fails costs only its own store
-([the session](../probes/diagnostics.md#the-session)); the card is written from the locks that are stored, each lock's run of
-the session (`--from <records>/warpline/probes/record/b200_*/<run>/b200_*`), and cites each sample. And EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
+([the session](../probes/diagnostics.md#the-session)); the card is written from the locks that are stored, each lock's own
+run of the session (`--from <records>/warpline/probes/record/b200_[0-9]*/*/b200_[0-9]*`: the locks alone, the diagnostics'
+`b200_check` and `b200_diagnostics` beside them are no lock's, and a directory holding no table is refused by name), and
+cites each sample. And EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
 clock moves its rate in its native unit (its `situated_by` names `clock`: [the rates](../facts/hardware-facts.md#the-rates)):
 HBM's and the L2's do, the SM's own streams do not (within 1% across the H100's 8 locks). Its 1950 MHz lock runs every fact; each
-lock below it runs the clocked streams' facts alone (`record_card --clocked-only`, the probe's `--facts=`), so a
-clock-independent row, every cost and every measure is measured once, at the highest lock, and nothing re-measures it; the
-writer takes such a row as one rate of no clock (`merged`), and a clocked row's points from every lock, refusing a lock that
-lacks one. The H100's recording runs every fact at every lock, as its card was written. The B200's locks run on one box AHEAD
+lock below it runs the clocked facts alone, the clocked streams' and the clocked costs' and measures' (`global.reduce`,
+`hbm.scatter`, `l2.atomic`, `bulk.rows`, `handoff`: `record_card --clocked-only`, `clocked_facts`, the probe's `--facts=`), so
+a clock-independent row, cost or measure is measured once, at the highest lock, and nothing re-measures it; the writer takes
+such a row as one rate of no clock (`merged`), and a clocked row's, cost's or measure's points from every lock, refusing a
+lock that lacks one. A set whose highest lock did not measure every fact (its every-fact lock failed or not given) is no card:
+the writer refuses it, naming the facts no lock it read measured (`holds_every_fact`). The H100's recording runs every fact
+at every lock, as its card was written. The B200's locks run on one box AHEAD
 of its DIAGNOSTICS ([the diagnostics](../probes/diagnostics.md#the-session): the card first), the box affinity `b200` theirs and the locks'.
 
 `--legacy` writes the card from recordings of the probe before situations (`record_card.LEGACY`, e6b937d: the H100's

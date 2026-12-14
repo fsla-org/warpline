@@ -5,7 +5,7 @@ probe, runs the pass (its isolated cases first, each a process) and the run in t
 crash, a timeout and the deadline each written, the cases after a crash run in a new process) and sums them up; the reader
 turns a result's lines (`fixtures/diagnostics.jsonl`: lines of observations, and lines before them that state their own
 verdicts, read as they are) into its tables, R at the same N beside M128's two chains, every line judged (a failed check, a
-wait that gave up, a throttled clock, a light load) and its own flags added.
+wait that gave up, a throttled clock, a light load) and its own flags added, the tables and flags of valid full-run lines alone.
 
 Arguments: the sm_100a program (`//probes:sm100a`), the reader's fixture."""
 import json
@@ -335,6 +335,50 @@ class Reader(unittest.TestCase):
         self.assertNotIn("READER", lines["g1.m64.fixed.n8.d8"])
         self.assertNotIn("READER", lines["g1.m64.halves.n8.d8"])                  # the floor's own: exempt
         self.assertIn("READER: issue-bound", lines["g1.m128.ts.n8.d8"])           # N8 but no floor: 11.5 < 1.5 x 11
+
+
+class ReaderTakes(unittest.TestCase):
+    """The tables, R, the issuer's floor and the reader's flags take cycles from valid full-run lines alone: a line judged
+    invalid, the pass's quick line kept over a full run's loss, or a throttled one is `-` and why, never a number."""
+
+    @staticmethod
+    def read(change: dict[str, dict]) -> dict[str, str]:
+        where = Path(tempfile.mkdtemp())
+        with (where / "full-g1.jsonl").open("w") as f:
+            for text in FIXTURE.read_text().splitlines():
+                x = json.loads(text)
+                f.write(json.dumps({**x, **change.get(x["case"], {})}) + "\n")
+        text = diagnose.read([where])
+        rows = {tuple(line.split()[:2]): line.split() for line in text.splitlines() if line[:4].strip().isdigit()}
+        return {"text": text, "72 8": rows[("72", "8")], "lines": {line.split(":")[0]: line for line in text.splitlines()
+                                                                   if line.startswith("g")}}
+
+    def test_an_invalid_halves_and_a_quick_full_give_no_R(self):
+        wrong = {"valid": False, "flags": ["check failed: 5 of 10 words of D after the tags' launch differ"]}
+        got = self.read({"g1.m64.halves.n72.d8": wrong, "g1.m128.full.n72.d8": {"quick": True}})
+        cells = got["72 8"]
+        self.assertEqual(cells[4], "-i")                 # Halves: invalid
+        self.assertEqual(cells[5], "-q")                 # Full: the pass's line
+        self.assertEqual(cells[8], "-iq")                # R: neither taken
+        self.assertEqual(cells[9], "-iq")
+        self.assertEqual(cells[11], "-")                 # no share of a Full not taken
+        self.assertEqual(cells[2], "64")                 # the taken cells stand
+        self.assertIn("i invalid, q quick, t throttled", got["text"])
+        self.assertIn("g1.m64.halves.n72.d8: INVALID", got["text"])  # the line itself, listed whole
+
+    def test_a_throttled_line_is_not_taken(self):
+        throttled = {"valid": True, "flags": ["throttled: the card ran at 1380 MHz under a lock of 1500"]}
+        cells = self.read({"g1.m128.full.n72.d8": throttled})["72 8"]
+        self.assertEqual((cells[5], cells[8]), ("-t", "-t"))
+
+    def test_the_floor_and_the_flags_take_valid_full_lines(self):
+        #: the two-chain floor case (11) invalid: X is the one-chain's (12); the floor's own line, invalid, is neither
+        #: flagged nor compared, and a quick line gets no issue-bound
+        got = self.read({"g1.m64.halves.n8.d8": {"valid": False, "flags": ["check failed"]},
+                         "g1.m128.ts.n16.d8": {"quick": True}})
+        self.assertEqual(got["72 8"][10], "12")
+        self.assertNotIn("READER", got["lines"]["g1.m128.ts.n16.d8"])
+        self.assertIn("READER: issue-bound", got["lines"]["g1.m128.ts.n8.d8"])  # 11.5 < 1.5 x 12, still
 
 
 if __name__ == "__main__":

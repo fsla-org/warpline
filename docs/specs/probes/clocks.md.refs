@@ -1,5 +1,5 @@
 {"python": "3.14"}
-{"pinned_at": "761a15f94093", "reviewed": true, "sha256": "cc168ae25b6d0d1a", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "629b6b3d715d", "reviewed": true, "sha256": "6f1d937c6ca9f74d", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "33945ffac101", "reviewed": true, "sha256": "389156b19fb1ae6f", "target": "docs/specs/probes/clocks.md#saturation"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "", "target": "probes/common/nvml.cuh"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "", "target": "probes/record/record_card.py"}

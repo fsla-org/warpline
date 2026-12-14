@@ -918,16 +918,40 @@ def report(recorded: list[Path]) -> int:
     return 0
 
 
+def holds_every_fact(tables: list[dict]) -> None:
+    """THE CARD'S HOME, the highest lock read (`merged` takes its costs, facts and clock-independent rows), refused where it did
+    not measure every fact (the facts list's, `all_facts`): each must be in its `measured` or named lost (a lost fact is refused
+    and listed, `refused`). A lock below the highest is `--clocked-only`, the clocked facts alone, so a set whose every-fact lock
+    is missing (failed, or not given) would else be written as a card of clocked rows with a lower lock as its top. `tables`
+    are the probe's as it wrote them (`judged` keeps no `measured`); a table before observations lists none: every fact at
+    every lock, the H100's."""
+    top = max(tables, key=lambda t: t.get("locked_mhz") or 0)
+    if "measured" not in top:
+        return
+    stated = {*top["measured"], *(x["fact"] for x in top.get("lost") or [])}
+    missing = [f for f in all_facts() if f not in stated]
+    if missing:
+        raise SystemExit(f"record_card: the highest lock read, {top.get('locked_mhz')} MHz, did not measure "
+                         f"{', '.join(missing)} (a lock below the every-fact lock measures the clocked facts alone): the "
+                         f"every-fact lock is missing, so no card is written: record it, then write the card from every lock")
+
+
 def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int:
     """Recordings' directories (`--out`'s: `rates.json`) into the checkout's card, several at their locked clocks as one
     table of points (`merged`), the rows, costs and measures a recording states invalid (or lost) refused and listed
     (`refused`). Refused whole where a table's probe commit is not the checkout's (`probe_commit`: a recording of another
-    probe, or of a `probes/` the checkout has changed since). `old`: the
-    recordings are of a probe before situations (`legacy`), their commit kept as the card's source."""
-    tables = []
+    probe, or of a `probes/` the checkout has changed since), where a directory holds no table (`rates.json`: not a lock's
+    recording, the diagnostics' directories among them), and where the highest lock read did not measure every fact
+    (`holds_every_fact`: a lower lock measures the clocked facts alone, so a set whose every-fact lock is missing is no
+    card). `old`: the recordings are of a probe before situations (`legacy`), their commit kept as the card's source."""
+    tables, probed = [], []
     for where in recorded:
         path = where / "rates.json"
-        table = judged(json.loads(path.read_text()))
+        if not path.is_file():
+            raise SystemExit(f"record_card: {where} holds no table (rates.json): not a lock's recording (the diagnostics' "
+                             f"directories are none): give the locks' alone")
+        raw = json.loads(path.read_text())
+        table = judged(raw)
         if old:
             table = legacy(table)
         probe = (table.get("source") or {}).get("probe")
@@ -941,8 +965,11 @@ def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int
                   f"({', '.join(x['fact'] for x in table.get('lost') or []) or 'none lost'}): not read")
             continue
         tables.append(table)
+        probed.append(raw)
     if not tables:
         raise SystemExit("record_card: no recording holds a row: no card is written")
+    #: of the probe's tables as it wrote them (`judged` keeps no `measured`)
+    holds_every_fact(probed)
     tables, refusals = refused(tables)
     for r in refusals:
         print(f"refused: {r}")

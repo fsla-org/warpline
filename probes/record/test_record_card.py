@@ -17,6 +17,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import child_output
 import record_card
@@ -752,6 +753,48 @@ class Stored(unittest.TestCase):
             want.append(f"{label} sample {run} (data:records/warpline/probes/record/{lock}/{run})")
         self.assertEqual(record_card.recording_cited(parts), "; ".join(want))
         self.assertIsNone(record_card.recording_cited([*parts, *self.recordings(root / "loose")]))
+
+    def test_a_directory_with_no_table_is_refused_naming_it(self):
+        """A `--from` directory that is no lock's recording (the diagnostics' `b200_check`, beside the locks in the store) is
+        refused by name, before anything is read or written."""
+        where = Path(tempfile.mkdtemp()) / "b200_check"
+        where.mkdir()
+        (where / "diagnostics.json").write_text("{}")
+        with self.assertRaises(SystemExit) as e:
+            record_card.written_from([where], where.parent)
+        self.assertIn(f"{where} holds no table", str(e.exception))
+
+    def test_a_set_whose_every_fact_lock_is_missing_is_refused(self):
+        """The highest lock read must have measured every fact (or named it lost): the lower locks' `--clocked-only` tables
+        alone are no card, never one of clocked rows with 1800 MHz as its top."""
+        def lock(mhz, done, lost=()):
+            return {"locked_mhz": mhz, "measured": list(done), "lost": [{"fact": f, "how": "x"} for f in lost]}
+        clocked_only = record_card.clocked_facts()
+        every = record_card.all_facts()
+        with self.assertRaises(SystemExit) as e:
+            record_card.holds_every_fact([lock(1650, clocked_only), lock(1800, clocked_only)])
+        self.assertIn("the highest lock read, 1800 MHz, did not measure cc,", str(e.exception))
+        self.assertIn("tensor", str(e.exception))
+        record_card.holds_every_fact([lock(1800, clocked_only), lock(1950, every)])
+        record_card.holds_every_fact([lock(1800, clocked_only), lock(1950, [f for f in every if f != "tensor"], ["tensor"])])
+        record_card.holds_every_fact([recording(1200), recording(1980)])  # before observations: no `measured`, every fact
+
+    def test_the_writer_refuses_the_lower_locks_alone(self):
+        """Through `written_from`, on the probe's tables as written (the judged form keeps no `measured`): two
+        `--clocked-only` locks are refused before anything is written."""
+        root = Path(tempfile.mkdtemp())
+        dirs = []
+        for mhz in (1650, 1800):
+            where = root / f"b200_{mhz}"
+            where.mkdir()
+            subprocess.run([str(WRITER), str(where / "rates.json")], capture_output=True, text=True)
+            table = json.loads((where / "rates.json").read_text())
+            table.update(locked_mhz=mhz, measured=record_card.clocked_facts(), source={**table.get("source", {}), "probe": "abc"})
+            (where / "rates.json").write_text(json.dumps(table))
+            dirs.append(where)
+        with mock.patch.object(record_card, "probe_commit", return_value="abc"), self.assertRaises(SystemExit) as e:
+            record_card.written_from(dirs, root)
+        self.assertIn("the highest lock read, 1800 MHz, did not measure", str(e.exception))
 
 
 THROTTLED = json.loads((Path(__file__).parent / "fixtures" / "clock_throttled.json").read_text())

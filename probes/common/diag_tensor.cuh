@@ -550,7 +550,7 @@ inline SeqKernel seq_kernel(int kind, bool atmem, int mode, bool mask, int depth
 constexpr long long kSeqSteps = 1 << 14, kSeqQuick = 64;
 
 //: A SEQUENCE CASE: p = {mode, M, N, depth, A in tensor memory, kind, active rows (a mask: 16, 32 or 64; 0: none), issue (0: one
-//: thread, 1: its warp)}. The tags' launch first (one commit group, untimed beside the timed: A 1 + the lane, B (1 + n % 8)(1 + (n / 8) % 4)), then
+//: thread, 1: its warp)}. The tags' launch first (one commit group, untimed beside the timed: A 1 + the lane, B 1 + n % 32), then
 //: the timed launches, the last read back whole
 inline void seq_case(Diag& x, const DiagCase& c) {
   const int mode = static_cast<int>(c.p[0]), m = static_cast<int>(c.p[1]), n = static_cast<int>(c.p[2]),
@@ -582,7 +582,7 @@ inline void seq_case(Diag& x, const DiagCase& c) {
     TcArgs a{idesc, groups, q.d0, q.d1, 256, {q.mask[0], q.mask[1], q.mask[2], q.mask[3]}, q.fresh, q.fill, m, q.bfill};
     k<<<S, kThreads, kDiagOccupy>>>(a, x.scratch, x.err, x.d.spans);
   };
-  //: THE TAGS: one group, A 1 + the lane, B (1 + n % 8) x (1 + (n / 8) % 4) at its row n
+  //: THE TAGS: one group, A 1 + the lane, B 1 + n % 32 at its row n
   q.fill = kind == kF16 ? 1 : 4;
   q.bfill = 1;
   q.steps = depth;
@@ -590,7 +590,7 @@ inline void seq_case(Diag& x, const DiagCase& c) {
   CK(cudaDeviceSynchronize());
   CK(cudaGetLastError());
   r.check(dump_check(x, S, 0, 256, [&](int l, int col) { return tc_expect(q, l, col); },
-                     "words of D after the tags' launch (A 1 + the lane, B (1 + n % 8)(1 + (n / 8) % 4))"));
+                     "words of D after the tags' launch (A 1 + the lane, B 1 + n % 32)"));
   //: THE TIMED: A a constant a lane half (1 and 2), or kind::i8's bytes 129 and 255; B 1
   q.fill = kind == kF16 ? 0 : 2;
   q.bfill = 0;

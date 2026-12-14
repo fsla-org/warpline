@@ -276,8 +276,9 @@ store_samples(
 #: costs and measures: `global.reduce`, `l2.atomic`, `hbm.scatter`, `bulk.rows`, `handoff`'s copies), each lower lock its own
 #: timeout (`lower_timeout_s`); EACH LOCK ITS OWN SAMPLE AND STORE (`stored`: `b200_<mhz>.sample` and `b200_<mhz>.store`, the
 #: lock's table at the label `@warpline//probes/record:b200_<mhz>`), the session's first command (above), and the card written
-#: from the stored locks' tables (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/b200_*/<run>/b200_*`,
-#: each lock's run of the session), which cites each
+#: from the stored locks' tables (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/b200_[0-9]*/*/b200_[0-9]*`:
+#: the locks alone, never `b200_check` or `b200_diagnostics`, each lock's one stored run, its own), which cites each; a set
+#: without its 1950 MHz lock is refused
 probe_recordings(
     name = "b200",
     affinity = "b200",
