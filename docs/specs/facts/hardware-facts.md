@@ -85,7 +85,9 @@ each row a list of points ([below](#the-rates)). The H100's, at 8 clocks, 900 to
     bazel build --gpu_work //probes/record:h100 --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:card -- --from .bazel/bin/probes/record/h100_*
 
-Shipped: `h100-80gb-hbm3`, its rates measured by the probes at 48c7c5b at 8 locked SM clocks, 900 to 1980 MHz (under load
+A card file with no `rates` holds no rates until its recording writes them (`b200`: `NVIDIA B200`, `sm_100`, its `sm_count` the vendor's 148); `warpline card` reads the cards that hold rates.
+
+Shipped with rates: `h100-80gb-hbm3`, its rates measured by the probes at 48c7c5b at 8 locked SM clocks, 900 to 1980 MHz (under load
 the card runs below its 1980 lock: a point's clock is the one its launch ran at), each row a list of points in each of its
 situations, the measures and costs the 1980 lock's recording's; written from the stored sample
 `@warpline//probes/record:h100` 20261208T061229Z-403109-1c7d62f9, which its `about` cites. Its issue rows are the cap

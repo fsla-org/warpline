@@ -1,0 +1,11 @@
+{
+ "format": "warpline-facts/1",
+ "card": "NVIDIA B200",
+ "architecture": "sm_100",
+ "facts": {
+  "sm_count": {
+   "value": 148,
+   "documented_by": "CUDA device query of an NVIDIA B200 (cudaDevAttrMultiProcessorCount): 148 SMs; the recording's probe (probes/sm100a.cu) measures the same attribute on the card and replaces this value"
+  }
+ }
+}

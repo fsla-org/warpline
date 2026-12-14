@@ -5,7 +5,7 @@
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "77b05607f34b1cf2", "target": "docs/cards/h100-80gb-hbm3.md#l2own"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "029631049b8a526f", "target": "docs/cards/h100-80gb-hbm3.md#l2shared"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "f9d593dcf291a09a", "target": "docs/cards/h100-80gb-hbm3.md#tensor"}
-{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "43843543f2a4ff95", "target": "docs/guides/commands.md#the-common-card"}
+{"pinned_at": "a9c4fa63e9e6", "reviewed": true, "sha256": "e497b32437285a66", "target": "docs/guides/commands.md#the-common-card"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "1540fea069564060", "target": "docs/specs/checker/model.md#the-opcode-table"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}
