@@ -28,7 +28,11 @@ from ._accumulators import destination, touched
 #: arrivals): not a branch, a convergence instruction, a `WARPGROUP` control, a register move or address and predicate arithmetic
 _SUBSTANCE = re.compile(r"^(?:LDG(?!DEPBAR)|LDS|LDL|LD\b|STG|STS|STL|ST\b|ATOM|RED|UBLK|UTMA|SYNCS\.ARRIVE|BAR)")
 _UNSEEN = ("CALL", "JMP", "BRX", "RET")
-_STEPS = ("HGMMA", "IGMMA", "QGMMA", "BGMMA", "HMMA", "IMMA", "DMMA")
+
+
+def _is_wait(kernel: Kernel, ins: Instruction) -> bool:
+    """A wait on async steps, by its architecture's table (`isa.Isa.wait`: `WARPGROUP.DEPBAR` on Hopper)."""
+    return ins.isa.wait is not None and ins.opcode.startswith(ins.isa.wait)
 
 
 def _group(kernel: Kernel, wait: Instruction, steps: dict[int, frozenset[str]], commits: set[int],
@@ -40,9 +44,9 @@ def _group(kernel: Kernel, wait: Instruction, steps: dict[int, frozenset[str]], 
     while True:
         body = [i for i in block.instructions if i.address < upto]
         for ins in reversed(body):
-            if ins.opcode.startswith("WARPGROUP.DEPBAR") or (ins.address in commits and regs):
+            if _is_wait(kernel, ins) or (ins.address in commits and regs):
                 return frozenset(regs) if regs else None
-            if ins.base in _STEPS[:4] and not ins.dead:
+            if ins.isa.steps.get(ins.base) == "async" and not ins.dead:
                 if ins.address not in steps or not steps[ins.address]:
                     return None
                 regs |= steps[ins.address]
@@ -98,10 +102,10 @@ def _scan(kernel: Kernel, wait: Instruction, group: frozenset[str]) -> tuple[int
         for ins in block.instructions[k:]:
             if ins.dead:
                 continue
-            if ins.base in _STEPS:
+            if ins.base in ins.isa.steps:
                 reached.append(ins.address)
                 break
-            if ins.opcode.startswith("WARPGROUP.DEPBAR"):
+            if _is_wait(kernel, ins):
                 break
             if ins.base in _UNSEEN:
                 return None

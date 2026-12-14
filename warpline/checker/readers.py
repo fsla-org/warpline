@@ -10,11 +10,12 @@
     inline_frames(text)     `nvdisasm --print-line-info-inline` -> {function: {address: ((file, line), ...)}}, innermost first
     listed_instructions(text) any `nvdisasm` listing          -> {function: [(address, opcode)]}, in the listing's order
     life_ranges(text)       `nvdisasm --print-life-ranges`    -> {function: {address: Marks}}   (the registers read and written)
+    sass_architectures(text) `cuobjdump -sass`                -> {function: architecture}       (`code for sm_100a`)
 
 THE LINE GRAMMAR is here once, public, for a consumer that reads a listing these readers do not:
 `INSTRUCTION` (`/*0a10*/ @!P0 IMAD.WIDE R4, R6, 0x4 ;`: the address, the predicate, the opcode with its modifiers, the operands),
-`ENCODING` (the line of an encoding word, `/* 0x000fe200078e0203 */`), `FUNCTION` and `ARCH` (`cuobjdump -sass`'s headers,
-`Function : NAME` and `arch = sm_90a`) and `TEXT_SECTION` (`nvdisasm`'s `.section .text.NAME`, where a function's code starts: its
+`ENCODING` (the line of an encoding word, `/* 0x000fe200078e0203 */`), `FUNCTION`, `ARCH` and `CODE_FOR` (`cuobjdump -sass`'s
+headers, `Function : NAME`, `arch = sm_90a` and `code for sm_90a`) and `TEXT_SECTION` (`nvdisasm`'s `.section .text.NAME`, where a function's code starts: its
 offsets restart there). An instruction's address has four hex digits or more (a function past 0xfffff bytes has six), its opcode
 starts with a capital letter (nvdisasm's data lines, `/*0000*/ .byte 0x04, 0x2f`, are not instructions) and its line holds the `;`
 that ends it.
@@ -87,6 +88,23 @@ def sass_functions(text: str) -> dict[str, list[SassLine]]:
             found[current] = []
         elif current is not None and (m := INSTRUCTION.match(line)):
             found[current].append(SassLine(int(m.group(1), 16), (m.group(2) or "").strip(), m.group(3), m.group(4)))
+    return found
+
+
+#: `cuobjdump -sass`'s header of the code of one architecture: `code for sm_100a`
+CODE_FOR = re.compile(r"^\s*code for (sm_\d+[a-z]?)\s*$")
+
+
+def sass_architectures(text: str) -> dict[str, str]:
+    """Every function of a `cuobjdump -sass` listing to the architecture its code is for (`sm_100a`): the last `code for`
+    or `arch =` header before it; a function no header precedes is not in it."""
+    found: dict[str, str] = {}
+    arch = None
+    for line in text.splitlines():
+        if m := (CODE_FOR.match(line) or ARCH.match(line)):
+            arch = m.group(1)
+        elif (m := FUNCTION.match(line)) and arch is not None:
+            found[m.group(1)] = arch
     return found
 
 

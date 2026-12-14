@@ -1,5 +1,5 @@
 {"python": "3.14"}
-{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "937f166601a0dde0", "target": "docs/cards/h100-80gb-hbm3.md#tensor"}
+{"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "f9d593dcf291a09a", "target": "docs/cards/h100-80gb-hbm3.md#tensor"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/run-layer.md"}
 {"pinned_at": "bbd89b3c879f", "reviewed": true, "sha256": "d834794d7be7e2e7", "target": "docs/guides/run-layer.md#a-session"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "d0df38aea1a1fa07", "target": "docs/guides/stamping.md#5-coarse-first-then-one-detail-merged-on-anchors"}
@@ -17,7 +17,7 @@
 {"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "aaf6e53f603d6f8c", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
 {"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "63e3bb913ab229ed", "target": "docs/specs/floor/floor.md#the-probes"}
-{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "673f8c03b0f98949", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
+{"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "156292ff4429bbea", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "7efbe0dc76b4955c", "target": "docs/specs/floor/floor.md#the-twin-check"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "99370f8020de5fc0", "target": "docs/specs/floor/floor.md#the-work-function"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
@@ -54,7 +54,7 @@
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "tests/test_compose.py"}
 {"pinned_at": "2981a258f689", "reviewed": true, "sha256": "af796ec9f2f8e398", "target": "tests/test_run_floor.py::RealCut"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "tests/tile_work.py"}
-{"pinned_at": "25268e5c3657", "reviewed": true, "sha256": "be69753c17dbb5b0", "target": "warpline/checker/model.py::INSTRUCTION_CLASSES"}
+{"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "71a05f4ce205d523", "target": "warpline/checker/model.py::INSTRUCTION_CLASSES"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "", "target": "warpline/checker/usage.py"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checkers.py"}
 {"pinned_at": "9530121f5025", "reviewed": true, "sha256": "", "target": "warpline/compose.py"}

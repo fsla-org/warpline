@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import floor
-from . import model, ncu, regions as regions_mod
+from . import isa, model, ncu, regions as regions_mod
 from .readers import ReaderError
 
 #: a warpgroup MMA's shape modifier (`64x64x16`) and a warp MMA's (`16816`: m16 n8 k16)
@@ -48,8 +48,6 @@ _WARP_SHAPE = re.compile(r"^(16|8)(8)(\d+)$")
 _TYPES = ("F64", "F32", "F16", "BF16", "TF32", "S32", "S8", "U8", "S4", "U4", "E4M3", "E5M2", "B1")
 #: what an MMA's inputs are where its opcode names its accumulator alone (`HMMA.16816.F32` multiplies halves)
 _DEFAULT_INPUT = {"HMMA": "F16", "HGMMA": "F16", "DMMA": "F64"}
-#: the warpgroup MMAs, whose shape is `MxNxK`
-_GROUP = ("HGMMA", "IGMMA", "QGMMA", "BGMMA")
 #: the opcodes (by their base) whose shared-memory wavefronts are writes: the stores the counter of shared writes counts
 #: (`l1tex__data_pipe_lsu_wavefronts_mem_shared_op_st`: STS, ST, STSM), never an asynchronous copy's landing
 _SHARED_WRITES = frozenset({"STS", "STSM"})
@@ -57,9 +55,9 @@ _SHARED_WRITES = frozenset({"STS", "STSM"})
 #: `cp.async.cg`, any other `LDGSTS` `cp.async.ca`
 _COPY_OPS = {True: "cp.async.cg", False: "cp.async.ca"}
 #: what a wait's retry loop holds besides its try-wait: the moves that form the barrier's address, the toolkit's yield and
-#: sleep and the branches (the checker's spin loop's, `model.Loop.spin`, with the yield the toolkit places in an
+#: sleep and the branches (the spin loop's of every architecture's table, `isa.JOINED.spin`, with the yield the toolkit places in an
 #: out-of-line retry)
-_RETRY_OPS = frozenset({*model._SPIN_OPS, "YIELD", "NANOSLEEP"})
+_RETRY_OPS = frozenset({*isa.JOINED.spin, "YIELD", "NANOSLEEP"})
 #: a branch's target: the last address its source names (`@!P0 BRA 0x7808279e1c0`, ``BRA `(.L_x_0) 0x7808279e3b0``)
 _TARGET = re.compile(r"0x([0-9a-fA-F]+)\s*$")
 #: an instruction's bytes (every architecture since Volta's): the step between a function's consecutive instructions
@@ -75,7 +73,7 @@ def tensor_key(opcode: str) -> tuple[str, str] | None:
     """A tensor instruction's shape and types as a card's `tensor` rows key them (`HGMMA.64x64x16.F32.BF16` is `("m64n64k16",
     "bf16.f32")`, `HMMA.16816.F32` `("m16n8k16", "f16.f32")`), or None where its opcode does not name them."""
     base, *mods = opcode.split(".")
-    shape = next((m.groups() for x in mods if (m := (_GROUP_SHAPE if base in _GROUP else _WARP_SHAPE).match(x))), None)
+    shape = next((m.groups() for x in mods if (m := _GROUP_SHAPE.match(x) or _WARP_SHAPE.match(x))), None)
     types = [x for x in mods if x in _TYPES]
     if shape is None or not types:
         return None
@@ -109,7 +107,7 @@ def retry_rows(rows: list[ncu.SourceRow]) -> frozenset[int]:
             continue
         span = [r for r in ordered[:i + 1] if r.address >= target]
         whole = span[0].address == target and all(b.address - a.address == _STEP for a, b in zip(span, span[1:]))
-        if whole and any(r.opcode == model._TRYWAIT for r in span) and all(r.opcode in _RETRY_OPS for r in span):
+        if whole and any(r.opcode == isa.JOINED.trywait for r in span) and all(r.opcode in _RETRY_OPS for r in span):
             out.update(r.address for r in span)
     return frozenset(out)
 

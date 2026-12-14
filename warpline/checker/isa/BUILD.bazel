@@ -1,0 +1,13 @@
+"""THE ARCHITECTURES' INSTRUCTION TABLES (`warpline/checker/isa/`): one module an architecture (`TABLE`), which the kernel model
+(`//warpline/checker:core`) reads by the architecture a listing names."""
+
+load("@rules_python//python:defs.bzl", "py_library")
+
+py_library(
+    name = "isa",
+    srcs = glob(
+        ["*.py"],
+        allow_empty = False,
+    ),
+    visibility = ["//warpline/checker:__pkg__"],
+)

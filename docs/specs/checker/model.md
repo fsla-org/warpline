@@ -13,8 +13,8 @@ guide: docs/guides/writing-a-rule.md
 ### The kernel model
 
 `model.Kernel` is what every rule reads: one plain, immutable structure built by `model.kernels_from_text` (or
-`runner.kernels_of` from a binary) out of the readers' data. The graph's instruction offsets must be the listing's
-addresses.
+`runner.kernels_of` from a binary) out of the readers' data, its opcodes read by THE INSTRUCTION TABLE OF ITS
+ARCHITECTURE ([below](#the-opcode-table)). The graph's instruction offsets must be the listing's addresses.
 
 | field | holds |
 |---|---|
@@ -22,10 +22,10 @@ addresses.
 | `instructions` | every `Instruction(address, predicate, opcode, operands, block)`; `.base` is the opcode without modifiers, `.dead` is `@!PT`, `.klass` the unit class ([the opcode table](#the-opcode-table): tensor, shared load, global, conversion unit, ...), `.writes` and `.reads` the registers (`R5`, uniform `UR5`; a `.64` or `.128` result is a run), `.address_operand` and `.address_registers`, `.target` the address a branch or call names |
 | `blocks` | `Block(id, start, end, instructions, successors, loop, cold)`: a basic block of the control-flow graph; `loop` is the header of the innermost natural loop holding it, or None; `cold` is true where no path from the entry reaches it but through a fallback a converged warp does not take (the target of a `BRA.DIV`, the fall-through of a `BRA.CONV`, a branch under `@!PT`) |
 | `loops` | `Loop(header, address, blocks, tails, spin)`: the natural loops |
-| `steps` | `TensorStep(instruction, commit, shape, operand_bytes, null, kind)`: each tensor instruction, of one of two KINDS ([below](#step-kinds)): `async` (`HGMMA`/`IGMMA`/`QGMMA`/`BGMMA`) or `sync` (`HMMA`/`IMMA`/`DMMA`, `mma.sync`); `commit` is the `gsb0` flag of an async group's last (false for a sync step); `shape` is (m, n, k) from the opcode (`HGMMA.64x16x16...`; for a sync step its digits, `HMMA.16816` is 16, 8, 16); `operand_bytes` what the step reads through its descriptors (A is m x k and B is k x n elements at the input type's size, or B alone where A is in registers; None for a form this does not read; 0 for a sync step, which reads registers); `null` the empty group (`RZ, gdesc[URZ]`) the toolkit issues to hold a wait |
+| `steps` | `TensorStep(instruction, commit, shape, operand_bytes, null, kind)`: each tensor instruction, of one of three KINDS ([below](#step-kinds)): `async` (`HGMMA`/`IGMMA`/`QGMMA`/`BGMMA`), `sync` (`HMMA`/`IMMA`/`DMMA`, `mma.sync`) or `mbarrier` (`UTCHMMA`/`UTCIMMA`/`UTCQMMA`/`UTCOMMA`, `tcgen05.mma`: no shape, no operand bytes); `commit` is the `gsb0` flag of an async group's last (false for a sync step); `shape` is (m, n, k) from the opcode (`HGMMA.64x16x16...`; for a sync step its digits, `HMMA.16816` is 16, 8, 16); `operand_bytes` what the step reads through its descriptors (A is m x k and B is k x n elements at the input type's size, or B alone where A is in registers; None for a form this does not read; 0 for a sync step, which reads registers); `null` the empty group (`RZ, gdesc[URZ]`) the toolkit issues to hold a wait |
 | `waits` | `TensorWait(instruction, left)`: each `WARPGROUP.DEPBAR.LE gsb0, N`; `left` groups may stay in flight (only async steps are waited on) |
 | `arrives` | each `WARPGROUP.ARRIVE` |
-| `accesses` | `MemoryAccess(instruction, space, kind, width)`: space shared, global, local or generic; kind load, store, atomic or async (`LDGSTS`, the bulk and tensor-map copies); width in bits; `.warp_bytes` the bytes a warp moves (32 lanes of the width; 128 a matrix of `LDSM`/`STSM`) |
+| `accesses` | `MemoryAccess(instruction, space, kind, width)`: space shared, global, local, generic or tensor (tensor memory: `LDTM`, `STTM`, the width a lane's columns, `.x8` 256 bits); kind load, store, atomic or async (`LDGSTS`, the bulk and tensor-map copies); width in bits; `.warp_bytes` the bytes a warp moves (32 lanes of the width; 128 a matrix of `LDSM`/`STSM`) |
 | `barriers` | `BAR`, `SYNCS` (the mbarrier instructions) and `MEMBAR` instructions |
 | `fences` | `FENCE` instructions (`FENCE.VIEW.ASYNC.S`, the async-proxy fence) |
 | `convergence` | `BSSY`, `BSYNC`, `BREAK`, `WARPSYNC` and `BRA.DIV` |
@@ -36,6 +36,7 @@ addresses.
 | `marks` | instruction address -> `Marks(reads, writes)`, the registers it reads and writes by the life-range listing ([below](#register-pressure)); empty where none was given (then `kernel.registers_of(instruction)` is its operands'), and not part of what makes two kernels equal |
 | `frames` | instruction address -> its inline chain, `(source file, line)` the innermost first and each line it was inlined at after it (`readers.inline_frames` of the same listing as `lines`); empty where none was given, and not part of what makes two kernels equal |
 | `marked` | the kernel's MARKED REGIONS: each `@region` name to its spans (`regions.Span`), the markers of the sources its `frames` name, read under the sources' root (`--source-root`, `regions.with_sources`); empty where they mark none, None where no sources were given; not part of what makes two kernels equal. The rule [`region_marks`](../../guides/writing-a-rule.md#region_marks) reads it |
+| `architecture` | the architecture its listing names (`code for sm_100a`, `readers.sass_architectures`), as the hardware facts name it (`sm_100`), whose table read it; None where the listing names none; not part of what makes two kernels equal |
 
 `kernel.async_steps` is the steps of kind `async`.
 
@@ -100,13 +101,27 @@ reads a copy whose `EIATTR_REGCOUNT` says 254 (`runner.listable`): the attribute
 
 ### The opcode table
 
-`model.INSTRUCTION_CLASSES` is the one opcode table: each class one unit or one kind of overhead (tensor, shared load, shared
-store, shared atomic, control, shuffle, global, pack, conversion unit, float, select/compare, integer/address), matched by opcode
-prefix, the first match winning. `model.instruction_class(opcode)` is an opcode's class (`other` for none; a uniform-datapath
-opcode, `UIADD3`, has its vector opcode's). It is public: a consumer that counts instructions by class (the floor's `issue` stream) reads this table, and a
-loop's `class/<name>` figures are its classes ([the manifest](manifest.md#a-kernels-figures)).
-Hopper's `VIADD` (an integer add with a wide immediate) is `integer/address` and `VIMNMX` (integer min or max) is `select/compare`;
-the prefix `VIADD` also holds `VIADDMNMX`, the fused add and clamp.
+What the model knows of an opcode is its ARCHITECTURE'S INSTRUCTION TABLE (`warpline/checker/isa/`, `isa.Isa`): one module an
+architecture (`sm_80.py` for `sm_80` and `sm_86`, `sm_90.py`, `sm_100.py`), each defining `TABLE`, a later one built from an
+earlier one with its additions and the opcodes it drops (`Isa.extended`: Blackwell's has no `HGMMA`). A table holds the classes
+(each one unit or one kind of overhead: tensor, shared load, shared store, shared atomic, control, shuffle, global, pack,
+conversion unit, float, select/compare, integer/address; matched by opcode prefix, the first match winning), the memory accesses'
+spaces and kinds, the opcodes whose first operand is a source, the tensor steps and their KIND, the async steps' wait and arrive,
+the barriers, a barrier's try-wait and its retry loop's opcodes, and the warps that execute a step region's code once a step. The
+model reads the table of the architecture its listing names (`isa.of(arch)`: `sm_100a` and `sm_100` are one table; one no table
+covers is refused), and a listing that names none (a cut of a listing) with `isa.JOINED`, every table's entries together, the
+oldest's first: the tables never disagree on an opcode (`tests/checker/test_isa.py`). An architecture is added by writing its
+module and nothing else: the model holds no branch on an architecture.
+
+`model.INSTRUCTION_CLASSES` is the classes of every table together, and `model.instruction_class(opcode, arch=None)` an opcode's
+class on an architecture (`other` for none; a uniform-datapath opcode, `UIADD3`, has its vector opcode's). They are public: a
+consumer that counts instructions by class (the floor's `issue` stream) reads them, and a loop's `class/<name>` figures are its
+classes ([the manifest](manifest.md#a-kernels-figures)); every table states the same classes, in one order, so a manifest's
+figures are one set whatever the architecture. Hopper's `VIADD` (an integer add with a wide immediate) is `integer/address` and
+`VIMNMX` (integer min or max) is `select/compare`; the prefix `VIADD` also holds `VIADDMNMX`, the fused add and clamp.
+Blackwell's tensor step is `tensor`, its commit (`UTCBAR`) and tensor memory's allocation (`UTCATOMSWS`, `UVIRTCOUNT`) are
+`control`, its uniform constant load (`LDCU`) `integer/address`; tensor memory's loads and stores (`LDTM`, `STTM`) are in no
+class (`other`).
 
 ### Source lines
 
@@ -129,18 +144,23 @@ block of its own (`model.OUTLINED`, cold, no edge into it) and drops the padding
 
 ### Step kinds
 
-A tensor step is ASYNC or SYNC, and `TensorStep.kind` says which.
+A tensor step is ASYNC, SYNC or MBARRIER, its architecture's table says which (`isa.Isa.steps`), and `TensorStep.kind` holds it.
 
 - `async`: Hopper's warpgroup steps (`HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`). They are issued and return, committed in groups
   (`commit`, the `gsb0` flag) and waited on (`WARPGROUP.DEPBAR`); they read shared memory through descriptors, so the model
   reads their `operand_bytes`.
 - `sync`: `mma.sync` (`HMMA`, `IMMA`, `DMMA`, as on `sm_80` and `sm_86`). A warp issues it from registers; there is no commit
   group, no wait and no descriptor, so `commit` is false, `operand_bytes` is 0 and the step is never the empty group.
+- `mbarrier`: Blackwell's `tcgen05.mma` (`UTCHMMA` f16 and tf32, `UTCIMMA` i8, `UTCQMMA` f8f6f4, `UTCOMMA` mxf4; `.2CTA` where a
+  CTA pair issues it). One thread issues it, its accumulator in tensor memory and A in shared memory (`gdesc[...]`) or tensor
+  memory (`tmem[...]`), and a commit (`UTCBAR`, one of the kernel's `barriers`) arrives on a barrier when the steps before it
+  complete; there is no group the model reads and no wait (the barrier's own wait is a `SYNCS` try-wait), and its shape is its
+  instruction descriptor's (`idesc[UR5]`, a register), so `commit` is false and `shape` and `operand_bytes` are None.
 
 A rule that reads steps states which kinds it reads ([the rules](../../guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them)):
 the rules about commit groups, waits and descriptors read `async` only; those about what surrounds a step (its branches,
-predicate, conversions, global accesses, the gap between steps, the work and the density) read both. `regions` cover both
-kinds, a region's `steps` counting either.
+predicate, conversions, global accesses, the gap between steps, the work and the density) read every kind. `regions` cover
+every kind, a region's `steps` counting each.
 
 ### Natural loops, not backward branches
 
@@ -217,6 +237,13 @@ Five more single-kernel sources (`sm_90a`) are the fixtures of the step-pattern 
 `serialized.cu`, `fenced.cu`, `mixed_shapes.cu`, `wait_all_work.cu`, `wait_all_reads.cu`. Each is built by `//examples/checker:<name>`
 and its four outputs are laid out under `tests/checker/fixtures/rules/<rule>/<name>/` for each rule that shows it; `//tests/checker/fixtures:built`
 lays each rule's copy from the build.
+
+A Blackwell source, `tcgen05.cu` (`sm_100a`, built with line information), is the `mbarrier` kind's example: a CTA's tensor
+memory allocated, a column block stored, a loop of steps with A from shared memory and from tensor memory, one commit, the
+barrier's wait and the accumulator loaded back (`tc_steps`), and one step of a CTA pair with its commit multicast (`tc_pair`);
+its `@region`s are `mma` and `drain`. Laid out as the `tcgen05` fixtures with the source beside them; `tests/checker/test_tcgen05.py`
+holds the model's reading of it (the table, the steps' kind, tensor memory's accesses, the commit), every rule run on it, its
+figures and the SASS view by region.
 
 ## Why
 

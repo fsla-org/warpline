@@ -5,15 +5,17 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 
-from ...facts import architecture
+from ...facts import common
 from ..model import StepRegion
 
-#: the architecture of the warpgroup MMA (wgmma), whose steps these are (`warpline.facts`)
-_STEPS_ARCH = architecture("sm_90")
-#: a warpgroup's warps: a shared load or store between two steps is executed by each of them
-WARPS = _STEPS_ARCH["warpgroup_warps"]
-#: the bytes one wavefront of the shared-memory port moves: a word from each bank
-WAVEFRONT = _STEPS_ARCH["shared_banks"] * _STEPS_ARCH["shared_bank_bytes"]
+#: the bytes one wavefront of the shared-memory port moves: a word from each bank (every architecture's alike, `facts.common`)
+WAVEFRONT = common("shared_banks") * common("shared_bank_bytes")
+
+
+def warps(region: StepRegion) -> int:
+    """The warps that execute a step region's code once a step: its architecture's table's (`isa.Isa.step_warps`: a
+    warpgroup's 4 where a warpgroup issues a step, 1 where one thread does)."""
+    return region.instructions[0].isa.step_warps if region.instructions else 1
 
 
 @dataclass(frozen=True)
@@ -36,7 +38,7 @@ class Figures:
 def figures(region: StepRegion) -> Figures:
     per = lambda n: -(-n // region.steps)  # noqa: E731
     own = [t.operand_bytes for t in region.tensor if not t.null]
-    shared = WARPS * sum(a.warp_bytes for a in region.accesses if a.space == "shared" and a.kind in ("load", "store"))
+    shared = warps(region) * sum(a.warp_bytes for a in region.accesses if a.space == "shared" and a.kind in ("load", "store"))
     work = Counter({c: per(n) for c, n in Counter(i.klass for i in region.instructions).items()})
     return Figures(region, per(sum(b for b in own if b is not None)), per(shared), sum(b is None for b in own), work)
 

@@ -31,6 +31,7 @@ py_library(
     visibility = ["//warpline/checker/rules:__pkg__"],
     deps = [
         "//warpline:shared",
+        "//warpline/checker/isa",
         "//warpline/facts",
     ],
 )

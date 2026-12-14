@@ -34,17 +34,21 @@ directory is undeclared, so writing the module and its fixtures adds the rule's 
 
 ## Step kinds and the rules that read them
 
-A tensor step is `async` (Hopper's `HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`: committed in groups and waited on) or `sync`
-(`mma.sync`, SASS `HMMA`, `IMMA`, `DMMA`: issued by a warp from registers, with no commit group and no wait); see
-[the model](../specs/checker/model.md#step-kinds). Each rule that reads steps reads the kinds its statement names:
+A tensor step is `async` (Hopper's `HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`: committed in groups and waited on), `sync`
+(`mma.sync`, SASS `HMMA`, `IMMA`, `DMMA`: issued by a warp from registers, with no commit group and no wait) or `mbarrier`
+(Blackwell's `tcgen05.mma`, SASS `UTCHMMA` and its kinds: issued by one thread, completed by a commit to a barrier), its
+architecture's instruction table saying which; see [the model](../specs/checker/model.md#step-kinds). A rule reads opcodes
+through the instruction's table (`ins.isa`: its steps, its async wait, its classes), never by naming an architecture's opcodes
+itself. Each rule that reads steps reads the kinds its statement names:
 
 | reads | rules | why |
 |---|---|---|
 | `async` only | `step_rolled`, `wait_after_issue`, `store_unfenced`, `step_port`, `step_serialized`, `accumulator_moved`, `wait_all_with_work` | they are about commit groups and waits (`step_rolled`, `wait_after_issue`, `step_serialized`, `wait_all_with_work`), the async proxy's view of shared memory (`store_unfenced`), the descriptors a warpgroup reads through the shared port, 4 warps (`step_port`), and the accumulator registers an async step names as its destination (`accumulator_moved`): a sync step has none of these |
-| both | `step_branches`, `step_predicated`, `step_conversion`, `step_global`, `step_gap`, `step_work`, `step_density` | they are about what surrounds a step in the thread's instruction stream (a branch, a predicate, the conversion unit, a global access, the run between steps, the work and the instructions per step), which an `HMMA` suffers as an `HGMMA` does |
+| every kind | `step_branches`, `step_predicated`, `step_conversion`, `step_global`, `step_gap`, `step_work`, `step_density` | they are about what surrounds a step in the thread's instruction stream (a branch, a predicate, the conversion unit, a global access, the run between steps, the work and the instructions per step), which an `HMMA` and a `UTCHMMA` suffer as an `HGMMA` does |
 
 A rule's fixtures under `tests/checker/fixtures/rules/` are async kernels; the sync kinds are shown on the toolkit's own output,
-`examples/checker/mma.cu` (`sm_80`, the `mma` fixtures, read by `tests/checker/test_mma.py`).
+`examples/checker/mma.cu` (`sm_80`, the `mma` fixtures, read by `tests/checker/test_mma.py`), and the `mbarrier` kind on
+`examples/checker/tcgen05.cu` (`sm_100a`, the `tcgen05` fixtures, read by `tests/checker/test_tcgen05.py`).
 
 ## The stage-1 rules
 

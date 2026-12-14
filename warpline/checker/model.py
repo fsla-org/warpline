@@ -16,6 +16,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
+from . import isa as isa_mod
 from . import loops as loops_mod
 from . import readers
 
@@ -36,6 +37,9 @@ class Instruction:
     opcode: str
     operands: str
     block: str
+    #: the instruction table of the listing's architecture (`isa.of`): what its opcode is; not part of what makes two
+    #: instructions equal
+    isa: isa_mod.Isa = field(default=isa_mod.JOINED, compare=False, repr=False)
 
     @property
     def base(self) -> str:
@@ -49,8 +53,8 @@ class Instruction:
 
     @property
     def klass(self) -> str:
-        """The unit class the instruction is counted in (`instruction_class`)."""
-        return instruction_class(self.opcode)
+        """The unit class the instruction is counted in (its table's, `isa.Isa.klass`)."""
+        return self.isa.klass(self.opcode)
 
     def _split(self) -> tuple[frozenset[str], int]:
         """The destination registers and how many leading operands the destination takes: an opcode with a destination
@@ -58,7 +62,7 @@ class Instruction:
         discarded destination (`RZ`) takes its place and writes none. A store, a branch, a tensor step and a comparison
         that writes predicates alone have none."""
         base = self.base
-        if base in _NO_DESTINATION or _PREDICATE_ONLY.fullmatch(base):
+        if base in self.isa.no_destination or _PREDICATE_ONLY.fullmatch(base):
             return frozenset(), 0
         ops = [o.strip() for o in self.operands.split(",")]
         at = 0
@@ -151,9 +155,12 @@ class Loop:
 
 @dataclass(frozen=True)
 class TensorStep:
-    """A tensor-core step. `kind`: `async` (Hopper's warpgroup steps `HGMMA`, `IGMMA`, `QGMMA`, `BGMMA`: committed in groups,
-    waited on with `WARPGROUP.DEPBAR`) or `sync` (`mma.sync`: `HMMA`, `IMMA`, `DMMA`, issued by a warp from registers, complete
-    when the next instruction that reads its result issues: no commit group, no wait). `commit`: the last step of its async
+    """A tensor-core step, its KIND its architecture's table's (`isa.Isa.steps`): `async` (Hopper's warpgroup steps `HGMMA`,
+    `IGMMA`, `QGMMA`, `BGMMA`: committed in groups, waited on with `WARPGROUP.DEPBAR`), `sync` (`mma.sync`: `HMMA`, `IMMA`,
+    `DMMA`, issued by a warp from registers, complete when the next instruction that reads its result issues: no commit group,
+    no wait) or `mbarrier` (Blackwell's `tcgen05.mma`: `UTCHMMA`, `UTCIMMA`, `UTCQMMA`, `UTCOMMA`, issued by one thread, its
+    accumulator in tensor memory, complete when a commit, `UTCBAR`, arrives on a barrier: no group the model reads, no wait;
+    its shape is its instruction descriptor's, a register, so `shape` and `operand_bytes` are None). `commit`: the last step of its async
     group (it carries `gsb0`); always false for a sync step. `shape`: (m, n, k) from the
     opcode (`HGMMA.64x16x16.F32.BF16`), None if it names none. `operand_bytes`: the shared-memory bytes the step reads
     through its descriptors (A is m x k and B is k x n elements, each only where the listing gives a descriptor, at the
@@ -255,6 +262,9 @@ class Kernel:
     #: marker holds), the markers of the sources its `frames` name, read under the sources' root (`runner.with_sources`); empty
     #: where they mark none, None where no sources were given. Not part of what makes two kernels equal.
     marked: Mapping[str, tuple] | None = field(default=None, compare=False)
+    #: the architecture its listing names, as the hardware facts name it (`sm_90`; `isa.architecture`), whose instruction
+    #: table read it; None where the listing names none (every table together). Not part of what makes two kernels equal.
+    architecture: str | None = field(default=None, compare=False)
 
     def registers_of(self, instruction: Instruction) -> tuple[frozenset[str], frozenset[str]]:
         """What an instruction reads and writes: its marks where the kernel has them (`marks`), else its operands'
@@ -291,52 +301,19 @@ class Kernel:
                      and not any(o is not lp and o.blocks < lp.blocks and o.header in holds for o in self.loops))
 
 
-#: base opcode -> (space, kind)
-_ACCESS = {
-    "LDS": ("shared", "load"), "LDSM": ("shared", "load"), "STS": ("shared", "store"), "ATOMS": ("shared", "atomic"),
-    "LDG": ("global", "load"), "STG": ("global", "store"), "ATOMG": ("global", "atomic"), "RED": ("global", "atomic"),
-    "LDL": ("local", "load"), "STL": ("local", "store"), "LD": ("generic", "load"), "ST": ("generic", "store"),
-    "ATOM": ("generic", "atomic"), "LDGSTS": ("global", "async"), "UBLKCP": ("global", "async"),
-    "UBLKRED": ("global", "async"), "UTMALDG": ("global", "async"), "UTMASTG": ("global", "async"),
-    "UTMAREDG": ("global", "async"), "UTMACP": ("global", "async"),
-}
-#: THE OPCODE TABLE, the one there is (public: a consumer that budgets instructions by class reads this one, through
-#: `instruction_class`): class -> the opcode prefixes counted in it, each class one unit or one kind of overhead; matched by
-#: opcode prefix, the first match wins (so `F2FP`'s pack is matched before the conversion unit, `REDUX`, the warp reduction,
-#: is a shuffle before `RED` would make it global, `LDGDEPBAR`, the `cp.async` commit, is control before `LDG` would, and
-#: `STSM`, the matrix store, is matched before `STS`)
-INSTRUCTION_CLASSES = {
-    "tensor": ("HGMMA", "IGMMA", "QGMMA", "BGMMA", "HMMA", "IMMA", "DMMA"),
-    "shared load": ("LDSM", "LDS"),
-    "shared store": ("STSM", "STS"),
-    "shared atomic": ("ATOMS",),
-    "control": ("BRA", "BSSY", "BSYNC", "BAR", "WARPSYNC", "EXIT", "CALL", "RET", "NOP", "DEPBAR", "YIELD", "LDGDEPBAR",
-                "WARPGROUP", "SETMAXREG"),
-    "shuffle": ("SHFL", "REDUX", "MATCH"),
-    "global": ("LDGSTS", "LDG", "STG", "RED", "ATOMG", "ATOM", "UBLKCP", "UBLKRED", "UTMA"),
-    "pack": ("PRMT", "F2FP"),
-    "conversion unit": ("F2I", "I2F", "F2F", "MUFU"),
-    "float": ("FFMA", "FMUL", "FADD", "FMNMX", "HFMA2", "HMUL2", "HADD2", "HMNMX2"),
-    "select/compare": ("SEL", "FSEL", "ISETP", "FSETP", "HSETP2", "PLOP3", "VOTE", "VIMNMX"),
-    "integer/address": ("IMAD", "IADD3", "VIADD", "LEA", "LOP3", "SHF", "IMNMX", "IABS", "MOV", "S2R", "CS2R", "POPC", "FLO", "LDC",
-                        "S2UR", "R2UR"),
-}
+#: THE OPCODE TABLE's classes, every architecture's together (`isa.JOINED`; public: a consumer that budgets instructions by
+#: class reads them, through `instruction_class`): class -> the opcode prefixes counted in it, each class one unit or one kind
+#: of overhead, matched by prefix, the first match winning. Each architecture's own is its table's (`warpline/checker/isa/`).
+INSTRUCTION_CLASSES = isa_mod.JOINED.classes
 
 
-def instruction_class(opcode: str) -> str:
-    """The class of `INSTRUCTION_CLASSES` an opcode is counted in (`HGMMA.64x16x16.F32.BF16` -> `tensor`), `other` for none. A
-    uniform-datapath opcode (`UIADD3`, `ULDC`) has its vector opcode's class."""
-    found = next((name for name, prefixes in INSTRUCTION_CLASSES.items() if opcode.startswith(prefixes)), "other")
-    if found == "other" and opcode.startswith("U") and len(opcode) > 1:
-        return instruction_class(opcode[1:])
-    return found
+def instruction_class(opcode: str, arch: str | None = None) -> str:
+    """The class an opcode is counted in on an architecture (`HGMMA.64x16x16.F32.BF16` -> `tensor`; `arch` `sm_90a`, None
+    for every architecture's table together), `other` for none. A uniform-datapath opcode (`UIADD3`, `ULDC`) has its vector
+    opcode's class."""
+    return isa_mod.of(arch).klass(opcode)
 
 
-#: opcodes whose first operand is a source, not a destination (a store, a branch, a tensor step: its accumulator is read)
-_NO_DESTINATION = {"ST", "STG", "STS", "STL", "STSM", "RED", "BRA", "BSSY", "BSYNC", "BREAK", "CALL",
-                   "EXIT", "RET", "NOP", "BAR", "WARPSYNC", "MEMBAR", "FENCE", "DEPBAR", "LDGDEPBAR", "HGMMA", "IGMMA",
-                   "QGMMA", "BGMMA", "UBLKCP", "UBLKRED", "UTMALDG", "UTMASTG", "UTMAREDG", "UTMACP", "LDGSTS", "JMP",
-                   "YIELD", "WARPGROUP", "SETMAXREG"}
 #: a comparison or a logic op that writes predicates alone, the register-count setters
 _PREDICATE_ONLY = re.compile(r"U?(?:[IFDH]SETP2?|PSETP|PLOP3|FCHK|SETMAXREG)")
 _PREDICATE = re.compile(r"U?P(?:\d+|T)")
@@ -354,23 +331,21 @@ _COLLECTIVE = ("SHFL", "VOTE", "MATCH", "REDUX", "BAR")
 _STEP_SHAPE = re.compile(r"^(\d+)x(\d+)x(\d+)$")
 _ELEMENT_BYTES = {"F16": 2, "BF16": 2, "TF32": 4, "E4M3": 1, "E5M2": 1, "S8": 1, "U8": 1}
 _WIDTH = {"U8": 8, "S8": 8, "U16": 16, "S16": 16, "64": 64, "128": 128}
-_ASYNC = ("HGMMA", "IGMMA", "QGMMA", "BGMMA")
-_SYNC = ("HMMA", "IMMA", "DMMA")
 #: a sync step's opcode names its shape as digits (`HMMA.16816.F32.BF16`: m16 n8 k16; `DMMA.884`; `IMMA.8816.S8.S8`)
 _SYNC_SHAPE = re.compile(r"^(16|8)(8)(\d+)$")
-_BARRIER = ("BAR", "SYNCS", "MEMBAR")
 _CONVERGENCE = ("BSSY", "BSYNC", "BREAK", "WARPSYNC")
-_WAIT = re.compile(r"gsb0\s*,\s*(0x[0-9a-f]+)")
-_TRYWAIT = "SYNCS.PHASECHK.TRANS64.TRYWAIT"
-#: the opcodes a barrier's retry loop is made of: the integer move that forms the barrier's address, the try-wait, the toolkit's
-#: sleep, the retry's probe and the branch back (toolkit 13.5 puts the try-wait in a block of its own, behind the move)
-_SPIN_OPS = frozenset({"IMAD.U32", "IMAD.MOV.U32", "MOV", _TRYWAIT, "NANOSLEEP.SYNCS", "SYNCS.PHASECHK.TRANS64", "BRA"})
+#: a tensor-memory access's columns a lane (`LDTM.x8`: 8 of 32 bits)
+_COLUMNS = re.compile(r"^x(\d+)$")
 
 
 def _access(ins: Instruction) -> MemoryAccess | None:
-    if (found := _ACCESS.get(ins.base)) is None:
+    if (found := ins.isa.access.get(ins.base)) is None:
         return None
-    width = next((_WIDTH[m] for m in ins.opcode.split(".")[1:] if m in _WIDTH), 32)
+    mods = ins.opcode.split(".")[1:]
+    if found[0] == "tensor":
+        width = 32 * next((int(m.group(1)) for x in mods if (m := _COLUMNS.match(x))), 1)
+    else:
+        width = next((_WIDTH[m] for m in mods if m in _WIDTH), 32)
     return MemoryAccess(ins, found[0], found[1], width)
 
 
@@ -444,9 +419,10 @@ def _call_marks(marks: Mapping[int, readers.Marks], sass: list[readers.SassLine]
 
 def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usage: readers.Usage,
                  demangled: str | None = None, lines: Mapping[int, tuple[str, int]] | None = None,
-                 marks: Mapping[int, readers.Marks] | None = None) -> Kernel:
+                 marks: Mapping[int, readers.Marks] | None = None, arch: str | None = None) -> Kernel:
     """One kernel from its listing's instructions, its graph and its resource report, and optionally the source lines and the
-    life-range marks of its instructions. The graph's instruction offsets must be the listing's addresses, no more and no
+    life-range marks of its instructions, its opcodes read by the instruction table of `arch` (`isa.of`: the architecture its
+    listing names; None, every architecture's table together). The graph's instruction offsets must be the listing's addresses, no more and no
     fewer, except the padding after the last of them (a self-branch and `NOP`s the graph does not hold) which is dropped. A
     call to a label of the function is a jump (`_label_calls`)."""
     cfg = _label_calls(cfg, sass)
@@ -473,7 +449,8 @@ def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usag
     if set(owner) != addresses:
         odd = sorted(set(owner) ^ addresses)[:4]
         raise ModelError(f"{name}: the graph and the listing disagree at {[hex(a) for a in odd]}")
-    instructions = tuple(Instruction(s.address, s.predicate, s.opcode, s.operands, owner[s.address]) for s in sass)
+    table = isa_mod.of(arch)
+    instructions = tuple(Instruction(s.address, s.predicate, s.opcode, s.operands, owner[s.address], table) for s in sass)
     by_block: dict[str, list[Instruction]] = {b.id: [] for b in cfg.blocks}
     if outlined:
         by_block[OUTLINED] = []
@@ -489,8 +466,8 @@ def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usag
 
     found = loops_mod.natural_loops(cfg.entry, list(cfg.edges))
     first = {bid: (body[0].address if body else -1) for bid, body in by_block.items()}
-    spin = {lp.header: any(i.opcode == _TRYWAIT for b in lp.blocks for i in by_block[b])
-            and all(i.opcode in _SPIN_OPS for b in lp.blocks for i in by_block[b]) for lp in found}
+    spin = {lp.header: table.trywait is not None and any(i.opcode == table.trywait for b in lp.blocks for i in by_block[b])
+            and all(i.opcode in table.spin for b in lp.blocks for i in by_block[b]) for lp in found}
     model_loops = tuple(sorted((Loop(lp.header, first[lp.header], lp.blocks, lp.tails, spin[lp.header]) for lp in found),
                                key=lambda lp: lp.address))
     innermost: dict[str, str] = {}
@@ -504,22 +481,23 @@ def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usag
     if outlined:
         blocks += (Block(OUTLINED, outlined[0].address, outlined[-1].address, tuple(by_block[OUTLINED]), (), None, True),)
 
-    steps = tuple(_step(i) for i in instructions if i.base in _ASYNC + _SYNC)
-    waits = tuple(TensorWait(i, int(m.group(1), 16)) for i in instructions
-                  if i.opcode.startswith("WARPGROUP.DEPBAR") and (m := _WAIT.search(i.operands)))
+    steps = tuple(_step(i) for i in instructions if i.base in table.steps)
+    waits = tuple(TensorWait(i, left) for i in instructions if table.wait is not None and i.opcode.startswith(table.wait)
+                  and (left := table.wait_left(i.operands)) is not None)
     accesses = tuple(a for i in instructions if (a := _access(i)))
     return Kernel(
         name=name, demangled=demangled or name, instructions=instructions, blocks=blocks, loops=model_loops,
-        steps=steps, waits=waits, arrives=tuple(i for i in instructions if i.opcode.startswith("WARPGROUP.ARRIVE")),
+        steps=steps, waits=waits,
+        arrives=tuple(i for i in instructions if table.arrive is not None and i.opcode.startswith(table.arrive)),
         accesses=accesses,
-        barriers=tuple(i for i in instructions if i.base in _BARRIER),
+        barriers=tuple(i for i in instructions if i.base in table.barriers),
         convergence=tuple(i for i in instructions
                           if i.base in _CONVERGENCE or (i.base == "BRA" and "DIV" in i.opcode.split(".")[1:])),
         fences=tuple(i for i in instructions if i.base == "FENCE"),
         calls=_calls(instructions, {b.id: b for b in blocks}),
         regions=_regions(blocks, model_loops, steps, accesses),
         registers=usage.registers, stack_bytes=usage.stack, shared_bytes=usage.shared,
-        lines=dict(lines or {}),
+        lines=dict(lines or {}), architecture=isa_mod.architecture(arch) if arch is not None else None,
         marks=_call_marks(marks, sass, {line.address for line in outlined}, {b.offsets[0] for b in cfg.blocks if b.offsets})
         if marks is not None else {})
 
@@ -527,7 +505,10 @@ def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usag
 def _step(ins: Instruction) -> TensorStep:
     """A tensor step with its kind, shape, the bytes it reads through descriptors, and whether it is the empty group."""
     mods = ins.opcode.split(".")[1:]
-    if ins.base in _SYNC:
+    kind = ins.isa.steps[ins.base]
+    if kind == "mbarrier":
+        return TensorStep(ins, False, None, None, False, kind)
+    if kind == "sync":
         shape = next(((int(m.group(1)), int(m.group(2)), int(m.group(3))) for x in mods if (m := _SYNC_SHAPE.match(x))), None)
         return TensorStep(ins, False, shape, 0, False, "sync")
     shape = next(((int(m.group(1)), int(m.group(2)), int(m.group(3))) for x in mods if (m := _STEP_SHAPE.match(x))), None)
@@ -680,13 +661,15 @@ def _regions(blocks: tuple[Block, ...], loops: tuple[Loop, ...], steps: tuple[Te
 
 
 def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, lines_text: str | None = None,
-                      life_text: str | None = None) -> dict[str, Kernel]:
+                      life_text: str | None = None, arch: str | None = None) -> dict[str, Kernel]:
     """Every kernel of the tools' texts (`names`: `c++filt`'s answer, a line for each function of the listing in its
     order; none: the mangled name stands for the demangled one; `lines_text`: the disassembly with source-line marks, read for
     each instruction's line and its inline chain (`lines`, `frames`), none: the kernels know no source lines; `life_text`: the life-range listing (`nvdisasm --print-life-ranges`), none: an instruction's
-    registers are its operands'). A function the listing holds and the graph or the resource report lacks is an error, and so is
+    registers are its operands'; `arch`: the architecture to read every function as, else the one the listing names before it,
+    `readers.sass_architectures`, else every architecture's table together). A function the listing holds and the graph or the resource report lacks is an error, and so is
     one the life-range listing lacks where one is given."""
     lines, graphs, usage = readers.sass_functions(sass), readers.cfg_functions(cfg), readers.res_usage(res)
+    archs = readers.sass_architectures(sass)
     code = readers.sass_code(sass)
     pretty = readers.demangled(names, list(lines)) if names is not None else {}
     places = readers.source_lines(lines_text) if lines_text is not None else {}
@@ -699,6 +682,7 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
         if ranges is not None and name not in ranges:
             raise ModelError(f"{name}: the listing has it, the life-range listing does not")
         kernels[name] = replace(build_kernel(name, body, graphs[name], usage[name], pretty.get(name), places.get(name),
-                                             ranges[name] if ranges is not None else None), code=code.get(name),
+                                             ranges[name] if ranges is not None else None, arch or archs.get(name)),
+                                code=code.get(name),
                                 frames=dict(chains.get(name, {})))
     return kernels

@@ -10,7 +10,7 @@ constexpr std::string_view kFacts[] = {
     // an architecture's
     "cc", "warp_size", "schedulers_per_sm", "regs_per_thread", "regs_per_cta", "regs_per_sm", "max_threads_per_cta",
     "max_threads_per_sm", "max_ctas_per_sm", "smem_per_sm", "smem_per_cta_optin", "shared_banks", "shared_bank_bytes",
-    "warpgroup_warps",
+    "warpgroup_warps", "tmem_lanes", "tmem_columns", "tmem_bytes_per_sm",
     // a card's
     "sm_count", "l2_bytes",
     // the rates' streams
@@ -18,7 +18,7 @@ constexpr std::string_view kFacts[] = {
     // the rates' costs
     "shared.port", "global.reduce",
     // the measures (no floor prices them yet)
-    "hbm.scatter", "l2.atomic", "issue.kind", "issue.placed", "issue.beside", "branch.taken", "handoff",
+    "hbm.scatter", "l2.atomic", "issue.kind", "issue.placed", "issue.beside", "branch.taken", "tmem.access", "bulk.rows", "handoff",
 };
 
 constexpr int kFactCount = static_cast<int>(sizeof(kFacts) / sizeof(kFacts[0]));

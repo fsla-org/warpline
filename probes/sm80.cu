@@ -30,6 +30,9 @@ constexpr Answer kSm80[] = {
     {"shared_bank_bytes", not_measurable("no runtime attribute states it, and no primitive measures it yet (a shared-memory "
                                          "stream swept over widths would)")},
     {"warpgroup_warps", not_measurable("sm_80 has no warpgroup MMA (wgmma is sm_90a's)")},
+    {"tmem_lanes", not_measurable("sm_80 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
+    {"tmem_columns", not_measurable("sm_80 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
+    {"tmem_bytes_per_sm", not_measurable("sm_80 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
     // a card's
     {"sm_count", attribute("cudaDevAttrMultiProcessorCount")},
     {"l2_bytes", attribute("cudaDevAttrL2CacheSize")},
@@ -59,6 +62,8 @@ constexpr Answer kSm80[] = {
     {"issue.placed", placed_kinds()},
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
+    {"tmem.access", not_measurable("sm_80 has no tensor memory (tcgen05.st and tcgen05.ld are sm_100a's)")},
+    {"bulk.rows", not_measurable("the copy engine's four-row copies (tile::gather4, tile::scatter4) are sm_100a's")},
     {"handoff", handoffs()},
 };
 

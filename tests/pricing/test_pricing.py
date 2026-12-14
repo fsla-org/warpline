@@ -124,6 +124,7 @@ class GeneratedHeader(unittest.TestCase):
             r = rates.priced[x["row"]]
             s = () if x["situation"] is None else tuple(
                 (k, v) for k, v in (("a_registers", None if x["situation"][2] < 0 else bool(x["situation"][2])),
+                                    ("a_tmem", None if x["situation"][3] < 0 else bool(x["situation"][3])),
                                     ("chain", None if x["situation"][1] < 0 else bool(x["situation"][1])),
                                     ("warpgroups", x["situation"][0] or None)) if v is not None)
             self.assertEqual((x["cycle"], x["ns"]), pricing.speed(rates, r, x["clock"], s), x)

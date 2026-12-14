@@ -13,6 +13,12 @@ exports_files(
     visibility = ["//tests/checker:__pkg__"],
 )
 
+#: Blackwell's example source, laid beside its outputs for its `@region` markers (`//tests/checker/fixtures:built`)
+exports_files(
+    ["tcgen05.cu"],
+    visibility = ["//tests/checker/fixtures:__pkg__"],
+)
+
 #: the checker as a test on a kernel: saved tool outputs of a small kernel (`tile.sass`, `tile.cfg.dot`, `tile.res`)
 #: against the project's declarations, with the build's saved messages (`tile.ptxas`) read against the module's notice
 #: ledger as the project's own `ledger.json` overrides it, and the project's notes (in `declarations.json`).
@@ -59,6 +65,15 @@ kernel_outputs(
     name = "mma",
     src = "mma.cu",
     arch = "sm_80",
+    visibility = ["//:__subpackages__"],
+)
+
+#: Blackwell's tensor step and tensor memory (`tests/checker/test_tcgen05.py`)
+kernel_outputs(
+    name = "tcgen05",
+    src = "tcgen05.cu",
+    arch = "sm_100a",
+    lines = True,
     visibility = ["//:__subpackages__"],
 )
 

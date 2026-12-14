@@ -37,7 +37,7 @@ def check(kernel: Kernel) -> list[Finding]:
         regs = dest.get(ins.address)
         if regs:
             return state | {f"{k}:{r}" for r in regs for k in "wf"}
-        if ins.opcode.startswith("WARPGROUP.DEPBAR"):
+        if ins.isa.wait is not None and ins.opcode.startswith(ins.isa.wait):
             return frozenset(s for s in state if s[0] == "w")
         return state
 

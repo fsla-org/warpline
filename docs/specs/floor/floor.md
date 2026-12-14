@@ -279,7 +279,7 @@ the stream's situation keys (the facts' schema's `situations`, a stream's `situa
 The `tensor` rows are keyed by the instruction's shape (the row's key) and situated by the warpgroups of an SM issuing it
 at once (`warpgroups`, a warpgroup 4 warps), whether its steps form a dependent chain (`chain`) and WHERE ITS A OPERAND COMES
 FROM (`a_registers`: true, from registers, a warp-level MMA's fragments or a warpgroup MMA's register-A form; false, from a
-shared tile, a warpgroup MMA's descriptor): the probe keeps its whole sweep of situations, every point, not only its best
+shared tile, a warpgroup MMA's descriptor; and `a_tmem`, a `tcgen05` MMA's: true, from tensor memory, false, from a shared tile): the probe keeps its whole sweep of situations, every point, not only its best
 (a step of m64n8k16 is 18 cycles in one warpgroup's chain, its 4 warp instructions 0.222 a cycle; four warpgroups'
 independent accumulators reach the pipe's peak: [the card's `tensor`](../../cards/h100-80gb-hbm3.md#tensor)). THE OPERAND SOURCE IS A SITUATION KEY OF THE TENSOR ROWS (Blake, 2026-12-02,
 "t266 1 ok"): the probes cover both forms of the warpgroup MMA, so a kernel that folds with A in registers (the carry's)
@@ -355,7 +355,7 @@ key, a shared L2 usage the row of the largest footprint at most its own), a row'
 (`rate_at`, [points by situation](#points-by-situation)), its speed (`speed`: a row of two streams at the best of it and its
 parts), and the cost. READERS OF RATES GO THROUGH IT (Blake, 2026-12-02, "5 ok"): the facts hold the data and select nothing
 (`Rate` has no `rate_at`), and a reader's rate at a clock and a situation is the binding's (`warpline.pricing.rate_at`,
-`warpline.pricing.speed`), one implementation. WARPLINE'S PYTHON FLOOR BINDS THE SAME C++ (`warpline/pricing.py`, entry points version 4, by ctypes over
+`warpline.pricing.speed`), one implementation. WARPLINE'S PYTHON FLOOR BINDS THE SAME C++ (`warpline/pricing.py`, entry points version 5, by ctypes over
 `//warpline:_pricing.so`, built from `warpline/pricing.cc`; `WARPLINE_PRICING_LIB` names another): `floor`'s phases, groups,
 the device's term, the counters' bands and the streams the counters show are priced through it, and `//tests/pricing:test_pricing`
 holds the H100's generated header, priced at compile time (a `static_assert`) and at run time, to the binding's prices over

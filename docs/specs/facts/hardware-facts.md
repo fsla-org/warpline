@@ -56,10 +56,11 @@ be absent where the hardware has no such part (`warpgroup_warps` on an architect
 | `smem_per_sm`, `smem_per_cta_optin` | bytes | an SM's shared memory, a CTA's opt-in maximum |
 | `shared_banks`, `shared_bank_bytes` | banks, bytes | a wavefront moves a word from each bank |
 | `warpgroup_warps` (optional) | warps | a warpgroup's, which issues one warpgroup MMA together |
+| `tmem_lanes`, `tmem_columns`, `tmem_bytes_per_sm` (optional) | lanes, columns, bytes | an SM's TENSOR MEMORY, which holds a `tcgen05` MMA's accumulator: its lanes, its 32-bit columns and its bytes |
 
 The architecture is named without a feature suffix: `sm_90a` and `sm_90` are one hardware, the suffix a build's
-(`warpline.facts.architecture` drops it). Shipped: `sm_80`, `sm_86`, `sm_90`, each from the CUDA C++ Programming Guide's
-table of technical specifications per compute capability (and the PTX ISA for the warpgroup); a card's recording holds the
+(`warpline.facts.architecture` drops it). Shipped: `sm_80`, `sm_86`, `sm_90`, `sm_100`, each from the CUDA C++ Programming
+Guide's table of technical specifications per compute capability (and the PTX ISA for the warpgroup and tensor memory); a card's recording holds the
 ones its probe reads of the card (a runtime attribute each: `cc`, `warp_size`, the registers, threads, CTAs and shared
 memory) to the card's architecture's, and refuses a card that differs.
 
@@ -131,7 +132,8 @@ quantities of work it covers and its scope. A FACT THAT DEPENDS ON ITS SITUATION
 SITUATION: the SM clock its launches actually ran at (`clock_ghz`, which a card under load may hold below its lock; absent
 where the rate holds at every clock) and the stream's other situation keys it states (the schema's `situations`, a stream's
 `situated_by`: a tensor row's `warpgroups`, the warpgroups of an SM issuing it at once, `chain`, whether each warp's
-steps form a dependent chain, and `a_registers`, whether its A operand comes from registers); nothing else: no lock, count or runs. Its rate at a declared situation (read by the pricing primitive, `warpline.pricing.rate_at`; the facts hold the data and select nothing) is,
+steps form a dependent chain, `a_registers`, whether its A operand comes from registers, and `a_tmem`, whether a `tcgen05` MMA's
+comes from tensor memory); nothing else: no lock, count or runs. Its rate at a declared situation (read by the pricing primitive, `warpline.pricing.rate_at`; the facts hold the data and select nothing) is,
 of each of its situations the declared one matches (a key a point does not state matches any value, a key not declared
 any point), the faster of its two points nearest the clock (read at that clock in their native unit, the larger), and the
 fastest of those, so a floor stays a lower bound; a situation no point matches is refused (a gap, never another's rate).
@@ -160,6 +162,8 @@ A table also holds MEASURES (`"measures"`, the schema's `measures`): facts a flo
 | `issue.placed` | `op`, `warps`, `subcores`, `chains` | a kind on `warps` warps of a CTA on `subcores` sub-cores, `chains` independent chains a thread: its steps a cycle an SM (at one warp and one chain, 1 / rate is its dependent latency in cycles) |
 | `issue.beside` | `beside`, `subcore` (`same`, `other`), `age` (`oldest`, `youngest`) | one warp's LOP3 a cycle beside `beside` busy warps, on its sub-core or the others, it the oldest or youngest of its sub-core's |
 | `branch.taken` | `form` (`none`, `uniform`, `bssy`), `every`, `warps` | every instruction a loop of LOP3 runs a cycle an SM with a taken branch every `every` steps |
+| `tmem.access` | `op` (`tcgen05.st`, `tcgen05.ld`), `shape` (`32x32b`), `columns`, `warps` | tensor memory's stores or loads alone, `columns` 32-bit columns a lane an instruction, on `warps` warps: the bytes a cycle an SM |
+| `bulk.rows` | `op` (`gather4`, `scatter4`), `row_bytes` | the copy engine's four-row copies of a 2D tensor (`tile::gather4` into shared memory, `tile::scatter4` out of it), every SM issuing them: the rows' bytes a nanosecond |
 | `handoff` | `op`, `warps`, `batch` | a hand-off kind's operations a cycle an SM (`mbarrier.arrive`, `mbarrier.test_wait`, `mbarrier.try_wait`, `fence.acq_rel.cta`, `cp.async.cg.16`, `cp.async.landed`, `cp.async.bulk.128`), `batch` a warp a trip |
 
     "measures": [{"measure": "hbm.scatter", "read_bytes": 16, "grain": 32, "sms": 132, "rate": 900.0, "dram_bytes_per_read": 32.0}]
@@ -204,7 +208,9 @@ is wrong. `architectures()` and `cards()` list the shipped files by name. The fl
 
 An architecture is a file under `architectures/` stating every required fact with its provenance, and a descriptor under
 `probes/` (`probes/<arch>.cu`) answering every fact for it; a card is a file under `cards/` naming its architecture, stating
-its facts, and holding its rates once its recording has measured them (a recording target under `probes/record/`). A fact the
+its facts, and holding its rates once its recording has measured them (a recording target under `probes/record/`). The checker reads
+the architecture's compiled code by its INSTRUCTION TABLE, one module under `warpline/checker/isa/`
+([the model](../checker/model.md#the-opcode-table)). A fact the
 schema lacks is added to `schema.json` first (its name, unit and doc, `optional` where some hardware has no such part), in a
 change that adds it to every file that must state it, to the probes' facts list (`probes/common/facts.cuh`, which
 `//tests:test_probes` holds to the schema) and to every descriptor's answers; a change that breaks a reader is `warpline-facts/2`.
