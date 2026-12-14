@@ -78,13 +78,24 @@ class Manifest(unittest.TestCase):
             p = c["params"]
             f16_n = int(p["f16"].split("n")[1].split("k")[0]) if "f16" in p else None
             restricted = (p.get("m") == 128 and p.get("dtype") == "bf16.f32" and p.get("burst") != 0 and p.get("n", 16) % 16) or \
-                         (f16_n is not None and f16_n % 16 and p.get("schedule") != "i8_alone")
+                         (f16_n is not None and f16_n % 16 and p.get("schedule") != "i8_alone") or \
+                         p.get("path") in ("tmem.red_v4", "tmem.bulk", "smem.bulk")
             self.assertEqual(bool(c["isolated"]), bool(restricted), c["case"])
             if restricted:
                 self.assertTrue(c["supported"], c["case"])
         for id_ in ("g1.m128.ts.n8.d8", "g1.burst.m128.n72.b8", "g3.mixed.interleaved", "g1.m128.full.n80.d8", "g1.burst.m128.n80.b8",
                     "g3.mixed.n80.interleaved"):
             self.assertIn(id_, self.ids)
+
+    def test_the_bulk_row_reduction_beside_the_reductions(self):
+        """The copy engine's non-tensor bulk reduction beside the per-thread reductions, on the same row lists (in phase and
+        rotated, 1,024 rows of 64 channels): the whole path from tensor memory each way, and the staging and the bulk reduction
+        apart; its new forms isolated."""
+        for start in ("in_phase", "rotated"):
+            self.assertIn(f"g5.red.{start}", self.ids)
+            for path in ("tmem.red_v2", "tmem.red_v4", "tmem.bulk", "tmem.stage", "smem.bulk"):
+                case = next(c for c in self.cases if c["case"] == f"g5.bulk_red.{path}.{start}")
+                self.assertEqual((case["tier"], case["params"]["rows"], case["params"]["channels"]), ("core", 1024, 64))
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:
@@ -136,7 +147,8 @@ class Runner(unittest.TestCase):
     def setUp(self):
         diagnose.PROCESS_SLACK_S = 3
 
-    def stand_in(self, where: Path) -> Path:
+    @staticmethod
+    def stand_in(where: Path) -> Path:
         probe = where / "probe.py"
         probe.write_text(STAND_IN.format(python=sys.executable, order=where / "order.txt"))
         probe.chmod(probe.stat().st_mode | stat.S_IEXEC)
@@ -167,16 +179,44 @@ class Runner(unittest.TestCase):
         self.assertEqual(order[5], "hang.d")
 
     def test_a_case_the_pass_lost_is_not_run_again(self):
+        """The pass's own output, as the runner writes it: a case that crashes in the pass too is lost there (`how`), and the
+        full run behind it writes it `not run` and starts no process with it."""
         where = Path(tempfile.mkdtemp())
         probe = self.stand_in(where)
-        check = where / "check"
-        check.mkdir()
-        (check / "check-g1.jsonl").write_text(json.dumps({"case": "crash.b", "flags": ["crashed: the process exited 139"]}) + "\n")
-        full = where / "full"
+        probe.write_text(probe.read_text().replace('if case.startswith("crash") and not quick:', 'if case.startswith("crash"):'))
+        check, full = where / "check", where / "full"
+        diagnose.run(probe, check, "c0ffee", "check", None, 60)
+        passed = [x for p in check.glob("*.jsonl") for x in diagnose.lines(p) if x["case"] == "crash.b"]
+        self.assertTrue(passed[0]["how"].startswith("crashed"), passed)
+        self.assertEqual(set(diagnose.crashed_in(check)), {"crash.b"})
+        (where / "order.txt").unlink()
         diagnose.run(probe, full, "c0ffee", "full", check, 75)
         lines = [x for p in full.glob("*.jsonl") for x in diagnose.lines(p) if x["case"] == "crash.b"]
         self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0]["how"].startswith("not run: the correctness pass lost it"))
+        self.assertTrue(lines[0]["how"].startswith("not run: the correctness pass lost it (crashed"), lines)
+        self.assertNotIn("crash.b", (where / "order.txt").read_text())
+
+    def test_a_process_that_cannot_be_reaped_starts_no_other(self):
+        """A hang whose kill does not take (the kill made a no-op: a process the driver holds): the hung case is written timed
+        out and unkillable, every case after it skipped without a process, and the run ends with its summary."""
+        where = Path(tempfile.mkdtemp())
+        probe = self.stand_in(where)
+        probe.write_text(probe.read_text().replace("time.sleep(600)", "time.sleep(8)")
+                         .replace('if case.startswith("hang") and not quick:', 'if case.startswith("hang"):'))
+        kill, reap = subprocess.Popen.kill, diagnose.REAP_S
+        subprocess.Popen.kill, diagnose.REAP_S = lambda self: None, 1
+        try:
+            self.assertEqual(diagnose.run(probe, where / "check", "c0ffee", "check", None, 75), 0)
+        finally:
+            subprocess.Popen.kill, diagnose.REAP_S = kill, reap
+        summary = json.loads((where / "check" / "diagnostics.json").read_text())
+        how = {k: s.get("how", "") for k, s in summary["states"].items()}
+        self.assertIn("unkillable", how["hang.d"])
+        self.assertTrue(how["core.e"].startswith("skipped: a probe process could not be reaped"), how)
+        self.assertTrue(summary["stopped"].startswith("a probe process could not be reaped"))
+        self.assertEqual(summary["missing"], [])
+        #: the pass group by group: the hung process (hang.d, then core.e) the last started
+        self.assertEqual((where / "order.txt").read_text().split("\n")[:3], ["core.a crash.b core.c", "hang.d core.e", ""])
 
     def test_the_deadline_skips_the_rest(self):
         where = Path(tempfile.mkdtemp())
@@ -209,6 +249,20 @@ class Runner(unittest.TestCase):
         doc = json.loads((out / "sample.json").read_text())
         self.assertIn("b200_check/check-g1.jsonl", doc["parts"])
         self.assertEqual(json.loads((out / "recording.json").read_text())["card"], "stand-in")
+
+
+class ReaderOverRuns(unittest.TestCase):
+    def test_a_full_runs_lost_line_keeps_the_pass_observation(self):
+        """The runner's own output: a pass that observed every case, then a full run past its deadline (every case written
+        skipped): the reader keeps each pass line, the full run's loss named beside it."""
+        where = Path(tempfile.mkdtemp())
+        probe = Runner.stand_in(where)
+        diagnose.run(probe, where / "check", "c0ffee", "check", None, 60)
+        diagnose.run(probe, where / "full", "c0ffee", "full", where / "check", 0)
+        text = diagnose.read([where / "check", where / "full"])
+        line = next(x for x in text.splitlines() if x.startswith("core.a:"))
+        self.assertIn("core.a: valid (quick)", line)
+        self.assertIn("THE FULL RUN LOST IT: skipped", line)
 
 
 class Reader(unittest.TestCase):

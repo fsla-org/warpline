@@ -50,8 +50,11 @@ __global__ void __launch_bounds__(kThreads, 1) port(int iters, int stream, const
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(table) + 16u * lane;
     uint32_t at = ((blockIdx.x * kPortHalf + g) * 64u * 512u) & (kPortTable - 1);
     int n = 0;
+    //: until the ldmatrix warps are done, or (warps that never finish: a hang) kWaitNs of the global timer, counted as a wait
+    //: that gave up (`g_waits_gave_up`: the cost's observation)
+    const unsigned long long t0 = timer();
 #pragma unroll 1
-    while (*done < kPortHalf) {
+    while (*done < kPortHalf && timer() - t0 < kWaitNs) {
 #pragma unroll
       for (int u = 0; u < kPortBatch; ++u) {
         const uint8_t* src = bytes + ((at + 512u * u) & (kPortTable - 1));
@@ -77,7 +80,10 @@ __global__ void __launch_bounds__(kThreads, 1) port(int iters, int stream, const
 #pragma unroll
       for (int k = 0; k < kPortRing / 512; ++k) mine[32 * k] = *reinterpret_cast<const uint4*>(own + 512 * k);
     }
-    if (lane == 0) batches[blockIdx.x * kPortHalf + g] = n;
+    if (lane == 0) {
+      batches[blockIdx.x * kPortHalf + g] = n;
+      if (*done < kPortHalf) atomicAdd(&g_waits_gave_up, 1u);
+    }
   }
   const long long c1 = clock64();
   if (lane == 0) {

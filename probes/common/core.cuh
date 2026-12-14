@@ -97,7 +97,8 @@ __device__ __forceinline__ void span_end(Span* s) {
 //: (`sweep_with`), and the result records it (`waits_gave_up`), its check's observation; the card's writer judges it
 //: (probes/record/record_card.py). A wait that gives up lets its kernel run on to its end; what the kernel does then (a load of
 //: an accumulator still being written, a free of tensor memory still in use) may fault or hang outside any wait, which the
-//: recording's deadline bounds (record_card's `--deadline-s`)
+//: recording bounds by the fact (record_card's `FACT_MIN_S` and the time kept for the facts after it, within `--deadline-s`),
+//: the measure it was on lost and the fact run on past it
 constexpr unsigned long long kWaitNs = 100ull * 1000 * 1000, kStickyNs = 20ull * 1000;
 static __device__ unsigned int g_waits_gave_up;
 
@@ -343,7 +344,8 @@ inline std::pair<double, double> rate_of(const Device& d, int ctas, double work)
   return {work / (ctas * static_cast<double>(t1 - t0) * clock), clock};
 }
 
-//: the one sampler of the card's own SM clock a program shares (device 0: the program measures the current device)
+//: the one sampler of the card's own SM clock a program shares (CUDA's device 0, the one the program measures: NVML's card of
+//: its PCI bus id, whatever `CUDA_VISIBLE_DEVICES` pinned)
 inline NvmlClock& nvml_clock() {
   static NvmlClock card(0);
   return card;

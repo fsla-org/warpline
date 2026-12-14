@@ -470,7 +470,7 @@ warpline_session(
     entry = ":sample_entry",
     identity = "tests/sample@tile",
     needs = [
-        "sm_90a",
+        "card_h100",
         "gpu_counters",
         "gpu_exclusive",
     ],

@@ -62,7 +62,7 @@ def build(label: str, recordings: list[Path], out: Path, extra: dict | None = No
     for name in tables:
         (out / name).mkdir(exist_ok=True)
         (out / name / "rates.json").write_bytes((by_name[name] / "rates.json").read_bytes())
-    lost = {name: [x["fact"] for x in t.get("lost") or []] for name, t in tables.items() if t.get("lost")}
+    lost = {name: list(dict.fromkeys(x["fact"] for x in t.get("lost") or [])) for name, t in tables.items() if t.get("lost")}
     (out / OUTPUT).write_text(json.dumps(
         {"format": "warpline-recording/1", "label": label, "card": cards.pop(), "probe": probe_file, "commit": commit,
          "locks_mhz": sorted(m for n, m in locks.items() if n in full and m is not None),

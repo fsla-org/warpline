@@ -4,9 +4,11 @@
 // `pingpong`: two warps (0 and `partner`) pass a 32-word payload in shared memory back and forth, a round a phase of two
 // mbarriers: warp 0 writes, syncs its warp, its first lane arrives (release); the partner waits (acquire), reads, writes the
 // reply, arrives; warp 0 waits and reads it. A round trip's cycles; a one-way hand-off is half of it at most (an estimate,
-// labelled so). `matmove<OP>`: 4 warps, each its own 256-byte tile of unique byte labels (byte i holds i), aligned and
-// conflict-free (16-byte rows, 8 a 128 bytes): `ldmatrix.m16n16.x1.trans.b8` or `ldmatrix.m8n8.x2.b16` (the same 256 bytes) 8 a
-// trip, each result folded by adds; `stmatrix.m8n8.x2.b16` 8 a trip of labelled halves. `issue_op<OP, CHAINS>`: one kind of
+// labelled so). `matmove<OP>`: 4 warps; a load's warp has 8 tiles of its own, 256 bytes each of unique byte labels (tile k's byte
+// i holds i ^ k), aligned and conflict-free (16-byte rows, 8 a 128 bytes): `ldmatrix.m16n16.x1.trans.b8` or
+// `ldmatrix.m8n8.x2.b16` (the same 256 bytes) 8 a trip, instruction k from tile k (8 distinct addresses, so the assembler can
+// merge none: the listing's loop holds 8 `LDSM`, sm_100a.declarations.json), each result folded by adds and every tile's
+// registers of the last trip checked; `stmatrix.m8n8.x2.b16` 8 a trip of labelled halves to its warp's one tile. `issue_op<OP, CHAINS>`: one kind of
 // instruction in CHAINS independent dependent chains a thread, 8 steps a chain a trip, on 1 warp (its latency, 1 chain) or 16
 // (its throughput, 8 chains); a type change is a step with its conversion back, a labelled pair, and RCP's step carries an add.
 #pragma once
@@ -85,27 +87,35 @@ __host__ __device__ constexpr uint32_t stm_word(int t, int i) {
   return static_cast<uint32_t>(i * 64 + (t / 4) * 8 + 2 * (t % 4)) | static_cast<uint32_t>(i * 64 + (t / 4) * 8 + 2 * (t % 4) + 1) << 16;
 }
 
+//: the words a thread of a matrix move writes out: a load's 8 instructions' two registers each, then its sum
+constexpr int kMoveWords = 17;
+//: a load's tiles, 8 a warp of 256 bytes: tile k of warp w at byte 2048 w + 256 k, its byte i labelled i ^ k
+constexpr int kMoveTiles = 8, kMoveTileBytes = 4 * kMoveTiles * 256;
+
 template <int OP>
 __global__ void __launch_bounds__(kThreads, 1) matmove(int iters, uint32_t* out, Span* s) {
-  __shared__ __align__(128) uint8_t tiles[4 * 256];
-  for (int i = threadIdx.x; i < 4 * 256; i += kThreads) tiles[i] = static_cast<uint8_t>(OP == kStm8x2 ? 0xFF : i % 256);
+  __shared__ __align__(128) uint8_t tiles[kMoveTileBytes];
+  for (int i = threadIdx.x; i < kMoveTileBytes; i += kThreads)
+    tiles[i] = static_cast<uint8_t>(OP == kStm8x2 ? 0xFF : (i % 256) ^ ((i / 256) % kMoveTiles));
   __syncthreads();
   span_begin(s);
   const int w = threadIdx.x / 32, t = threadIdx.x % 32;
-  uint32_t r0 = 0, r1 = 0, sum = 0;
+  uint32_t r[kMoveTiles][2] = {}, sum = 0;
   if (w < 4) {
-    const uint32_t at = smem_of(tiles + 256 * w + 16 * (t % 16));
+    //: a load's instruction k reads its warp's tile k (8 addresses, none the same: no load the assembler can merge); a store
+    //: writes its warp's one tile (the first of its 8)
+    const uint32_t at = smem_of(tiles + 256 * kMoveTiles * w + 16 * (t % 16));
     const uint32_t s0 = stm_word(t, 0), s1 = stm_word(t, 1);
 #pragma unroll 1
     for (int it = 0; it < iters; ++it) {
 #pragma unroll
-      for (int k = 0; k < 8; ++k) {
+      for (int k = 0; k < kMoveTiles; ++k) {
         if constexpr (OP == kLdm16Trans) {
-          asm volatile("ldmatrix.sync.aligned.m16n16.x1.trans.shared.b8 {%0, %1}, [%2];" : "=r"(r0), "=r"(r1) : "r"(at) : "memory");
-          sum += r0 + r1;
+          asm volatile("ldmatrix.sync.aligned.m16n16.x1.trans.shared.b8 {%0, %1}, [%2];" : "=r"(r[k][0]), "=r"(r[k][1]) : "r"(at + 256 * k) : "memory");
+          sum += r[k][0] + r[k][1];
         } else if constexpr (OP == kLdm8x2) {
-          asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0, %1}, [%2];" : "=r"(r0), "=r"(r1) : "r"(at) : "memory");
-          sum += r0 + r1;
+          asm volatile("ldmatrix.sync.aligned.m8n8.x2.shared.b16 {%0, %1}, [%2];" : "=r"(r[k][0]), "=r"(r[k][1]) : "r"(at + 256 * k) : "memory");
+          sum += r[k][0] + r[k][1];
         } else {
           asm volatile("stmatrix.sync.aligned.m8n8.x2.shared.b16 [%0], {%1, %2};" ::"r"(at), "r"(s0), "r"(s1) : "memory");
         }
@@ -114,14 +124,18 @@ __global__ void __launch_bounds__(kThreads, 1) matmove(int iters, uint32_t* out,
   }
   span_end(s);
   __syncthreads();
-  uint32_t* o = out + (blockIdx.x * kThreads + threadIdx.x) * 3;
+  uint32_t* o = out + (blockIdx.x * kThreads + threadIdx.x) * kMoveWords;
   if (OP == kStm8x2) {
-    o[0] = threadIdx.x < 256 ? reinterpret_cast<const uint32_t*>(tiles)[threadIdx.x] : 0u;
-    o[1] = o[2] = 0;
+    //: warp w's tile (its first) holds its 128 halves: thread th < 256 writes word th of the tiles of warp th / 64
+    o[0] = threadIdx.x < 256 ? reinterpret_cast<const uint32_t*>(tiles + 256 * kMoveTiles * (threadIdx.x / 64))[threadIdx.x % 64] : 0u;
+    for (int i = 1; i < kMoveWords; ++i) o[i] = 0;
   } else {
-    o[0] = r0;
-    o[1] = r1;
-    o[2] = sum;
+#pragma unroll
+    for (int k = 0; k < kMoveTiles; ++k) {
+      o[2 * k] = r[k][0];
+      o[2 * k + 1] = r[k][1];
+    }
+    o[kMoveWords - 1] = sum;
   }
 }
 
@@ -135,9 +149,10 @@ __host__ __device__ constexpr uint32_t ldm16t_label(int t, int i, int j) {
   return static_cast<uint32_t>(16 * (4 * (t % 4) + j) + t / 4 + 8 * i);
 }
 
-//: A MATRIX-MOVE CASE: p = {op}. A load's last registers are held to the tile: `ldmatrix.m8n8.x2.b16` to its layout (thread t's
-//: register i the bytes 128 i + 16 (t / 4) + 4 (t % 4) to + 3), `.m16n16.x1.trans.b8` to its transposed layout (`ldm16t_label`)
-//: and to a bijection (every label of the tile exactly once across the warp), warp 0's whole observed layout written beside
+//: A MATRIX-MOVE CASE: p = {op}. A load's last trip's registers, every one of its 8 instructions', are held to that
+//: instruction's tile (k, its labels ^ k): `ldmatrix.m8n8.x2.b16` to its layout (thread t's register i the bytes
+//: 128 i + 16 (t / 4) + 4 (t % 4) to + 3), `.m16n16.x1.trans.b8` to its transposed layout (`ldm16t_label`) and to a bijection
+//: (every label of the tile exactly once across the warp), warp 0's whole observed layout of its first tile written beside
 //: it; a store's tile to its labels (half k holds k)
 inline void matmove_case(Diag& x, const DiagCase& c) {
   const int op = static_cast<int>(c.p[0]), S = x.d.sms, iters = x.quick ? 4 : 4096;
@@ -146,47 +161,51 @@ inline void matmove_case(Diag& x, const DiagCase& c) {
   const auto k = op == kLdm16Trans ? matmove<kLdm16Trans> : op == kLdm8x2 ? matmove<kLdm8x2> : matmove<kStm8x2>;
   occupy(k);
   std::vector<Sample> t = timed(x, S, [&] { k<<<S, kThreads, kDiagOccupy>>>(iters, x.scratch, x.d.spans); });
-  std::vector<uint32_t> got(static_cast<size_t>(S) * kThreads * 3);
+  std::vector<uint32_t> got(static_cast<size_t>(S) * kThreads * kMoveWords);
   CK(cudaMemcpy(got.data(), x.scratch, got.size() * 4, cudaMemcpyDeviceToHost));
   long long wrong = 0, checked = 0;
   std::string observed;
   for (int cta = 0; cta < S; ++cta) {
-    const uint32_t* g = got.data() + static_cast<size_t>(cta) * kThreads * 3;
+    const uint32_t* g = got.data() + static_cast<size_t>(cta) * kThreads * kMoveWords;
     if (op == kStm8x2) {
       for (int w = 0; w < 4; ++w)
         for (int h = 0; h < 128; ++h, ++checked) {
-          const uint32_t word = g[(w * 64 + h / 2) * 3];
+          const uint32_t word = g[(w * 64 + h / 2) * kMoveWords];
           wrong += ((h & 1) ? word >> 16 : word & 0xFFFF) != static_cast<uint32_t>(h);
         }
       continue;
     }
-    for (int w = 0; w < 4; ++w) {
-      int seen[256] = {};
-      for (int tt = 0; tt < 32; ++tt)
-        for (int i = 0; i < 2; ++i) {
-          const uint32_t word = g[(w * 32 + tt) * 3 + i];
-          if (op == kLdm8x2) {
-            const uint32_t b = 128 * i + 16 * (tt / 4) + 4 * (tt % 4);
-            ++checked;
-            wrong += word != (b | (b + 1) << 8 | (b + 2) << 16 | (b + 3) << 24);
-          } else {
-            for (int j = 0; j < 4; ++j) {
-              ++seen[(word >> (8 * j)) & 0xFF];
+    for (int w = 0; w < 4; ++w)
+      for (int tile = 0; tile < kMoveTiles; ++tile) {
+        //: every byte of instruction `tile`'s registers is its tile's label: the layout's, ^ the tile
+        const uint32_t x4 = static_cast<uint32_t>(tile) * 0x01010101u;
+        int seen[256] = {};
+        for (int tt = 0; tt < 32; ++tt)
+          for (int i = 0; i < 2; ++i) {
+            const uint32_t word = g[(w * 32 + tt) * kMoveWords + 2 * tile + i];
+            if (op == kLdm8x2) {
+              const uint32_t b = 128 * i + 16 * (tt / 4) + 4 * (tt % 4);
               ++checked;
-              wrong += ((word >> (8 * j)) & 0xFF) != ldm16t_label(tt, i, j);
+              wrong += word != ((b | (b + 1) << 8 | (b + 2) << 16 | (b + 3) << 24) ^ x4);
+            } else {
+              for (int j = 0; j < 4; ++j) {
+                ++seen[((word >> (8 * j)) & 0xFF) ^ static_cast<uint32_t>(tile)];
+                ++checked;
+                wrong += ((word >> (8 * j)) & 0xFF) != (ldm16t_label(tt, i, j) ^ static_cast<uint32_t>(tile));
+              }
+              if (cta == 0 && w == 0 && tile == 0)
+                observed += (observed.empty() ? "" : ", ") + std::string("{\"thread\": ") + std::to_string(tt) + ", \"register\": " +
+                            std::to_string(i) + ", \"labels\": \"" + std::to_string(word & 0xFF) + " " + std::to_string((word >> 8) & 0xFF) +
+                            " " + std::to_string((word >> 16) & 0xFF) + " " + std::to_string(word >> 24) + "\"}";
             }
-            if (cta == 0 && w == 0)
-              observed += (observed.empty() ? "" : ", ") + std::string("{\"thread\": ") + std::to_string(tt) + ", \"register\": " +
-                          std::to_string(i) + ", \"labels\": \"" + std::to_string(word & 0xFF) + " " + std::to_string((word >> 8) & 0xFF) +
-                          " " + std::to_string((word >> 16) & 0xFF) + " " + std::to_string(word >> 24) + "\"}";
           }
-        }
-      if (op == kLdm16Trans)
-        for (int l = 0; l < 256; ++l, ++checked) wrong += seen[l] != 1;
-    }
+        if (op == kLdm16Trans)
+          for (int l = 0; l < 256; ++l, ++checked) wrong += seen[l] != 1;
+      }
   }
-  r.check(counted(wrong, checked, op == kStm8x2 ? "halves of the tiles stored" : op == kLdm8x2 ? "registers at the m8n8 layout"
-                                                                                               : "bytes at the transposed layout and labels, each exactly once a warp"));
+  r.check(counted(wrong, checked, op == kStm8x2 ? "halves of the tiles stored" : op == kLdm8x2 ? "registers at the m8n8 layout, every tile's"
+                                                                                               : "bytes at the transposed layout and labels, each exactly once a tile, every tile's"));
+  //: 8 instructions a trip a warp, each its own (the listing's loop holds 8 LDSM or STSM: sm_100a.declarations.json)
   r.add("cycles_per_instruction", "cycles a warp instruction a warp (4 warps, the card's clock)", span_cycles(x, t, 8.0 * iters));
   r.add("bytes_per_cycle", "bytes moved a cycle an SM (256 an instruction)",
         per_cycle(x, t, 4.0 * 8 * iters * 256));

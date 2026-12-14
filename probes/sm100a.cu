@@ -103,7 +103,7 @@ std::vector<DiagCase> sm100a_cases() {
   const auto tier_of = [](int depth) { return depth == 8 ? Tier::core : Tier::sweep; };
   const std::string restricted = ", PTX-legal (Table 48: N 8 to 256 in steps of 8), CUTLASS-restricted (its UMMA asserts N a "
                                  "multiple of 16 at M128): isolated";
-  //: a case of an M128 kind::f16 width CUTLASS refuses: its own process, early in the correctness pass
+  //: a case of an M128 kind::f16 width CUTLASS refuses, or of a form new to the probes: its own process, early in the correctness pass
   const auto isolate = [&](bool yes) {
     if (yes) v.back().isolated = true;
   };
@@ -238,11 +238,11 @@ std::vector<DiagCase> sm100a_cases() {
                             "16x256b.x1 loads, each address dependent on the sum so far: dependency-limited", 0.6));
       v.push_back(diag_case("g2.ld.16x256b.ind.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kLd16Ind, batch, warps},
                             "\"op\": \"tcgen05.ld\", \"shape\": \"16x256b.x1\", \"dependent\": false" + w,
-                            "16x256b.x1 independent burst, one wait: sustained transfer", 0.6));
+                            "16x256b.x1 independent burst, folded a trip late: sustained transfer", 0.6));
       if (batch != 16)
         v.push_back(diag_case("g2.ld.32x32b.x8.ind.w" + num(warps) + ".b" + num(batch), 2, t, xfer_case, {kLd32Ind, batch, warps},
                               "\"op\": \"tcgen05.ld\", \"shape\": \"32x32b.x8\", \"dependent\": false" + w,
-                              "32x32b.x8 independent burst (the 32-lane control), one wait", 0.6));
+                              "32x32b.x8 independent burst (the 32-lane control), folded a trip late", 0.6));
     }
   // the overlap of the step (M64 N72 TS) with stores and loads, calibrated; the dependent hand-off at 1 and 2 stages
   v.push_back(diag_case("g2.overlap.mma_st_ld", 2, Tier::core, overlap_case<true>, {7, 64, 72},
@@ -317,6 +317,23 @@ std::vector<DiagCase> sm100a_cases() {
                                 std::string(rotated ? "rotated" : "in_phase") + "\", \"denominator\": " + (extra == 1 ? "true" : "false") +
                                 ", \"beside_mma\": " + (extra == 2 ? "true" : "false"),
                             "every CTA the same 1,024 rows a pass, " + std::string(rotated ? "from its own start" : "from row 0"), 0.4));
+    }
+  //: the bulk-row reduction from tensor memory, the whole path each way and its halves, on the reductions' row lists; a form new
+  //: to the probes (the copy engine's non-tensor bulk reduction, the v4 f32 reduction): isolated
+  for (int mode = kTmemRedV2; mode <= kSmemBulk; ++mode)
+    for (int rotated : {0, 1}) {
+      v.push_back(diag_case(std::string("g5.bulk_red.") + kBulkRedNames[mode] + "." + (rotated ? "rotated" : "in_phase"), 5, Tier::core,
+                            bulk_red_case, {mode, rotated},
+                            "\"rows\": 1024, \"channels\": 64, \"path\": \"" + std::string(kBulkRedNames[mode]) +
+                                "\", \"drain_warps\": 4, \"source\": \"l2\", \"start\": \"" + (rotated ? "rotated" : "in_phase") + "\"",
+                            std::string(mode == kTmemRedV2 ? "tensor memory -> registers -> red.global.add.v2.f32, a row a warp instruction"
+                                        : mode == kTmemRedV4 ? "tensor memory -> registers -> red.global.add.v4.f32, a row pair a warp instruction"
+                                        : mode == kTmemBulk ? "tensor memory -> registers -> st.shared -> fence.proxy.async -> "
+                                                              "cp.reduce.async.bulk .add.f32 a 256-byte row, a bulk group a trip"
+                                        : mode == kStageOnly ? "the staging alone: tensor memory -> registers -> st.shared -> fence.proxy.async"
+                                                             : "the bulk reduction alone, from rows staged once: cp.reduce.async.bulk .add.f32 a row") +
+                                ", every CTA the same 1,024 rows a pass, " + (rotated ? "from its own start" : "from row 0"), 0.4));
+      isolate(mode == kTmemRedV4 || mode == kTmemBulk || mode == kSmemBulk);
     }
   for (int row : {128, 64})
     for (int path : {0, 1})

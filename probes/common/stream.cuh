@@ -1,6 +1,6 @@
 // probes/common/stream.cuh -- THE COPY STREAMS of global memory (docs/specs/floor/floor.md#the-probes): a CTA an SM moving 16-byte units,
 // TRIP a thread in flight a trip, swept. `global_stream`: HBM read, write or copy, a CTA its own slice of a 1 GiB table
-// once, TRIP 2, 4, 8, 16 (`global_sweep`). `l2_stream`: past L1 (`ld.global.cg`), a CTA its own slice (OWN) or every CTA one
+// once, TRIP 2, 4, 8, 16 (`global_sweep`), the read on to 24, its registers' limit (`hbm_read_sweep`). `l2_stream`: past L1 (`ld.global.cg`), a CTA its own slice (OWN) or every CTA one
 // table of a footprint (SHARED), walked again until 8 MB a CTA, the footprints the card's L2 holds, TRIP 2, 4, 8, 16, 24.
 // The device's streams: each row's rate a nanosecond, every SM at once (`device_scope`).
 #pragma once
@@ -12,10 +12,19 @@
 namespace probes {
 
 //: a global trip: TRIP independent 16-byte loads (or stores) a thread, 512 apart (TRIP x 8 KB a CTA), TRIP swept over 2, 4,
-//: 8 and 16 (`global_sweep`)
+//: 8 and 16 (`global_sweep`: the write and the copy, which reach their plateau by 4)
 template <class Each>
 std::optional<Row> global_sweep(Each each) {
   return sweep<2, 4, 8, 16>(each);
+}
+
+//: THE HBM READ's trip swept TO THE REGISTERS' LIMIT (`sweep_to_limit`), 2, 4, 8, 16 and 24 loads a thread (24 the most a
+//: thread's registers hold at 512 threads, as the L2's: `hbm_read<24>` within the 128 a thread allows, no spill): a card
+//: whose HBM needs more bytes in flight than 16 a thread hold to reach its plateau (the B200's, ~7.5 TB/s over 148 SMs)
+//: reaches it at 24, and a row still rising there is the most a kernel that keeps 24 in flight does
+template <class Each>
+std::optional<Row> hbm_read_sweep(Each each) {
+  return sweep_to_limit<2, 4, 8, 16, 24>(each);
 }
 
 //: HBM READ: a CTA its own slice of `per` 16-byte units once, a trip TRIP units a thread in flight
@@ -101,16 +110,23 @@ inline void global_stream_run(Device& d, std::string_view fact, const Measure& m
   const int S = d.sms;
   const std::string stream(fact);
   const Global g = static_cast<Global>(m.a);
+  if (g == Global::read) {
+    std::optional<Row> row = hbm_read_sweep([&](auto n) -> std::optional<Row> {
+      constexpr int T = decltype(n)::value;
+      const uint64_t trip = static_cast<uint64_t>(kThreads) * T;
+      const uint64_t per = kUnits / S / trip * trip;
+      return measure(d, S, per * S * 16.0,
+                     {stream, "", "a CTA its own slice of a 1 GiB table once, 16-byte loads, " + std::to_string(T) + " a thread in flight a trip", ""},
+                     [&] { hbm_read<T><<<S, kThreads>>>(d.src, per, d.sums, d.spans); },
+                     [&] { return sums_check(d, per, 1, 1, S); });
+    });
+    if (row) d.rows.push_back(*row);
+    return;
+  }
   std::optional<Row> row = global_sweep([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const uint64_t trip = static_cast<uint64_t>(kThreads) * T;
     const std::string flight = std::to_string(T) + " a thread in flight a trip";
-    if (g == Global::read) {
-      const uint64_t per = kUnits / S / trip * trip;
-      return measure(d, S, per * S * 16.0, {stream, "", "a CTA its own slice of a 1 GiB table once, 16-byte loads, " + flight, ""},
-                     [&] { hbm_read<T><<<S, kThreads>>>(d.src, per, d.sums, d.spans); },
-                     [&] { return sums_check(d, per, 1, 1, S); });
-    }
     if (g == Global::write) {
       const uint64_t per = kUnits / S / trip * trip;
       CK(cudaMemset(d.dst, 0, kUnits * 16));

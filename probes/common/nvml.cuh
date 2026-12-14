@@ -2,7 +2,9 @@
 // while a timed launch runs, written beside the probe's own reading (a CTA's `clock64()` over its `globaltimer`) for each count
 // of a sweep, so a light load's clock reading is judged against a clock the probe did not measure itself. NVML is opened by
 // `dlopen` at run time (`libnvidia-ml.so.1`: the driver's, on WSL the `lib/wsl/lib` one the loader finds), so a program
-// builds and runs where it is absent: it samples nothing, and writes no reading.
+// builds and runs where it is absent: it samples nothing, and writes no reading. The card is NVML's by its PCI bus id, the one
+// CUDA names for its device (`cudaDeviceGetPCIBusId`): NVML ignores `CUDA_VISIBLE_DEVICES` (a worker's pin of a step to its card
+// by uuid), so its index 0 may be another card of the machine's; a card whose bus id NVML does not know samples nothing.
 #pragma once
 #include <dlfcn.h>
 
@@ -13,18 +15,21 @@
 
 namespace probes {
 
-//: a sampler of the SM clock (MHz) of device `index`, one reading about every millisecond between `start` and `stop`
+//: a sampler of the SM clock (MHz) of CUDA's device `device` (NVML's by its PCI bus id), one reading about every millisecond
+//: between `start` and `stop`
 class NvmlClock {
  public:
-  explicit NvmlClock(int index = 0) {
+  explicit NvmlClock(int device = 0) {
+    char bus[64] = {};
+    if (cudaDeviceGetPCIBusId(bus, sizeof bus, device) != cudaSuccess) return;
     lib_ = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
     if (!lib_) return;
     using Init = int (*)();
-    using At = int (*)(unsigned, void**);
+    using At = int (*)(const char*, void**);
     const auto init = reinterpret_cast<Init>(dlsym(lib_, "nvmlInit_v2"));
-    const auto at = reinterpret_cast<At>(dlsym(lib_, "nvmlDeviceGetHandleByIndex_v2"));
+    const auto at = reinterpret_cast<At>(dlsym(lib_, "nvmlDeviceGetHandleByPciBusId_v2"));
     clock_ = reinterpret_cast<Get>(dlsym(lib_, "nvmlDeviceGetClockInfo"));
-    if (!init || !at || !clock_ || init() != 0 || at(static_cast<unsigned>(index), &handle_) != 0) clock_ = nullptr;
+    if (!init || !at || !clock_ || init() != 0 || at(bus, &handle_) != 0) clock_ = nullptr;
   }
   NvmlClock(const NvmlClock&) = delete;
   NvmlClock& operator=(const NvmlClock&) = delete;

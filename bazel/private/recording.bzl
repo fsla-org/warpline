@@ -209,7 +209,8 @@ def _probe_diagnostics_impl(ctx):
     ctx.actions.run(
         executable = ctx.executable._diagnose,
         arguments = [args],
-        inputs = depset(own.inputs + ctx.files.checked),
+        #: `after`: the device actions this one runs behind on its box (their outputs, unread: an order, no data)
+        inputs = depset(own.inputs + ctx.files.checked + ctx.files.after),
         tools = [ctx.attr.probe[DefaultInfo].files_to_run],
         outputs = [out],
         env = own.env,
@@ -227,11 +228,12 @@ _probe_diagnostics = rule(
         "phase": attr.string(mandatory = True, values = ["check", "full"], doc = "the correctness pass, or the core cases then the sweeps then the optional ones"),
         "deadline_s": attr.int(mandatory = True, doc = "the seconds the runner gives the cases before it records the rest as skipped (under the action's timeout)"),
         "checked": attr.label(doc = "the correctness pass's directory: a case that killed its process there is not run again"),
+        "after": attr.label_list(doc = "device actions this one runs after (their outputs its inputs, unread)"),
         "_diagnose": attr.label(default = "//probes/record:diagnose", executable = True, cfg = config.exec(DEVICE)),
     },
 )
 
-def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, tags):
+def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, after, tags):
     #: the runner's deadline: the action's timeout less its start (the box's environment, the tables' fill) and the summary
     _probe_diagnostics(
         name = name,
@@ -239,6 +241,7 @@ def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clo
         phase = "full" if checked else "check",
         deadline_s = timeout_s - 300,
         checked = checked,
+        after = after,
         tags = tags,
         visibility = visibility,
         **device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity or None)
@@ -253,6 +256,7 @@ probe_diagnostics = macro(
         "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at"),
         "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`)"),
         "checked": attr.label(configurable = False, doc = "the correctness pass's target: given, this is the full run behind it; absent, this is the pass"),
+        "after": attr.label_list(configurable = False, doc = "device actions it runs after on its box (an order: their outputs are inputs, unread): the card's locks, so a diagnostic that wedges the card costs no lock"),
         "tags": attr.string_list(configurable = False),
     },
     doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it.",

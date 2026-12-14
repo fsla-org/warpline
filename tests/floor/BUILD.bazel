@@ -83,13 +83,14 @@ py_binary(
     deps = ["//warpline"],
 )
 
-#: THE RECORDING ON AN H100, a device action the router places on a card that serves its needs (the profiler's counters, the
-#: card to itself; the clocks the card's own): `bazel build --gpu_work //tests/floor:h100_recording`, then
+#: THE RECORDING ON AN H100, a device action the router places on a card that serves its needs (an H100, `card_h100`: the
+#: fixtures are one card's; the profiler's counters, the card to itself; the clocks the card's own):
+#: `bazel build --gpu_work //tests/floor:h100_recording`, then
 #: `bazel run //tests/floor:record -- --from .bazel/bin/tests/floor/h100_recording` keeps it as the fixtures
 floor_recording(
     name = "h100_recording",
     needs = [
-        "sm_90a",
+        "card_h100",
         "gpu_exclusive",
         "gpu_counters",
     ],

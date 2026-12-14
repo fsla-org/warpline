@@ -7,7 +7,8 @@
 // `tcgen05_rate(N, a_tmem)`: the `tensor` rows of `tcgen05.mma.cta_group::1.kind::f16`, m128nNk16 bf16.f32, B a shared tile of
 // ones and A a shared tile (`a_tmem` false) or a block of tensor memory (`a_tmem` true), one thread of a CTA an SM issuing STEPS
 // steps into one accumulator (the K loop of a tile: `chain` true) and committing them to a barrier, each group's wait for the one
-// before it (two groups in flight), swept over 4, 8, 16 steps a group; `tcgen05_pair_rate(N)`: the same of a CTA pair
+// before it (two groups in flight), swept over 4, 8, 16 and 32 steps a group (32: a narrow N's group, ~32 pipe cycles a step at
+// N64, still covers the commit's round trip and the next group's issue); `tcgen05_pair_rate(N)`: the same of a CTA pair
 // (`cta_group::2`, a cluster of 2, the even CTA issuing), m256nNk16, the pair's commit multicast to both CTAs' barriers. A step is
 // one warp instruction, its issuing warp's. Exact: every accumulator of tensor memory holds 16 x the steps (a step adds K = 16
 // products of ones), read back by `tcgen05.ld`.
@@ -272,7 +273,7 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_loop(int iters, int warps, u
 //: the `tensor` row of one form: N, A's source, a CTA pair's or a CTA's, swept over the steps a group
 template <int N, bool ATMEM, bool PAIR>
 void tc_row(Device& d) {
-  std::optional<Row> row = sweep<4, 8, 16>([&](auto n) -> std::optional<Row> {
+  std::optional<Row> row = sweep<4, 8, 16, 32>([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const int groups = kTcSteps / T;
     const auto kernel = tc_steps<N, ATMEM, PAIR, T>;

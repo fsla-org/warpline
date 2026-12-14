@@ -4,8 +4,10 @@
 // `tmem_xfer<OP, BATCH>`: a warp's register <-> tensor memory transfers alone, BATCH instructions a trip: `tcgen05.st` and
 // `tcgen05.ld` of `.16x256b.x1` (a warp's 16 lanes x 8 columns, 4 words a thread: 512 bytes an instruction; successive
 // instructions alternate the quarter's low and high 16 lanes), the loads DEPENDENT (each address reads the sum so far, the
-// existing loop's form) or an INDEPENDENT burst (BATCH loads into distinct registers, one wait); and the 32-lane `.32x32b.x8`
-// independent burst, the control. A warp reaches its own lane quarter (warp % 4); the warps sharing a quarter take its columns
+// existing loop's form) or an INDEPENDENT burst (BATCH loads into distinct registers a trip, each trip's registers folded by
+// the NEXT trip, after its one wait: no add of a trip reads a load of its own trip, so the assembler can schedule none between
+// the burst's loads and a warp holds the burst's BATCH loads in flight; the listing's loop holds no read of a load's value in
+// its trip, sm_100a.declarations.json's `load_in_trip`); and the 32-lane `.32x32b.x8` independent burst, the control. A warp reaches its own lane quarter (warp % 4); the warps sharing a quarter take its columns
 // in quarters (warp / 4). The fragment's layout is held to PTX Figure 189 as read here (HYPOTHESIS H: thread t's words 0, 1 at
 // lane t / 4, columns 2 (t % 4) and + 1; words 2, 3 at lane t / 4 + 8), by every word's own tag read back through `.32x32b`
 // (thread t lane t, register j column j): the layout each case observed is written beside the check.
@@ -13,7 +15,8 @@
 // `overlap`: ROLES of one CTA an SM run at once from one start to one end, each its own stream: the issuer (warp 0 whole, one
 // lane elected once: no per-step election on the sub-core warps 4, 8 and 12 share) a tcgen05 MMA sequence; four store warps (4-7) `.16x256b` stores; four load warps (8-11) `.16x256b` independent loads of a
 // prefilled region; four math warps (12-15) f32 multiply-adds, a warp reduction and reciprocal and root steps; the other warps
-// parked at the end's barrier. No role waits for another inside the span; each stamps its own end. `handoff_chain<STAGES>`: a
+// parked at the end's barrier (the loads' 8 a trip folded by the next trip, as the transfers' independent burst). No role waits
+// for another inside the span; each stamps its own end. `handoff_chain<STAGES>`: a
 // TRUE DEPENDENT HAND-OFF: four producer warps store A (their quarter's 16 lanes x 8 columns each, `.16x256b`), the issuer
 // consumes it in one M64 N72 step, four consumer warps read D back; mbarriers `full`, `done` (the commit) and `free` at
 // STAGES independent stages.
@@ -88,6 +91,10 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_xfer(int iters, int warps, i
   const int w = threadIdx.x / 32, t = threadIdx.x % 32;
   const uint32_t no_bits = static_cast<uint32_t>(iters) >> 30;
   uint32_t sum = 0;
+  //: an independent burst's registers, BATCH instructions of XW words, carried from a trip's loads to the next trip's fold (0
+  //: before the first)
+  constexpr int XW = OP == kLd32Ind ? 8 : 4;
+  uint32_t burst[BATCH][XW] = {};
   //: a store's four words, its thread's tags (the same for each of its instructions: their places tell them apart)
   const uint32_t word[4] = {store_word(w, 0, t, 0, 1), store_word(w, 0, t, 1, 1), store_word(w, 0, t, 2, 1), store_word(w, 0, t, 3, 1)};
   if (w < warps) {
@@ -109,34 +116,31 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_xfer(int iters, int warps, i
           }
           sum += r[0] + r[1] + r[2] + r[3];
         }
-      } else if constexpr (OP == kLd16Ind) {
-        uint32_t r[BATCH][4];
-#pragma unroll
-        for (int k = 0; k < BATCH; ++k) ld16(base + (xfer_lane(OP, w, k) << 16) + xfer_col(OP, w, k), r[k]);
-        wait_ld();
-#pragma unroll
-        for (int k = 0; k < BATCH; ++k) {
-          if (probe) {
-#pragma unroll
-            for (int j = 0; j < 4; ++j) words[(blockIdx.x * kThreads + threadIdx.x) * (BATCH * 8) + k * 8 + j] = r[k][j];
-          }
-          sum += r[k][0] + r[k][1] + r[k][2] + r[k][3];
-        }
       } else {
-        uint32_t r[BATCH][8];
-#pragma unroll
-        for (int k = 0; k < BATCH; ++k) ld32x8(base + (xfer_lane(OP, w, k) << 16) + xfer_col(OP, w, k), r[k]);
+        //: THE BURST, its fold a trip late: the previous trip's registers waited for (one wait::ld) and folded, then this
+        //: trip's BATCH loads issued into them; nothing of this trip reads them, so its BATCH loads are in flight at once
         wait_ld();
 #pragma unroll
+        for (int k = 0; k < BATCH; ++k)
+#pragma unroll
+          for (int j = 0; j < XW; ++j) sum += burst[k][j];
+#pragma unroll
         for (int k = 0; k < BATCH; ++k) {
-          if (probe) {
-#pragma unroll
-            for (int j = 0; j < 8; ++j) words[(blockIdx.x * kThreads + threadIdx.x) * (BATCH * 8) + k * 8 + j] = r[k][j];
-          }
-#pragma unroll
-          for (int j = 0; j < 8; ++j) sum += r[k][j];
+          if constexpr (OP == kLd16Ind) ld16(base + (xfer_lane(OP, w, k) << 16) + xfer_col(OP, w, k), burst[k]);
+          else ld32x8(base + (xfer_lane(OP, w, k) << 16) + xfer_col(OP, w, k), burst[k]);
         }
       }
+    }
+    if constexpr (OP == kLd16Ind || OP == kLd32Ind) {
+      //: the last trip's registers: waited for, folded, and (the probe launch, one trip) each word written in order
+      wait_ld();
+#pragma unroll
+      for (int k = 0; k < BATCH; ++k)
+#pragma unroll
+        for (int j = 0; j < XW; ++j) {
+          sum += burst[k][j];
+          if (probe) words[(blockIdx.x * kThreads + threadIdx.x) * (BATCH * 8) + k * 8 + j] = burst[k][j];
+        }
     }
   }
   span_end(s);
@@ -236,7 +240,8 @@ inline void xfer_case(Diag& x, const DiagCase& c) {
   r.member("observed_layout", "[" + observed + "]");
   r.member("dependency", json_text(op == kLd16Dep ? "dependent: each load's address reads the sum so far, a wait after each"
                                    : op == kSt16 ? "stores: one wait::st a trip of BATCH"
-                                                 : "independent: BATCH loads into distinct registers, one wait::ld, then the sums"));
+                                                 : "independent: BATCH loads a trip into distinct registers, folded by the next trip after its one wait::ld "
+                                                   "(no add of a trip reads its own loads: BATCH in flight at once)"));
   write_result(x, r);
 }
 
@@ -312,15 +317,19 @@ __global__ void __launch_bounds__(kThreads, 1) overlap(Roles q, uint32_t* dump, 
     }
     if (t == 0) stamp(st, w);
   } else if (w >= 8 && w < 12 && (q.on & 4)) {
+    //: 8 loads a trip, folded by the next trip after its one wait (the transfers' burst): the 8 in flight at once
+    uint32_t r[8][4] = {};
 #pragma unroll 1
     for (int it = 0; it < q.ld_iters; ++it) {
-      uint32_t r[8][4];
-#pragma unroll
-      for (int k = 0; k < 8; ++k) ld16(base + ((32u * (w % 4) + 16u * (k & 1)) << 16) + 320 + 8 * (k / 2), r[k]);
       wait_ld();
 #pragma unroll
       for (int k = 0; k < 8; ++k) sum += r[k][0] + r[k][1] + r[k][2] + r[k][3];
+#pragma unroll
+      for (int k = 0; k < 8; ++k) ld16(base + ((32u * (w % 4) + 16u * (k & 1)) << 16) + 320 + 8 * (k / 2), r[k]);
     }
+    wait_ld();
+#pragma unroll
+    for (int k = 0; k < 8; ++k) sum += r[k][0] + r[k][1] + r[k][2] + r[k][3];
     if (t == 0) stamp(st, w);
   } else if (w >= 12 && (q.on & 8)) {
     //: 8 independent multiply-add chains (each x * one + one), a warp reduction (a five-step xor butterfly of a[0] + a[1] over
