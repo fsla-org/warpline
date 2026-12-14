@@ -278,6 +278,13 @@ class Kernel:
         return flow.live_in(self)
 
     @property
+    def warp_steps(self) -> tuple[TensorStep, ...]:
+        """The steps a warp issues (kinds `async` and `sync`: a warpgroup's `HGMMA`, a warp's `HMMA`); the rules about what
+        surrounds a step (its predicate, its branches, its gap, its density) read these. A `tcgen05.mma` (kind `mbarrier`) is
+        issued by one elected thread under a branch by design, so no rule about a warp's steps reads it."""
+        return tuple(s for s in self.steps if s.kind in WARP_ISSUED)
+
+    @property
     def async_steps(self) -> tuple[TensorStep, ...]:
         """The steps committed in groups and waited on (kind `async`); a rule about commit groups reads these."""
         return tuple(s for s in self.steps if s.kind == "async")
@@ -305,6 +312,9 @@ class Kernel:
 #: class reads them, through `instruction_class`): class -> the opcode prefixes counted in it, each class one unit or one kind
 #: of overhead, matched by prefix, the first match winning. Each architecture's own is its table's (`warpline/checker/isa/`).
 INSTRUCTION_CLASSES = isa_mod.JOINED.classes
+
+#: the step kinds a warp issues: the rules about a warp's steps read these alone
+WARP_ISSUED = ("async", "sync")
 
 
 def instruction_class(opcode: str, arch: str | None = None) -> str:
@@ -495,7 +505,7 @@ def build_kernel(name: str, sass: list[readers.SassLine], cfg: readers.Cfg, usag
                           if i.base in _CONVERGENCE or (i.base == "BRA" and "DIV" in i.opcode.split(".")[1:])),
         fences=tuple(i for i in instructions if i.base == "FENCE"),
         calls=_calls(instructions, {b.id: b for b in blocks}),
-        regions=_regions(blocks, model_loops, steps, accesses),
+        regions=_regions(blocks, model_loops, tuple(s for s in steps if s.kind in WARP_ISSUED), accesses),
         registers=usage.registers, stack_bytes=usage.stack, shared_bytes=usage.shared,
         lines=dict(lines or {}), architecture=isa_mod.architecture(arch) if arch is not None else None,
         marks=_call_marks(marks, sass, {line.address for line in outlined}, {b.offsets[0] for b in cfg.blocks if b.offsets})

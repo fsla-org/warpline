@@ -335,7 +335,7 @@ class Coverage(unittest.TestCase):
     def test_an_uncovered_field_is_refused_by_name(self):
         (r,) = refusals(MANY, coverage=True)
         self.assertEqual(r[0], "held_many(const float *, const float *, float *, int): coverage: "
-                               "60 field(s) neither covered by a checker nor waived")
+                               "61 field(s) neither covered by a checker nor waived")
         fields = r[1:-1]
         self.assertIn("  kernel/registers", fields)
         self.assertIn("  loops/held_many.cu/1/live", fields)
@@ -462,7 +462,7 @@ class Command(unittest.TestCase):
     def test_coverage_through_the_command_and_a_stale_checker(self):
         status, out, _ = self.check({"declarations": [BASE, entry(kernel="^gone", check="waive", fields=".*")], "coverage": True})
         self.assertEqual(status, 1)
-        self.assertIn("coverage: 60 field(s)", out)
+        self.assertIn("coverage: 61 field(s)", out)
         self.assertIn("note: the waive declaration for '^gone' names no kernel", out)
 
     def test_a_bad_checker_is_exit_2(self):

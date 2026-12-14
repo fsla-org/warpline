@@ -15,6 +15,7 @@ TABLE: Isa = HOPPER.extended(
     dropped=("HGMMA", "IGMMA", "QGMMA", "BGMMA", "WARPGROUP"),
     classes={
         "tensor": _STEPS,
+        "tensor memory": ("LDTM", "STTM"),
         "control": ("UTCBAR", "UTCATOMSWS", "UVIRTCOUNT"),
         "integer/address": ("LDCU",),
     },

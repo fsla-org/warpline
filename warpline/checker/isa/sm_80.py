@@ -7,6 +7,7 @@ TABLE = Isa(
     architectures=("sm_80", "sm_86"),
     classes={
         "tensor": ("HMMA", "IMMA", "DMMA"),
+        "tensor memory": (),
         "shared load": ("LDSM", "LDS"),
         "shared store": ("STS",),
         "shared atomic": ("ATOMS",),

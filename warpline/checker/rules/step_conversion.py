@@ -1,4 +1,4 @@
-"""step_conversion (reads BOTH kinds of step): an instruction on the conversion unit (`F2I`, `I2F`, `F2F`, `MUFU`) inside a loop of tensor steps.
+"""step_conversion (reads BOTH kinds of step a warp issues): an instruction on the conversion unit (`F2I`, `I2F`, `F2F`, `MUFU`) inside a loop of tensor steps.
 
 The conversion unit runs 16 lanes a cycle for an SM where the FMA pipe's forms (a magic-constant `FFMA`, a `PRMT`) run at
 64, so a conversion in the step's own loop competes for issue slots at a quarter of the rate. Both kinds of step count (the loop's issue slots are shared whichever tensor instruction it issues). The loop is an innermost

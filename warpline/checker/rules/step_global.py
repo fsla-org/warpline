@@ -1,4 +1,4 @@
-"""step_global (reads BOTH kinds of step): a global-memory access inside a loop of tensor steps, other than a copy that stages operands in.
+"""step_global (reads BOTH kinds of step a warp issues): a global-memory access inside a loop of tensor steps, other than a copy that stages operands in.
 
 A step's operands are staged ahead: `cp.async` (`LDGSTS`), the bulk copy in (`UBLKCP.S.G`) and the tensor-map copy
 (`UTMALDG`) issue the copy and return; a load, store, atomic or reduction to global memory in the loop's body

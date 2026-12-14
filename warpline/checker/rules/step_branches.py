@@ -1,4 +1,4 @@
-"""step_branches (reads BOTH kinds of step): a branch inside a loop of tensor steps: a convergence barrier (`BSSY`) or a forward conditional `BRA`.
+"""step_branches (reads BOTH kinds of step a warp issues): a branch inside a loop of tensor steps: a convergence barrier (`BSSY`) or a forward conditional `BRA`.
 
 Each one ends the toolkit's scheduling block inside the step, so the step body is not one block the toolkit can order.
 Both kinds of step count (a branch ends the scheduling block around an `HMMA` as around an `HGMMA`). The loop is an innermost natural loop that holds steps (a loop inside it that holds none is part of its body); the
