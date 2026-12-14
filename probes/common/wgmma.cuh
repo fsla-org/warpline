@@ -245,6 +245,9 @@ constexpr uint16_t kBf16One = 0x3F80;  // 1.0
 //: every accumulator, exactly
 template <int N, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_rate(int iters, float* out, Span* s) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(kWgmmaA + N / 8 * 256) / 2];
   fill_bf16(tile, (kWgmmaA + N / 8 * 256) / 2, kBf16One);
   async_fence();
@@ -276,6 +279,9 @@ __global__ void __launch_bounds__(kThreads, 1) wgmma_rate(int iters, float* out,
 //: for, both operands shared tiles of 1.0 (A 64 x 16 at 0, B 16 x N after it): each step adds 16 to every accumulator, exactly
 template <int N, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_chain(int iters, float* out, Span* s) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(kWgmmaA + N / 8 * 256) / 2];
   fill_bf16(tile, (kWgmmaA + N / 8 * 256) / 2, kBf16One);
   async_fence();
@@ -318,6 +324,9 @@ inline const uint32_t* a_words_on_device() {
 //: the shared tile; each step adds 16 to every accumulator, exactly
 template <int N, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_rate_ra(int iters, float* out, Span* s, const uint32_t* a_words) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(N / 8 * 256) / 2];
   fill_bf16(tile, (N / 8 * 256) / 2, kBf16One);
   async_fence();
@@ -353,6 +362,9 @@ __global__ void __launch_bounds__(kThreads, 1) wgmma_rate_ra(int iters, float* o
 //: TENSOR, A CHAIN, A FROM REGISTERS: `wgmma_chain`'s trip with A the thread's registers
 template <int N, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_chain_ra(int iters, float* out, Span* s, const uint32_t* a_words) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(N / 8 * 256) / 2];
   fill_bf16(tile, (N / 8 * 256) / 2, kBf16One);
   async_fence();
@@ -384,6 +396,9 @@ __global__ void __launch_bounds__(kThreads, 1) wgmma_chain_ra(int iters, float* 
 //: every accumulator, exactly
 template <int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_rate_u8(int iters, int* out, Span* s) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(kWgmmaA + 64 / 8 * 256) / 2];
   fill_bf16(tile, (kWgmmaA + 64 / 8 * 256) / 2, 0x0101);
   async_fence();
@@ -414,6 +429,9 @@ __global__ void __launch_bounds__(kThreads, 1) wgmma_rate_u8(int iters, int* out
 //: TENSOR, A CHAIN, THE INTEGER FORM: `wgmma_chain`'s trip of m64n64k32 u8 into s32 steps into ONE accumulator
 template <int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) wgmma_chain_u8(int iters, int* out, Span* s) {
+#if !defined(__CUDA_ARCH_FEAT_SM90_ALL)
+  return;  // the warpgroup MMA is sm_90a's: no other architecture launches this kernel (`sm90a_only` refuses it), so its body is empty there
+#endif
   __shared__ alignas(128) uint16_t tile[(kWgmmaA + 64 / 8 * 256) / 2];
   fill_bf16(tile, (kWgmmaA + 64 / 8 * 256) / 2, 0x0101);
   async_fence();

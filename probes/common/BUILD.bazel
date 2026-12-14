@@ -14,6 +14,7 @@ filegroup(
 exports_files(
     [
         "declarations.json",
+        "sm_100a.declarations.json",
         "sm_90a.declarations.json",
     ],
     visibility = ["//probes:__pkg__"],

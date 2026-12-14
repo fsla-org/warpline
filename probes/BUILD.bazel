@@ -118,6 +118,19 @@ warpline_check(
     visibility = ["//:__subpackages__"],
 )
 
+#: sm_100a's: the generic primitives plus the tcgen05 and tensor-memory ones
+warpline_check(
+    name = "sm100a_check",
+    binary = ":sm100a_kernels.cubin",
+    declarations = [
+        "//probes/common:declarations.json",
+        "//probes/common:sm_100a.declarations.json",
+    ],
+    lines = ":sm100a_kernels.lines",
+    toolkit = "@cuda_tools//:toolkit",
+    visibility = ["//:__subpackages__"],
+)
+
 #: A BUILT PROGRAM'S LISTINGS (`warpline_listing`): sm_90a's program's line listing (`sm90a_listing.lines`) and its SASS (the output
 #: group `sass`), on the pinned toolkit; `//tests:test_listing` reads them
 warpline_listing(

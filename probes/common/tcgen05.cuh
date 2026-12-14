@@ -82,6 +82,7 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
   __shared__ __align__(1024) uint32_t tiles[(128 * 16 + 256 * 16) / 2];
   __shared__ uint32_t base;
   __shared__ __align__(8) uint64_t bars[2];
+#pragma unroll 1
   for (int i = threadIdx.x; i < static_cast<int>(sizeof(tiles) / 4); i += blockDim.x) tiles[i] = kTcOnes;
   asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
   if (threadIdx.x < 32) {
@@ -225,6 +226,10 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_loop(int iters, int warps, u
     for (int k = 0; k < kTmemBatch; ++k) tmem_put<C>(at + (k * C) % quarter, v);
     asm volatile("tcgen05.wait::st.sync.aligned;");
   }
+  //: the next load's address reads the sum so far through a mask that is zero at run time (`iters` under 2^30) and the assembler cannot
+  //: know: a load is issued after the words of the one before it are folded, and no batch's words are held across the loop (the
+  //: assembler would spill them, as it does for x32)
+  const uint32_t no_bits = static_cast<uint32_t>(iters) >> 30;
   uint32_t sum = 0;
   span_begin(s);
   if (active) {
@@ -238,7 +243,7 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_loop(int iters, int warps, u
         asm volatile("tcgen05.wait::st.sync.aligned;");
       } else {
 #pragma unroll
-        for (int k = 0; k < kTmemBatch; ++k) sum += tmem_sum<C>(at + (k * C) % quarter);
+        for (int k = 0; k < kTmemBatch; ++k) sum += tmem_sum<C>(at + (k * C) % quarter + (sum & no_bits));
       }
     }
   }
