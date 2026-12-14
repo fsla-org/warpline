@@ -30,6 +30,9 @@ constexpr Answer kSm90a[] = {
                                          "stream swept over widths would)")},
     {"warpgroup_warps", not_measurable("the PTX ISA defines it (a warpgroup is the wgmma instruction's four warps), not the "
                                        "card")},
+    {"tmem_lanes", not_measurable("sm_90 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
+    {"tmem_columns", not_measurable("sm_90 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
+    {"tmem_bytes_per_sm", not_measurable("sm_90 has no tensor memory (the tcgen05 instructions are sm_100a's)")},
     // a card's
     {"sm_count", attribute("cudaDevAttrMultiProcessorCount")},
     {"l2_bytes", attribute("cudaDevAttrL2CacheSize")},
@@ -61,6 +64,8 @@ constexpr Answer kSm90a[] = {
     {"issue.placed", placed_kinds()},
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
+    {"tmem.access", not_measurable("sm_90 has no tensor memory (tcgen05.st and tcgen05.ld are sm_100a's)")},
+    {"bulk.rows", not_measurable("the copy engine's four-row copies (tile::gather4, tile::scatter4) are sm_100a's")},
     {"handoff", handoffs()},
 };
 

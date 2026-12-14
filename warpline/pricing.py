@@ -24,7 +24,7 @@ from pathlib import Path
 from .facts import SCHEMA, Card, Point, Rate, Rates
 
 #: the entry points' version this binding reads (`warpline_pricing_version`)
-VERSION = 4
+VERSION = 5
 #: the library's file, beside this module (the build's `//warpline:_pricing.so`)
 LIBRARY = Path(__file__).with_name("_pricing.so")
 #: a refusal's reason (`Refusal`)
@@ -36,7 +36,7 @@ class PricingError(ValueError):
 
 
 class _Situation(ctypes.Structure):
-    _fields_ = [("warpgroups", ctypes.c_int), ("chain", ctypes.c_int), ("a_registers", ctypes.c_int)]
+    _fields_ = [("warpgroups", ctypes.c_int), ("chain", ctypes.c_int), ("a_registers", ctypes.c_int), ("a_tmem", ctypes.c_int)]
 
 
 class _Point(ctypes.Structure):
@@ -145,10 +145,10 @@ def kinds() -> dict[str, int]:
 
 def _situation(given) -> _Situation:
     """A situation (`(name, value)` pairs or a dict; a key not given, any) as the header's: warpgroups 0, chain and
-    a_registers -1 where not stated."""
+    a_registers and a_tmem -1 where not stated."""
     s = dict(given or ())
     flag = lambda k: -1 if k not in s else int(bool(s[k]))  # noqa: E731
-    return _Situation(int(s.get("warpgroups", 0)), flag("chain"), flag("a_registers"))
+    return _Situation(int(s.get("warpgroups", 0)), flag("chain"), flag("a_registers"), flag("a_tmem"))
 
 
 def _text(v) -> bytes | None:
@@ -396,7 +396,7 @@ def header(given: Card | Rates, source: str) -> str:
         first = len(points)
         for p in r.points or (Point(r.rate),):
             s = _situation(p.situation)
-            points.append(f"{{{_cxx_double(p.rate)}, {_cxx_double(p.clock_ghz or 0.0)}, {{{s.warpgroups}, {s.chain}, {s.a_registers}}}}}")
+            points.append(f"{{{_cxx_double(p.rate)}, {_cxx_double(p.clock_ghz or 0.0)}, {{{s.warpgroups}, {s.chain}, {s.a_registers}, {s.a_tmem}}}}}")
         shape, dtype = r.key if r.stream == "tensor" else (None, None)
         klass = r.key[0] if r.stream == "issue" and r.key else None
         footprint = r.key[0] if r.stream == "l2.shared" else 0

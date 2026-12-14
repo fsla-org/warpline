@@ -10,7 +10,7 @@
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "ed5ef03daa428996", "target": "docs/specs/checker/manifest.md#as-build-actions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/model.md"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "c01068814bad111a", "target": "docs/specs/checker/model.md#register-liveness"}
-{"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "fc6b9b171bdc8668", "target": "docs/specs/checker/model.md#step-kinds"}
+{"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "2cacb73e3b237914", "target": "docs/specs/checker/model.md#step-kinds"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "0c1cd094357e38b2", "target": "docs/specs/checker/model.md#the-example-kernel-and-its-saved-outputs"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/notices.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}

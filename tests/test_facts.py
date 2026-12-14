@@ -151,7 +151,7 @@ class Rates(unittest.TestCase):
                                             (("a_registers", False), ("chain", True), ("warpgroups", 1)),
                                             (("a_registers", True), ("chain", True), ("warpgroups", 2)))))
         self.assertEqual((row.rate, row.boundaries()), (0.5, (1.5,)))
-        self.assertEqual(facts.SCHEMA.streams["tensor"].situated_by, ("warpgroups", "chain", "a_registers"))
+        self.assertEqual(facts.SCHEMA.streams["tensor"].situated_by, ("warpgroups", "chain", "a_registers", "a_tmem"))
         self.assertNotIn("in_flight", facts.SCHEMA.situations)
         #: a recording's own `in_flight` (the count the sweep took) is the probe's evidence: it is read as no situation
         counted = facts.load_rates(json.dumps({**RATES, "rows": [{**tensor, "rate": 0.5, "in_flight": 4}]})).rows[0]

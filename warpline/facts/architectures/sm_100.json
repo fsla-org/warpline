@@ -1,0 +1,19 @@
+{"format": "warpline-facts/1", "architecture": "sm_100",
+ "facts": {
+  "cc": {"value": 1000, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities: sm_100 is compute capability 10.0"},
+  "warp_size": {"value": 32, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "schedulers_per_sm": {"value": 4, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Compute Capability 10.x, Architecture: an SM has four warp schedulers"},
+  "regs_per_thread": {"value": 255, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "regs_per_cta": {"value": 65536, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "regs_per_sm": {"value": 65536, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "max_threads_per_cta": {"value": 1024, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "max_threads_per_sm": {"value": 2048, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "max_ctas_per_sm": {"value": 32, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0"},
+  "smem_per_sm": {"value": 233472, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0 (228 KB)"},
+  "smem_per_cta_optin": {"value": 232448, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Technical Specifications per Compute Capability, column 10.0 (227 KB)"},
+  "shared_banks": {"value": 32, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Shared Memory: 32 banks, successive 32-bit words in successive banks"},
+  "shared_bank_bytes": {"value": 4, "documented_by": "CUDA C++ Programming Guide, Compute Capabilities, Shared Memory: 32 banks, successive 32-bit words in successive banks"},
+  "tmem_lanes": {"value": 128, "documented_by": "PTX ISA, TensorCore 5th Generation Family Instructions, Tensor Memory (sm_100a): 128 lanes (rows) a CTA, a warp of a warpgroup reaching lanes 32 x (warp % 4) on"},
+  "tmem_columns": {"value": 512, "documented_by": "PTX ISA, TensorCore 5th Generation Family Instructions, Tensor Memory (sm_100a): 512 columns of 32-bit cells, allocated (tcgen05.alloc) in powers of two of at least 32"},
+  "tmem_bytes_per_sm": {"value": 262144, "documented_by": "PTX ISA, TensorCore 5th Generation Family Instructions, Tensor Memory (sm_100a): 128 lanes x 512 columns of 32-bit cells, 256 KB"}
+ }}

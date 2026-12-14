@@ -12,7 +12,7 @@ from __future__ import annotations
 from ..model import Kernel
 from ...manifest import Finding
 from ..rule import Fixture, Rule
-from ._steps import WARPS, WAVEFRONT, figures, where
+from ._steps import WAVEFRONT, figures, warps, where
 
 
 def check(kernel: Kernel) -> list[Finding]:
@@ -23,7 +23,7 @@ def check(kernel: Kernel) -> list[Finding]:
     shown = "; ".join(f"{where(f.region)}: {f.port:,} B a step" + (f" ({f.unread} step(s) read as 0 B: form not read)" if f.unread else "")
                       for f in rows[:6])
     detail = (f"{top.port:,} B a step ({-(-top.port // WAVEFRONT)} wavefronts) at {where(top.region)}: operands {top.operands:,} + "
-              f"shared {top.shared:,}" + (f" (x {WARPS} warps)" if top.shared else "") + f"; regions: {shown}")
+              f"shared {top.shared:,}" + (f" (x {warps(top.region)} warps)" if top.shared else "") + f"; regions: {shown}")
     return [Finding(f"{top.region.address:#06x}", top.port, detail)]
 
 
