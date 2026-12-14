@@ -1,11 +1,12 @@
-"""step_predicated (reads BOTH kinds): a tensor step under a predicate.
+"""step_predicated (reads BOTH kinds a warp issues): a tensor step under a predicate.
 
 The toolkit if-converts a step that the source guards with a condition into a predicated instruction (`@P0 HGMMA`)
 rather than a branch around it; a predicated step is issued by the warpgroup whether or not its predicate holds for a
 lane, and the warpgroup's steps are collective, so a step that may be absent belongs behind a branch the whole group
 takes together, or in straight code. A synchronous step (`@P0 HMMA`) is warp-collective in the same way: `mma.sync` has every lane of the warp issue it, so a lane-dependent
 condition that predicates it is the same refusal, and the toolkit does if-convert it. Both kinds are read: the property is the
-predicate, not the commit group. Instructions under the always-false `@!PT` are dead code and are not flagged."""
+predicate, not the commit group. A `tcgen05.mma` is issued by one elected thread under a branch by design and is not read.
+Instructions under the always-false `@!PT` are dead code and are not flagged."""
 from __future__ import annotations
 
 from ..model import Kernel
@@ -16,7 +17,7 @@ from ..rule import Fixture, Rule
 def check(kernel: Kernel) -> list[Finding]:
     return [Finding(f"{s.instruction.address:#06x}", 1, f"{s.instruction.predicate} {s.instruction.opcode} at "
                     f"{s.instruction.address:#06x}")
-            for s in kernel.steps if s.instruction.predicate and not s.instruction.dead]
+            for s in kernel.warp_steps if s.instruction.predicate and not s.instruction.dead]
 
 
 RULE = Rule(

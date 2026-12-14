@@ -30,7 +30,7 @@ ARCHITECTURE ([below](#the-opcode-table)). The graph's instruction offsets must 
 | `fences` | `FENCE` instructions (`FENCE.VIEW.ASYNC.S`, the async-proxy fence) |
 | `convergence` | `BSSY`, `BSYNC`, `BREAK`, `WARPSYNC` and `BRA.DIV` |
 | `calls` | `Call(instruction, target, subroutine, hot)`: each `CALL`; `subroutine` whether its target is a convergence subroutine (a body of 8 instructions or fewer, up to its return, with a `WARPSYNC` and a collective); `hot` whether a converged warp executes it (its block is not cold) |
-| `regions` | `StepRegion(kind, address, steps, instructions, accesses, tensor)`: what a step's cost is read over (a step of either kind), an innermost natural loop that holds steps (`loop`) or one step outside such a loop with the instructions before it in its basic block (`unrolled`); the dead instructions and the cold blocks left out, the null step not counted |
+| `regions` | `StepRegion(kind, address, steps, instructions, accesses, tensor)`: what a step's cost is read over (a step a warp issues, of kind `async` or `sync`), an innermost natural loop that holds steps (`loop`) or one step outside such a loop with the instructions before it in its basic block (`unrolled`); the dead instructions and the cold blocks left out, the null step not counted |
 | `registers`, `stack_bytes`, `shared_bytes` | from the resource report |
 | `lines` | instruction address -> `(source file, line)`, from the disassembly with source-line marks (`--lines`, [below](#source-lines)); empty where none was given, and not part of what makes two kernels equal |
 | `marks` | instruction address -> `Marks(reads, writes)`, the registers it reads and writes by the life-range listing ([below](#register-pressure)); empty where none was given (then `kernel.registers_of(instruction)` is its operands'), and not part of what makes two kernels equal |
@@ -104,7 +104,7 @@ reads a copy whose `EIATTR_REGCOUNT` says 254 (`runner.listable`): the attribute
 What the model knows of an opcode is its ARCHITECTURE'S INSTRUCTION TABLE (`warpline/checker/isa/`, `isa.Isa`): one module an
 architecture (`sm_80.py` for `sm_80` and `sm_86`, `sm_90.py`, `sm_100.py`), each defining `TABLE`, a later one built from an
 earlier one with its additions and the opcodes it drops (`Isa.extended`: Blackwell's has no `HGMMA`). A table holds the classes
-(each one unit or one kind of overhead: tensor, shared load, shared store, shared atomic, control, shuffle, global, pack,
+(each one unit or one kind of overhead: tensor, tensor memory (Blackwell's `LDTM` and `STTM`), shared load, shared store, shared atomic, control, shuffle, global, pack,
 conversion unit, float, select/compare, integer/address; matched by opcode prefix, the first match winning), the memory accesses'
 spaces and kinds, the opcodes whose first operand is a source, the tensor steps and their KIND, the async steps' wait and arrive,
 the barriers, a barrier's try-wait and its retry loop's opcodes, and the warps that execute a step region's code once a step. The
@@ -159,8 +159,9 @@ A tensor step is ASYNC, SYNC or MBARRIER, its architecture's table says which (`
 
 A rule that reads steps states which kinds it reads ([the rules](../../guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them)):
 the rules about commit groups, waits and descriptors read `async` only; those about what surrounds a step (its branches,
-predicate, conversions, global accesses, the gap between steps, the work and the density) read every kind. `regions` cover
-every kind, a region's `steps` counting each.
+predicate, conversions, global accesses, the gap between steps, the work and the density) read the steps a warp issues, `async`
+and `sync` (`kernel.warp_steps`): a `tcgen05.mma` is issued by one elected thread under a branch by design, so those rules do not read
+it. `regions` cover the steps a warp issues, a region's `steps` counting each.
 
 ### Natural loops, not backward branches
 

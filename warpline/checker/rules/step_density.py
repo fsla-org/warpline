@@ -1,4 +1,4 @@
-"""step_density (reads BOTH kinds of step): the kernel's static instructions for each tensor step.
+"""step_density (reads BOTH kinds of step a warp issues): the kernel's static instructions for each tensor step.
 
 The instruction count of the whole function (the dead instructions under `@!PT` left out) divided by its tensor steps (the
 empty group the toolkit issues to hold a wait is no step), rounded up: a coarse ceiling on how much of the kernel is not
@@ -11,7 +11,7 @@ from ..rule import Fixture, Rule
 
 
 def check(kernel: Kernel) -> list[Finding]:
-    steps = sum(not s.null and not s.instruction.dead for s in kernel.steps)
+    steps = sum(not s.null and not s.instruction.dead for s in kernel.warp_steps)
     if not steps:
         return []
     total = sum(not i.dead for i in kernel.instructions)

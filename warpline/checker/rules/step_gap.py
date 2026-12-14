@@ -1,4 +1,4 @@
-"""step_gap (reads BOTH kinds of step): the longest run of instructions without a tensor step in a loop of steps.
+"""step_gap (reads BOTH kinds of step a warp issues): the longest run of instructions without a tensor step in a loop of steps.
 
 In-order issue makes a run the time a warp leaves the tensor pipe to the scheduler's other warps. For each innermost
 natural loop that holds steps (the instructions a converged warp reaches, dead ones left out) the rule takes the longest

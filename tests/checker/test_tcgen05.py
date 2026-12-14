@@ -37,9 +37,18 @@ class Steps(unittest.TestCase):
             self.assertEqual((k.async_steps, k.waits, k.arrives), ((), (), ()))
         self.assertEqual([s.instruction.opcode for s in self.k["tc_pair"].steps], ["UTCHMMA.2CTA"])
 
-    def test_the_steps_are_read_over_their_loops(self):
-        k = self.k["tc_steps"]
-        self.assertEqual(sum(r.steps for r in k.regions if r.kind == "loop"), len(k.steps))
+    def test_the_rules_about_a_warps_steps_read_none_of_them(self):
+        for k in self.k.values():
+            self.assertEqual((k.warp_steps, k.regions), ((), ()))
+            for name in ("step_predicated", "step_branches", "step_density", "step_gap", "step_conversion", "step_global", "step_work"):
+                self.assertEqual(registry()[name].count(k), 0, (k.demangled, name))
+
+    def test_tensor_memory_accesses_are_a_class_of_their_own(self):
+        self.assertIn("tensor_memory", manifest.CLASSES)
+        self.assertEqual({model.instruction_class(op, "sm_100a") for op in ("LDTM.x8", "STTM.x8")}, {"tensor memory"})
+        self.assertEqual(model.instruction_class("LDTM.x8", "sm_90a"), "other")
+        loaded = [i for i in self.k["tc_steps"].instructions if i.base in ("LDTM", "STTM")]
+        self.assertTrue(loaded and all(i.klass == "tensor memory" for i in loaded))
 
     def test_tensor_memory_is_a_space_of_its_own(self):
         found = {(a.instruction.base, a.space, a.kind, a.width, a.warp_bytes) for a in self.k["tc_steps"].accesses
