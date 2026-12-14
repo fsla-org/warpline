@@ -1,7 +1,8 @@
 """THE COMPILER'S EXPANSIONS (docs/guides/writing-a-rule.md#compiler-expansions): on the toolkit's own output of
 `examples/checker/expansions/`, each kind of expansion is found by its rule alone, at its source line; refused undeclared;
 passing when a declaration opts it in at its site, and only there; and the clean forms (a shift, a multiply-high, a 32-bit
-index, the fast intrinsics) are flagged by no rule."""
+index, the fast intrinsics; the saved `page_base` and `level_pitches`, 32-by-32 wide multiplies whose pairs are pointers beside a
+multiply that is no cross product) are flagged by no rule."""
 import json
 import re
 import unittest
@@ -25,7 +26,8 @@ FIRES = {
     "slow_call": ("expansion_slow_call", ["examples/checker/expansions/slow_call.cu:6"]),
 }
 CLEAN = {"int_clean": "expansion_integer_division", "wide_clean": "expansion_wide_integer",
-         "float_clean": "expansion_float_division"}
+         "float_clean": "expansion_float_division", "page_base": "expansion_wide_integer",
+         "level_pitches": "expansion_wide_integer"}
 
 
 def kernel(fixture, rule):
@@ -65,6 +67,9 @@ class Found(unittest.TestCase):
         self.assertIn("__fdividef", EXPANSIONS["expansion_float_division"].fix)
         self.assertIn("multiply-high", EXPANSIONS["expansion_integer_division"].fix)
         self.assertIn("32-bit indices", EXPANSIONS["expansion_wide_integer"].fix)
+        _, multiply = EXPANSIONS["expansion_wide_integer"].check(kernel("wide_integer", "expansion_wide_integer"))
+        self.assertIn("at 0x0270: IMAD.WIDE.U32 R4, R2, UR6, R4 and the cross product at 0x0250 summed into its high word",
+                      multiply.what)
         self.assertIn("power-of-two divisor", EXPANSIONS["expansion_integer_division"].fix)
 
 

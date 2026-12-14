@@ -9,13 +9,15 @@ one EXPANSION an operation:
   `I2F.S64.RP` (a 64-bit reciprocal estimate) a 64-bit integer division, `MUFU.RSQ` (or `RSQ64H`) a square root, `MUFU.RCP64H`
   a double's division, `MUFU.RCP` a reciprocal, else a call no other kind names.
 - Outside those, inline: `I2F.RP` (32-bit, unsigned or signed: the reciprocal estimate of a division by a runtime value) an
-  integer division or modulo; a 64-bit multiply, 64 by 64 or 32 by 64 (an `IMAD.WIDE` of two words, registers or a
-  constant's, and an `IMAD` of one and the other's next word: a high word's cross product); the precise transcendentals by
+  integer division or modulo; a 64-bit multiply, 64 by 64 or 32 by 64, by dataflow (`_wide_multiplies`: an `IMAD.WIDE` or
+  `UIMAD.WIDE` of two words, registers or a constant's, and a cross product, a plain `IMAD` of the value one factor holds
+  and the high word of the other's value, summed into the wide multiply's high result word); the precise transcendentals by
   their range reductions: a multiply by 2/pi (sine, cosine, tangent), a round-to-integer `FFMA.RM` by 12582913 (the
   exponentials and powers), an add of -0x3f2aaaab to the bits (the logarithms).
 
 The clean forms have none of these: a shift or a mask (a power-of-two divisor), `IMAD.HI` and a shift (a precomputed
-inverse), a 32-bit by 32-bit `IMAD.WIDE` (a 32-bit index's address), and the fast intrinsics (`MUFU.RCP`, `MUFU.RSQ`,
+inverse), a 32-bit by 32-bit `IMAD.WIDE` (a 32-bit index's address: its pair read as a pointer or a 64-bit value, no
+cross product summed into its high word), and the fast intrinsics (`MUFU.RCP`, `MUFU.RSQ`,
 `MUFU.SQRT`, `MUFU.EX2`, `MUFU.LG2`, `MUFU.SIN` with no slow path behind them)."""
 from __future__ import annotations
 
@@ -23,6 +25,7 @@ import re
 from dataclasses import dataclass
 
 from ...manifest import Finding
+from .. import flow
 from ..model import Instruction, Kernel
 
 #: the kinds, each the rule that counts it, with the fix its finding names
@@ -105,7 +108,7 @@ def _call_kind(region: list[Instruction], body: list[Instruction]) -> tuple[str,
 def _register(op: str) -> tuple[str, int, int] | None:
     """A multiply's operand that holds a word of a value: a register (`R5`, `UR6`: its next is the next register) or a
     constant's word (`c[0x0][0x168]`: its next is the next word, 4 bytes on), as (space, index, the step to the next)."""
-    op = op.strip()
+    op = op.strip().lstrip("-~")
     if m := re.fullmatch(r"(U?R)(\d+)(?:\.\w+)?", op):
         return m.group(1), int(m.group(2)), 1
     if m := re.fullmatch(r"(c\[0x[0-9a-f]+\])\[(0x[0-9a-f]+)\]", op):
@@ -113,24 +116,134 @@ def _register(op: str) -> tuple[str, int, int] | None:
     return None
 
 
-def _wide_multiplies(instructions: list[Instruction]) -> list[Instruction]:
-    """Each `IMAD.WIDE` of two registers that an `IMAD` of one of them and the other's next register follows: a 64-bit
-    multiply's low product and a cross product of its high words."""
+def _name(word: tuple[str, int, int]) -> str:
+    return f"{word[0]}{word[1]}"
+
+
+def _next(word: tuple[str, int, int]) -> tuple[str, int, int]:
+    return word[0], word[1] + word[2], word[2]
+
+
+#: a predicate operand (a carry in or out, `PT`), which `_operands` leaves out
+_PREDICATE_OPERAND = re.compile(r"!?U?P(?:\d|T)")
+
+
+def _operands(ins: Instruction) -> list[str]:
+    """An instruction's operands, its destination first, without its predicates (`IADD3 R4, P0, PT, R2, R6, RZ`: `R4`, `R2`,
+    `R6`, `RZ`)."""
+    return [o for o in (x.strip() for x in ins.operands.split(",")) if o and not _PREDICATE_OPERAND.fullmatch(o)]
+
+
+def _carried(ins: Instruction) -> list[str]:
+    """The registers whose words an integer instruction passes on in place into what it writes: every source of an add
+    (`IADD3`, `IADD`, `VIADD`, a uniform one), the addend of a multiply-add (`IMAD`'s third source, a pair for `IMAD.WIDE`;
+    a factor whose other factor is 1, `IMAD.IADD`'s), the addend of a shifted add (`LEA`'s second source) and the source of a
+    move. A product's factors are not carried: their words are multiplied, not kept."""
+    base, ops = ins.base.lstrip("U"), _operands(ins)
+    src = ops[1:]
+    if base in ("IADD3", "IADD", "IADD32I", "VIADD"):
+        chosen = src
+    elif base == "IMAD":
+        chosen = src[2:3] + ([f for f in src[:2] if f != "0x1"] if "0x1" in src[:2] else [])
+    elif base == "LEA":
+        chosen = src[1:2]
+    elif base in ("MOV", "MOV32I", "R2UR"):
+        chosen = src[:1]
+    else:
+        return []
     out = []
-    plain = [i for i in instructions if i.base == "IMAD" and ".WIDE" not in i.opcode and not i.dead]
+    for op in chosen:
+        if (w := _register(op)) and w[2] == 1:
+            pair = ".64" in ins.opcode or (base == "IMAD" and ".WIDE" in ins.opcode and op == src[2])
+            out += [_name(w), _name(_next(w))] if pair else [_name(w)]
+    return out
+
+
+class _Flow:
+    """The kernel's definitions and uses for the wide-multiply test: the definitions reaching each instruction
+    (`flow.reaching_before`) and, for each register, the instructions that carry its word on (`_carried`)."""
+
+    def __init__(self, kernel: Kernel):
+        self.kernel = kernel
+        self.before = flow.reaching_before(kernel)
+        self.at = {i.address: i for i in kernel.instructions}
+        self.carriers: dict[str, list[Instruction]] = {}
+        for ins in kernel.instructions:
+            if not ins.dead:
+                for r in _carried(ins):
+                    self.carriers.setdefault(r, []).append(ins)
+
+    def value(self, word: tuple[str, int, int], at: Instruction) -> frozenset[int] | None:
+        """The definitions of a word reaching an instruction; None for a constant's word, which nothing defines."""
+        return self.before(at).get(_name(word), frozenset()) if word[2] == 1 else None
+
+    def reach(self, address: int, register: str) -> set[tuple[int, str]]:
+        """Every (definition, register) a definition's word reaches through the adds and moves that carry it (`_carried`):
+        the sums and copies it is a term of, the definition itself first."""
+        seen, work = {(address, register)}, [(address, register)]
+        while work:
+            at, r = work.pop()
+            for ins in self.carriers.get(r, ()):
+                if at in self.before(ins).get(r, ()):
+                    for w in ins.writes:
+                        if (ins.address, w) not in seen:
+                            seen.add((ins.address, w))
+                            work.append((ins.address, w))
+        return seen
+
+    def high_word(self, low: tuple[str, int, int], low_at: Instruction, high_at: Instruction) -> bool:
+        """Whether the next word read at `high_at` is the HIGH WORD of the value `low` holds at `low_at`, by its definitions:
+        a constant's word after one at an 8-byte offset (a 64-bit parameter's), or a register a reaching definition of which
+        made it with that value: one instruction writing both words (a 64-bit load, a wide multiply), one that reads the low
+        word's value (its sign, `SHF.R.S32.HI`), or the carry half of an add (`IADD3.X`, `IMAD.X`) that reads a carry the low
+        word's definition wrote. Two registers side by side made apart are two values, not one."""
+        if low[2] != 1:
+            return low[1] % 8 == 0
+        made, made_high = self.value(low, low_at), self.value(_next(low), high_at)
+        if not made or not made_high:
+            return False
+        name = _name(low)
+        carries = {o for a in made for o in (x.strip() for x in self.at[a].operands.split(","))
+                   if _PREDICATE_OPERAND.fullmatch(o) and o != "PT"}
+        for a in made_high:
+            ins = self.at[a]
+            if ((a in made and name in ins.writes) or (name in ins.reads and self.before(ins).get(name) == made)
+                    or (".X" in ins.opcode and carries & {x.strip().lstrip("!") for x in ins.operands.split(",")})):
+                return True
+        return False
+
+
+def _wide_multiplies(kernel: Kernel, instructions: list[Instruction]) -> list[tuple[Instruction, Instruction]]:
+    """Each wide multiply of two words (`IMAD.WIDE`, `UIMAD.WIDE`: vector and uniform registers, a constant's word) that is
+    the LOW PRODUCT OF A 64-BIT MULTIPLY, with its cross product, by dataflow: a CROSS PRODUCT is a plain multiply (`IMAD`,
+    `UIMAD`; not `.HI`, not `.WIDE`) of the value one factor holds at the wide multiply (the same definitions reach both) and
+    the high word of the other factor's value (`_Flow.high_word`), whose sum and the wide multiply's high result word reach
+    one value through adds and moves (`_Flow.reach`). A 32-by-32 wide multiply whose pair is used as an address or a 64-bit
+    value has no such term, whatever register sits beside its factors and whatever multiply is near it."""
+    wides = [i for i in instructions if i.base in ("IMAD", "UIMAD") and ".WIDE" in i.opcode]
+    plain: dict[frozenset[str], list[Instruction]] = {}
     for ins in instructions:
-        if ins.base != "IMAD" or ".WIDE" not in ins.opcode or ins.dead:
+        if ins.base in ("IMAD", "UIMAD") and ".WIDE" not in ins.opcode and ".HI" not in ins.opcode:
+            ops = _operands(ins)
+            if len(ops) >= 3 and (x := _register(ops[1])) and (y := _register(ops[2])):
+                plain.setdefault(frozenset((_name(x), _name(y))), []).append(ins)
+    data = None
+    out = []
+    for ins in wides:
+        ops = _operands(ins)
+        if len(ops) < 3 or not (a := _register(ops[1])) or not (b := _register(ops[2])) or not (d := _register(ops[0])):
             continue
-        ops = [o.strip() for o in ins.operands.split(",")]
-        if len(ops) < 3 or not (a := _register(ops[1])) or not (b := _register(ops[2])):
+        crosses = [(low, other, cross) for low, other in ((a, b), (b, a))
+                   for cross in plain.get(frozenset((_name(other), _name(_next(low)))), ())]
+        if not crosses:
             continue
-        crossed = {(a, (b[0], b[1] + b[2], b[2])), ((a[0], a[1] + a[2], a[2]), b)}
-        for other in plain:
-            o = [x.strip() for x in other.operands.split(",")]
-            if len(o) >= 3 and (x := _register(o[1])) and (y := _register(o[2])):
-                if (x, y) in crossed or (y, x) in crossed:
-                    out.append(ins)
-                    break
+        data = data or _Flow(kernel)
+        high = data.reach(ins.address, _name(_next(d)))
+        for low, other, cross in crosses:
+            if (data.value(other, cross) == data.value(other, ins) and data.high_word(low, ins, cross)
+                    and any(high & data.reach(cross.address, r) for r in cross.writes)):
+                out.append((ins, cross))
+                break
     return out
 
 
@@ -156,8 +269,9 @@ def expansions(kernel: Kernel) -> list[Expansion]:
         for opcode, constant, what in _TRANSCENDENTAL:
             if opcode.match(ins.opcode) and constant.search(ins.operands):
                 found.append(Expansion("transcendental", ins.address, what))
-    found += [Expansion("wide_integer", i.address, f"{i.opcode} {i.operands.strip()} and the high words' cross products "
-                                                   "(a 64-bit multiply)") for i in _wide_multiplies(free)]
+    found += [Expansion("wide_integer", i.address, f"{i.opcode} {i.operands.strip()} and the cross product at "
+                                                   f"{c.address:#06x} summed into its high word (a 64-bit multiply)")
+              for i, c in _wide_multiplies(kernel, free)]
     return sorted(found, key=lambda e: e.address)
 
 

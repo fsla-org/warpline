@@ -46,48 +46,12 @@ class Hold:
     groups: tuple[Group, ...]
 
 
-def _reaching(kernel: Kernel) -> dict[str, dict[str, frozenset[int]]]:
-    """Block id -> register -> the addresses of the definitions that reach the block's entry: a forward flow over the graph (the
-    back edges' definitions included), a write kills the register's earlier definitions and a predicated write kills none. Each
-    block is summarized once (the definitions of each register it writes that reach its end, and whether an unpredicated write kills the ones before)."""
-    summary = {}
-    for block in kernel.blocks:
-        last: dict[str, tuple[frozenset[int], bool]] = {}
-        for ins in block.instructions:
-            if ins.dead:
-                continue
-            kills = ins.predicate in ("", "@PT", "@UPT")
-            for r in ins.writes:
-                before, killed = last.get(r, (frozenset(), False))
-                last[r] = (frozenset({ins.address}), True) if kills else (before | {ins.address}, killed)
-        summary[block.id] = last
-    entry: dict[str, dict[str, frozenset[int]]] = {b.id: {} for b in kernel.blocks}
-    if not kernel.blocks:
-        return entry
-    work, seen = [kernel.blocks[0].id], {kernel.blocks[0].id}
-    while work:
-        block = kernel.block(work.pop())
-        out = dict(entry[block.id])
-        for r, (addresses, kills) in summary[block.id].items():
-            out[r] = addresses if kills else out.get(r, frozenset()) | addresses
-        for nxt in block.successors:
-            into, grew = entry[nxt], nxt not in seen
-            for r, addresses in out.items():
-                if not addresses <= into.get(r, frozenset()):
-                    into[r] = into.get(r, frozenset()) | addresses
-                    grew = True
-            if grew:
-                seen.add(nxt)
-                work.append(nxt)
-    return entry
-
-
 def holds(kernel: Kernel) -> list[Hold]:
     """The hold of every loop of the kernel, outermost first (nested loops after the loop around them, each level in address
     order)."""
     if not kernel.loops:
         return []
-    live, reaching = kernel.live_in(), _reaching(kernel)
+    live, reaching = kernel.live_in(), flow.reaching(kernel)
     depth = {lp.header: sum(o is not lp and lp.blocks < o.blocks for o in kernel.loops) for lp in kernel.loops}
     order = []
 

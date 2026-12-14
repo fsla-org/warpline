@@ -177,7 +177,7 @@ everything else is found inline, outside those.
 | rule | flags | the signature | the fix it names |
 |---|---|---|---|
 | `expansion_integer_division` | an integer division or modulo by a runtime value | `I2F.RP` (32-bit, unsigned or signed): the reciprocal estimate, then `MUFU.RCP`, `F2I`, `IMAD.HI` and the corrections | a power-of-two divisor (a shift and a mask), or a precomputed inverse: multiply-high and a shift |
-| `expansion_wide_integer` | a 64-bit integer division or multiply | a slow-path call whose body holds `I2F.U64.RP` or `I2F.S64.RP` (its 32-bit fast path inline is the same expansion); an `IMAD.WIDE` of two words (registers or a constant's) and an `IMAD` of one and the other's next word, a high word's cross product (64 by 64, or 32 by 64) | 32-bit indices and sizes, or a precomputed inverse |
+| `expansion_wide_integer` | a 64-bit integer division or multiply | a slow-path call whose body holds `I2F.U64.RP` or `I2F.S64.RP` (its 32-bit fast path inline is the same expansion); an `IMAD.WIDE` or `UIMAD.WIDE` of two words (registers or a constant's) and its CROSS PRODUCT (64 by 64, or 32 by 64), found by dataflow: a plain `IMAD` of the value one factor holds there (the same definitions reach both) and the high word of the other factor's value (a word its own definition made with the low one: a 64-bit load, a sign, an add's carry; a constant's next word at an 8-byte offset), whose sum and the wide multiply's high result word meet through adds and moves; registers side by side made apart, or a multiply near it, are no cross product | 32-bit indices and sizes, or a precomputed inverse |
 | `expansion_float_division` | an IEEE-exact float or double division | a slow-path call with `FCHK` (a float's division check), or `MUFU.RCP64H` (a double's) | a precomputed reciprocal and a multiply, or `__fdividef` where its accuracy allows |
 | `expansion_float_sqrt` | an IEEE-exact square root, float or double | a slow-path call with `MUFU.RSQ` or `MUFU.RSQ64H` | `sqrt.approx.f32`, or `rsqrtf`, where the accuracy allows |
 | `expansion_float_reciprocal` | an IEEE-exact reciprocal | a slow-path call with `MUFU.RCP` and no `FCHK` | `rcp.approx.f32` where the accuracy allows, or the reciprocal made once outside the loop |
@@ -195,7 +195,7 @@ OPTS ONE IN with a declaration of the rule at the kernel, the site and its reaso
 
 with no `at` for the whole function. THE CLEAN FORMS are flagged by none: a shift or a mask (a power-of-two divisor),
 `IMAD.HI` and a shift (`__umulhi`: a precomputed inverse), a 32-bit by 32-bit `IMAD.WIDE` (a 32-bit index's address, the
-element size or a runtime stride), and the fast intrinsics (`MUFU.RCP`, `MUFU.SQRT`, `MUFU.EX2`, `MUFU.LG2`, `MUFU.SIN` with
+element size or a runtime stride, its pair read as a pointer), and the fast intrinsics (`MUFU.RCP`, `MUFU.SQRT`, `MUFU.EX2`, `MUFU.LG2`, `MUFU.SIN` with
 no slow path behind them: `__fdividef`, `sqrt.approx`, `rcp.approx`, `__expf`, `__logf`, `__sinf`).
 
 The fixtures are the toolkit's own output: `examples/checker/expansions/<kernel>.cu` (`sm_90a`, with line information), laid out
@@ -203,7 +203,9 @@ under `tests/checker/fixtures/rules/expansion_*/<kernel>/` by `//tests/checker/f
 `int_division` (a division and a modulo, 2), `wide_integer` (a 64-bit division and multiply, 2), `float_division`,
 `double_division` (a division and a root on doubles), `float_sqrt`, `float_reciprocal`, `transcendental` (a sine, an
 exponential and a logarithm, 3) and `slow_call` (a `__noinline__` function) fire; `int_clean`, `wide_clean` and `float_clean`
-hold the clean forms. `tests/checker/test_expansions.py` holds each expansion found by its own rule alone at its line, refused
+hold the clean forms. Two saved listings beside them, `expansion_wide_integer/page_base` and `level_pitches` (reduced from an
+`sm_100a` kernel), hold 32-by-32 wide multiplies whose pairs are pointers, each with a multiply of a factor's register and the
+register beside the other factor that is no cross product (another value, or a word made apart): neither fires. `tests/checker/test_expansions.py` holds each expansion found by its own rule alone at its line, refused
 undeclared, passing when declared at its site and only there, and the clean forms flagged by no rule.
 
 WHAT THEY DO NOT SEE: an expansion whose signature the toolkit spells otherwise (another release, a form these kernels do not

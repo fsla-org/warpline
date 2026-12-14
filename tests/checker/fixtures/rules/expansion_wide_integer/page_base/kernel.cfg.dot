@@ -1,0 +1,7 @@
+digraph f {
+subgraph "cluster__ZN6sample9page_baseEv" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"_ZN6sample9page_baseEv"
+[label="{<entry>0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ S2R\ R14,\ SR_TID.X\ ;\l0020:\ \ \ LDCU.64\ UR4,\ c\[0x0\]\[0x358\]\ ;\l0030:\ \ \ LDCU\ UR10,\ c\[0x0\]\[0x380\]\ ;\l0040:\ \ \ LDC\ R9,\ c\[0x0\]\[0x384\]\ ;\l0050:\ \ \ USHF.R.U32.HI\ UR12,\ URZ,\ 0x4,\ UR10\ ;\l0060:\ \ \ IMAD\ R17,\ R9,\ UR12,\ R14\ ;\l0070:\ \ \ LDCU.64\ UR38,\ c\[0x0\]\[0x388\]\ ;\l0080:\ \ \ LDCU\ UR32,\ c\[0x0\]\[0x390\]\ ;\l0090:\ \ \ UIADD3\ UR11,\ UPT,\ UPT,\ UR10,\ 0x8,\ URZ\ ;\l00a0:\ \ \ LDC.64\ R56,\ c\[0x0\]\[0x398\]\ ;\l00b0:\ \ \ LDS\ R5,\ \[R17\]\ ;\l00c0:\ \ \ SHF.R.U32.HI\ R9,\ RZ,\ 0x4,\ R5\ ;\l00d0:\ \ \ LOP3.LUT\ R10,\ R5,\ 0xf,\ RZ,\ 0xc0,\ !PT\ ;\l00e0:\ \ \ IMAD.WIDE.U32\ R4,\ R9,\ UR11,\ R56\ ;\l00f0:\ \ \ IMAD\ R6,\ R10,\ UR32,\ RZ\ ;\l0100:\ \ \ IADD3\ R69,\ P0,\ PT,\ R4,\ UR38,\ RZ\ ;\l0110:\ \ \ IADD3.X\ R9,\ PT,\ PT,\ R5,\ UR39,\ RZ,\ P0,\ !PT\ ;\l0120:\ \ \ IADD3\ R4,\ P0,\ PT,\ R69,\ R6,\ RZ\ ;\l0130:\ \ \ IADD3.X\ R5,\ PT,\ PT,\ R9,\ RZ,\ RZ,\ P0,\ !PT\ ;\l0140:\ \ \ LDG.E.128\ R40,\ desc\[UR4\]\[R4.64\]\ ;\l0150:\ \ \ STS.128\ \[R17\],\ R40\ ;\l|<exit0>0160:\ \ \ EXIT\ ;\l}"]
+}
+}

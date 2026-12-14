@@ -129,3 +129,62 @@ def pressure(kernel: Kernel) -> dict[int, State]:
         own = frozenset() if ins.dead else kernel.registers_of(ins)[1]
         found[ins.address] = (step(after[ins.address], ins) | own) & (reached | own)
     return found
+
+
+def reaching(kernel: Kernel) -> dict[str, dict[str, frozenset[int]]]:
+    """Block id -> register -> the addresses of the definitions that reach the block's entry: a forward flow over the graph (the
+    back edges' definitions included), a write kills the register's earlier definitions and a predicated write kills none. Each
+    block is summarized once (the definitions of each register it writes that reach its end, and whether an unpredicated write kills the ones before)."""
+    summary = {}
+    for block in kernel.blocks:
+        last: dict[str, tuple[frozenset[int], bool]] = {}
+        for ins in block.instructions:
+            if ins.dead:
+                continue
+            kills = ins.predicate in ("", "@PT", "@UPT")
+            for r in ins.writes:
+                before, killed = last.get(r, (frozenset(), False))
+                last[r] = (frozenset({ins.address}), True) if kills else (before | {ins.address}, killed)
+        summary[block.id] = last
+    entry: dict[str, dict[str, frozenset[int]]] = {b.id: {} for b in kernel.blocks}
+    if not kernel.blocks:
+        return entry
+    work, seen = [kernel.blocks[0].id], {kernel.blocks[0].id}
+    while work:
+        block = kernel.block(work.pop())
+        out = dict(entry[block.id])
+        for r, (addresses, kills) in summary[block.id].items():
+            out[r] = addresses if kills else out.get(r, frozenset()) | addresses
+        for nxt in block.successors:
+            into, grew = entry[nxt], nxt not in seen
+            for r, addresses in out.items():
+                if not addresses <= into.get(r, frozenset()):
+                    into[r] = into.get(r, frozenset()) | addresses
+                    grew = True
+            if grew:
+                seen.add(nxt)
+                work.append(nxt)
+    return entry
+
+
+def reaching_before(kernel: Kernel) -> Callable[[Instruction], dict[str, frozenset[int]]]:
+    """Instruction -> register -> the addresses of the definitions that reach the instruction (`reaching` at its block's entry,
+    then the block's own instructions before it, by the same kill rule). A block's instructions are walked once, when one of
+    them is first asked for."""
+    entry = reaching(kernel)
+    walked: dict[str, dict[int, dict[str, frozenset[int]]]] = {}
+
+    def before(ins: Instruction) -> dict[str, frozenset[int]]:
+        if ins.block not in walked:
+            state, at = dict(entry.get(ins.block, {})), {}
+            for i in kernel.block(ins.block).instructions:
+                at[i.address] = state
+                if i.dead:
+                    continue
+                kills = i.predicate in ("", "@PT", "@UPT")
+                state = dict(state) if i.writes else state
+                for r in i.writes:
+                    state[r] = frozenset({i.address}) if kills else state.get(r, frozenset()) | {i.address}
+            walked[ins.block] = at
+        return walked[ins.block][ins.address]
+    return before

@@ -44,7 +44,10 @@ ARCHITECTURE ([below](#the-opcode-table)). The graph's instruction offsets must 
 no loop inside them (with a predicate over an instruction, the loops that hold one and no inner loop that does).
 `flow.entry_states(kernel, step)` and `flow.walk(kernel, step)` are a forward flow over the graph (a set that joins by union)
 for a rule that asks what may hold at a point; `flow.exit_states(kernel, step)` and `flow.walk_backward(kernel, step)` the same
-run backward, for one that asks what may still come. `kernel.live_in()` is [register liveness](#register-liveness).
+run backward, for one that asks what may still come. `flow.reaching(kernel)` is the definitions that reach each block's
+entry (a write kills a register's earlier definitions, a predicated write kills none) and `flow.reaching_before(kernel)` those
+that reach each instruction, for a rule that asks which instruction made the value a register holds. `kernel.live_in()` is
+[register liveness](#register-liveness).
 
 ### Register liveness
 
@@ -68,8 +71,7 @@ the graph, so a register only a convergence subroutine reads is not live at the 
 other, so what only they read is live.
 
 `held.holds(kernel)` (`held.py`) uses it: for each natural loop, the vector registers live at the header's entry, each with
-the definition that last made it before the loop (a forward flow over the graph keeps every definition that reaches the
-header; of those outside the loop the latest address is taken) and whether the loop reads or rewrites it. The rule
+the definition that last made it before the loop (`flow.reaching` keeps every definition that reaches the header; of those outside the loop the latest address is taken) and whether the loop reads or rewrites it. The rule
 [`loop_held`](../../guides/writing-a-rule.md#loop_held) and the verb `held` read it.
 
 ### Register pressure

@@ -12,5 +12,5 @@ RULE = Rule(
     check=_expansions.check("wide_integer"),
     refusal="a 64-bit integer division is a call into a body of about a hundred instructions, a 64-bit multiply three where one would do",
     fix=_expansions.KINDS["wide_integer"][1],
-    fixtures=(Fixture("wide_integer", 2), Fixture("wide_clean", 0)),
+    fixtures=(Fixture("wide_integer", 2), Fixture("wide_clean", 0), Fixture("page_base", 0), Fixture("level_pitches", 0)),
 )
