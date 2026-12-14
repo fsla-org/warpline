@@ -124,3 +124,49 @@ store_samples(
     samples = [":h100.sample"],
     venv = VENV,
 )
+
+#: THE B200's RECORDING AT ITS CLOCKS: as the H100's, the probe sm_100a's on a card of compute capability 10.0 the router places
+#: (the card to itself, its SM clock locked), 900 to 1950 MHz 150 MHz apart: `bazel build --gpu_work //probes/record:b200
+#: --define=probe_commit=$(git rev-parse HEAD)`, its sample `b200.sample` and its store `b200.store` as the H100's
+probe_recordings(
+    name = "b200",
+    clocks_mhz = [
+        900,
+        1050,
+        1200,
+        1350,
+        1500,
+        1650,
+        1800,
+        1950,
+    ],
+    needs = [
+        "sm_100a",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 1800,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200.sample",
+    recording = "b200",
+    recordings = [":b200"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200.store",
+    samples = [":b200.sample"],
+    venv = VENV,
+)

@@ -20,6 +20,7 @@ toolchain_type(
 #: the descriptors' sources, which `//tests:test_probes` reads
 exports_files(
     [
+        "sm100a.cu",
         "sm90a.cu",
         "sm80.cu",
     ],
@@ -32,6 +33,15 @@ warpline_rates_probe(
     name = "sm90a",
     src = "sm90a.cu",
     arch = "sm_90a",
+    hdrs = ["//probes/common"],
+    visibility = ["//visibility:public"],
+)
+
+#: Blackwell's (`sm100a`, on a card of compute capability 10.0: the B200's), which `//probes/record:b200` records
+warpline_rates_probe(
+    name = "sm100a",
+    src = "sm100a.cu",
+    arch = "sm_100a",
     hdrs = ["//probes/common"],
     visibility = ["//visibility:public"],
 )
@@ -51,6 +61,19 @@ kernel_outputs(
     name = "sm90a_kernels",
     src = "sm90a.cu",
     arch = "sm_90a",
+    hdrs = [
+        "//include/warpline:headers",
+        "//probes/common",
+    ],
+    includes = ["include"],
+    lines = True,
+    visibility = ["//:__subpackages__"],
+)
+
+kernel_outputs(
+    name = "sm100a_kernels",
+    src = "sm100a.cu",
+    arch = "sm_100a",
     hdrs = [
         "//include/warpline:headers",
         "//probes/common",

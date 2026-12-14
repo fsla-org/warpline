@@ -24,6 +24,7 @@
 #include "scatter.cuh"
 #include "shared.cuh"
 #include "stream.cuh"
+#include "tcgen05.cuh"
 #include "wgmma.cuh"
 
 namespace probes {
