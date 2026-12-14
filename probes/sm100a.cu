@@ -58,8 +58,9 @@ constexpr Answer kSm100a[] = {
      reduce_rate(Reduce::v2_f32, Lines::own), reduce_rate(Reduce::v2_f32, Lines::spread)},
     // the measures: facts no floor prices yet
     {"hbm.scatter", scatter_reads(16), scatter_reads(32), scatter_reads(64)},
-    {"l2.atomic", atomic_rate(Atomic::atom, 1), atomic_rate(Atomic::atom, 32), atomic_rate(Atomic::red, 1),
-     atomic_rate(Atomic::red, 32)},
+    // the returning atom's sweep stops at 60 in flight, the most sm_100a's assembler holds in registers (61 spills)
+    {"l2.atomic", atomic_rate_to<2, 4, 8, 16, 32, kAtomReturnsMost100a>(Atomic::atom, 1), atomic_rate(Atomic::atom, 32),
+     atomic_rate(Atomic::red, 1), atomic_rate(Atomic::red, 32)},
     {"issue.kind", issue_kinds(KindClass::integer_address), issue_kinds(KindClass::select_compare),
      issue_kinds(KindClass::shuffle), issue_kinds(KindClass::shared_load), issue_kinds(KindClass::shared_store),
      issue_kinds(KindClass::other)},
