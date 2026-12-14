@@ -2,8 +2,9 @@
 action's output, which a run target then writes into the checkout. `probe_recording` (docs/specs/floor/floor.md#the-probes): a card's
 probe program, its table (`rates.json`), written into the card's facts file by `bazel run //probes/record:card -- --from <it>`.
 `floor_recording` (docs/specs/floor/floor.md#the-floors-tests): the floor's test kernels' runs, judged by the floor's device test and
-written into the fixtures by `bazel run //tests/floor:record -- --from <it>`. Dev only, as the packages that declare them
-are (`probes/record/`, `tests/floor/`)."""
+written into the fixtures by `bazel run //tests/floor:record -- --from <it>`. `probe_diagnostics` (docs/specs/probes/diagnostics.md): a
+card's diagnostic cases at one locked clock, their correctness pass or their run (`probes/record/diagnose.py`), its directory the
+cases' lines and their summary. Dev only, as the packages that declare them are (`probes/record/`, `tests/floor/`)."""
 
 load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "device_backend", "device_routing")
 
@@ -11,6 +12,8 @@ def _probe_recording_sample_impl(ctx):
     out = ctx.actions.declare_directory(ctx.label.name)
     args = ctx.actions.args()
     args.add_all(["--label", "@%s//%s:%s" % (ctx.attr.workspace, ctx.label.package, ctx.attr.recording), "--out", out.path])
+    if ctx.attr.diagnostics:
+        args.add("--diagnostics")
     dirs = [f for t in ctx.attr.recordings for f in t[DefaultInfo].files.to_list()]
     args.add_all(dirs, expand_directories = False)
     ctx.actions.run(
@@ -29,12 +32,13 @@ _probe_recording_sample = rule(
         "recordings": attr.label_list(mandatory = True, doc = "the recording's targets, one a locked clock (`probe_recording`'s outputs)"),
         "recording": attr.string(mandatory = True, doc = "the recording's target name in this package: the label the sample is stored at"),
         "workspace": attr.string(mandatory = True, doc = "the module's name"),
+        "diagnostics": attr.bool(default = False, doc = "the recordings are diagnostics' directories (`probe_diagnostics`'s), not tables"),
         "_sample": attr.label(default = "//probes/record:sample", executable = True, cfg = "exec"),
     },
 )
 
-def _probe_recording_sample_macro_impl(name, visibility, recording, recordings, workspace, tags):
-    _probe_recording_sample(name = name, recording = recording, recordings = recordings, workspace = workspace, tags = tags, visibility = visibility)
+def _probe_recording_sample_macro_impl(name, visibility, recording, recordings, workspace, diagnostics, tags):
+    _probe_recording_sample(name = name, recording = recording, recordings = recordings, workspace = workspace, diagnostics = diagnostics, tags = tags, visibility = visibility)
 
 probe_recording_sample = macro(
     implementation = _probe_recording_sample_macro_impl,
@@ -42,6 +46,7 @@ probe_recording_sample = macro(
         "recording": attr.string(mandatory = True, configurable = False, doc = "the recording's target name in this package: the label the sample is stored at"),
         "recordings": attr.label_list(mandatory = True, configurable = False, doc = "the recording's targets, one a locked clock"),
         "workspace": attr.string(default = "warpline", configurable = False, doc = "the module's name"),
+        "diagnostics": attr.bool(default = False, configurable = False, doc = "the recordings are diagnostics' directories"),
         "tags": attr.string_list(configurable = False),
     },
     doc = "THE STORE FORM OF A CARD'S RECORDING (`<recording>.sample` by convention): the `recordings`' directories laid out as a sample directory of the results store (`probes/record/sample.py`), stored at the label of `recording`, by fsla-devtools' store step (`store_samples`).",
@@ -57,10 +62,13 @@ def _probe_recording_impl(ctx):
     args.add("--probe-bin", ctx.executable.probe)
     args.add("--out", out.path)
     args.add("--commit", commit)
+    if ctx.attr.clocked_only:
+        args.add("--clocked-only")
     ctx.actions.run(
         executable = ctx.executable._record,
         arguments = [args],
-        inputs = depset(own.inputs),
+        #: `after`: the device actions this one runs behind on its box (their outputs, unread: an order, no data)
+        inputs = depset(own.inputs + ctx.files.after),
         tools = [ctx.attr.probe[DefaultInfo].files_to_run],
         outputs = [out],
         env = own.env,
@@ -75,6 +83,8 @@ _probe_recording = rule(
     exec_groups = DEVICE_EXEC_GROUPS,
     attrs = {
         "probe": attr.label(mandatory = True, executable = True, cfg = "target", doc = "the card's architecture's probe program"),
+        "clocked_only": attr.bool(default = False, doc = "measure only the facts the SM clock moves (`record_card --clocked-only`)"),
+        "after": attr.label_list(doc = "device actions this one runs after (their outputs its inputs, unread)"),
         "_record": attr.label(default = "//probes/record:card", executable = True, cfg = config.exec(DEVICE)),
     },
 )
@@ -143,11 +153,19 @@ floor_recording = macro(
     doc = "The floor's test kernels' runs (stamped and profiled) on a card its `needs` route it to (the profiler's counters among them), its stated timeout seconds, and each kernel's `work` declaration.",
 )
 
-def _probe_recordings_impl(name, visibility, probe, clocks_mhz, needs, timeout_s, tags):
+def _probe_recordings_impl(name, visibility, probe, clocks_mhz, needs, timeout_s, once_at_highest, after, affinity, tags):
     names = []
+    highest = max(clocks_mhz)
     for mhz in clocks_mhz:
         each = "%s_%s%d" % (name, "0" if mhz < 1000 else "", mhz)
-        _probe_recording(name = each, probe = probe, tags = tags, **device_routing(each, needs, timeout_s, mhz))
+        _probe_recording(
+            name = each,
+            probe = probe,
+            clocked_only = once_at_highest and mhz != highest,
+            after = after,
+            tags = tags,
+            **device_routing(each, needs, timeout_s, mhz, affinity = affinity or None)
+        )
         names.append(":" + each)
     native.filegroup(name = name, srcs = names, tags = tags, visibility = visibility)
 
@@ -158,7 +176,74 @@ probe_recordings = macro(
         "clocks_mhz": attr.int_list(mandatory = True, configurable = False, doc = "the SM clock levels it is recorded at, one device action each (`<name>_<mhz>`, four digits)"),
         "needs": attr.string_list(mandatory = True, configurable = False),
         "timeout_s": attr.int(mandatory = True, configurable = False),
+        "once_at_highest": attr.bool(default = False, configurable = False, doc = "every fact at the highest clock, and below it only the facts the SM clock moves (the schema's clock-situated streams): a clock-independent row measured once"),
+        "after": attr.label_list(configurable = False, doc = "device actions every lock runs after on its box (an order: their outputs are inputs, unread)"),
+        "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key every lock declares (`device_routing`'s `affinity`): the actions of one key run on one box"),
         "tags": attr.string_list(configurable = False),
     },
     doc = "A card's recording at several locked SM clocks: `<name>_<mhz>` for each of `clocks_mhz` (`probe_recording`'s), and `<name>` the set of them all.",
+)
+
+def _probe_diagnostics_impl(ctx):
+    commit = ctx.var.get("probe_commit", "")
+    out = ctx.actions.declare_directory(ctx.label.name)
+    own = device_backend(ctx)
+    args = ctx.actions.args()
+    args.add("--probe-bin", ctx.executable.probe)
+    args.add("--out", out.path)
+    args.add("--commit", commit)
+    args.add("--phase", ctx.attr.phase)
+    args.add("--deadline-s", str(ctx.attr.deadline_s))
+    if ctx.attr.checked:
+        args.add("--checked", ctx.files.checked[0].path)
+    ctx.actions.run(
+        executable = ctx.executable._diagnose,
+        arguments = [args],
+        inputs = depset(own.inputs + ctx.files.checked),
+        tools = [ctx.attr.probe[DefaultInfo].files_to_run],
+        outputs = [out],
+        env = own.env,
+        exec_group = DEVICE,
+        mnemonic = "CardDiagnostics",
+        progress_message = "Running %{label}'s diagnostic cases on its card",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+_probe_diagnostics = rule(
+    implementation = _probe_diagnostics_impl,
+    exec_groups = DEVICE_EXEC_GROUPS,
+    attrs = {
+        "probe": attr.label(mandatory = True, executable = True, cfg = "target", doc = "the card's architecture's probe program"),
+        "phase": attr.string(mandatory = True, values = ["check", "full"], doc = "the correctness pass, or the core cases then the sweeps then the optional ones"),
+        "deadline_s": attr.int(mandatory = True, doc = "the seconds the runner gives the cases before it records the rest as skipped (under the action's timeout)"),
+        "checked": attr.label(doc = "the correctness pass's directory: a case that killed its process there is not run again"),
+        "_diagnose": attr.label(default = "//probes/record:diagnose", executable = True, cfg = config.exec(DEVICE)),
+    },
+)
+
+def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, tags):
+    #: the runner's deadline: the action's timeout less its start (the box's environment, the tables' fill) and the summary
+    _probe_diagnostics(
+        name = name,
+        probe = probe,
+        phase = "full" if checked else "check",
+        deadline_s = timeout_s - 300,
+        checked = checked,
+        tags = tags,
+        visibility = visibility,
+        **device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity or None)
+    )
+
+probe_diagnostics = macro(
+    implementation = _probe_diagnostics_macro_impl,
+    attrs = {
+        "probe": attr.label(mandatory = True, configurable = False, doc = "the card's architecture's probe program"),
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "timeout_s": attr.int(mandatory = True, configurable = False),
+        "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at"),
+        "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`)"),
+        "checked": attr.label(configurable = False, doc = "the correctness pass's target: given, this is the full run behind it; absent, this is the pass"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it.",
 )

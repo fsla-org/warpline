@@ -1,6 +1,12 @@
-"""The card writer's test inputs: a recording whose clocks the card throttled."""
+"""The card writer's test inputs: a recording whose clocks the card throttled; the diagnostics' reader's: a result's case lines."""
 
 exports_files(
     ["clock_throttled.json"],
+    visibility = ["//probes/record:__pkg__"],
+)
+
+#: the diagnostics' reader's: a result's case lines, valid, unsupported, failed, throttled, crashed and skipped (made up)
+exports_files(
+    ["diagnostics.jsonl"],
     visibility = ["//probes/record:__pkg__"],
 )

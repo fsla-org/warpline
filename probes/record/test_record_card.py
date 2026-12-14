@@ -392,6 +392,20 @@ class Points(unittest.TestCase):
             record_card.legacy(recording(1980))
         self.assertIn("--legacy reads recordings of the probe at", str(e.exception))
 
+    def test_a_clock_independent_row_recorded_once_is_one_rate(self):
+        """THE B200's RECORDING: every fact at the highest lock, below it the streams the SM clock moves alone (`clocked_facts`,
+        the schema's clock-situated streams): a clock-independent row is the highest lock's one rate of no clock, a clocked
+        row its points, and a clocked row a lock lacks is refused."""
+        self.assertEqual(record_card.clocked_facts(), ["hbm.read", "hbm.write", "hbm", "l2.own", "l2.shared"])
+        once = [recording(1980, clocked("tensor", 0.665, 1.87, shape="m16n8k16", dtype="f16.f32"), clocked("hbm.read", 3300.0, 1.98)),
+                recording(1200, clocked("hbm.read", 2500.0, 1.2)), recording(900, clocked("hbm.read", 2000.0, 0.9))]
+        by = {r["stream"]: r for r in record_card.merged(once)["rows"]}
+        self.assertEqual(by["tensor"], {"stream": "tensor", "shape": "m16n8k16", "dtype": "f16.f32", "sms": 132, "rate": 0.665})
+        self.assertEqual([(p["clock_ghz"], p["rate"]) for p in by["hbm.read"]["points"]], [(0.9, 2000.0), (1.2, 2500.0), (1.98, 3300.0)])
+        with self.assertRaises(SystemExit) as e:
+            record_card.merged([once[0], once[1], recording(900)])
+        self.assertIn("holds no row", str(e.exception))
+
     def test_a_missing_row_and_a_lock_twice_are_refused(self):
         lacking = [*self.tables[:2], {**self.tables[2], "rows": self.tables[2]["rows"][1:]}]
         with self.assertRaises(SystemExit) as e:

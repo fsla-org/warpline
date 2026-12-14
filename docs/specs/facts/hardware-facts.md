@@ -139,7 +139,13 @@ comes from tensor memory); nothing else: no lock, count or runs. Its rate at a d
 of each of its situations the declared one matches (a key a point does not state matches any value, a key not declared
 any point), the faster of its two points nearest the clock (read at that clock in their native unit, the larger), and the
 fastest of those, so a floor stays a lower bound; a situation no point matches is refused (a gap, never another's rate).
-No model is fitted; a fact that does not move with the clock shows equal points, written as one rate of no clock. A row
+No model is fitted; a fact that does not move with the clock shows equal points, written as one rate of no clock. THE
+SCHEMA STATES WHICH STREAMS THE SM CLOCK MOVES: a stream's `situated_by` names `clock` (the schema's `situations` declare it,
+its type `clock`; a point states it as its `clock_ghz`, never by that key; `Stream.clocked`) where the clock moves its rate in
+its native unit: HBM's and the L2's (their rate a nanosecond rose 35 to 94% across the H100's 900 to 1980 MHz locks), never the
+SM's own (shared memory, the issue and every tensor situation stayed within 1%). A card recorded so (the B200's: [the
+probes](../floor/floor.md#the-probes)) measures a clocked stream at every lock and every other row once, at its highest lock,
+written as one rate of no clock. A row
 states one of `rate` (one, every situation's and clock's) and `points`; a probe's table writes a row a situation (its
 situation keys on the row, each with its own sweep), read as one row of their points. A `warpline-rates/1` table (every rate a cycle an SM at a `clock_ghz`) is read as its `/2`
 equal. What a row means and how the floor prices with it is [the floor's](../floor/floor.md#the-rates-warpline-rates2).
@@ -226,3 +232,7 @@ Blake (2026-11-29): "if we want warpline to expose shared, standard hardware fac
 Blake (2026-11-30): "i thought we would ahve like warpline expose standard ways to measure specific facts about hardware, and then warpline would record thos ein its existing hardware facts sytem".
 
 Blake (2026-12-09), on a `warpline card` command plus a generated page replacing hand-quoted numbers: "ok".
+
+Blake (2026-12-13), on a recording that runs the whole suite at every lock: "I thought we would only vary facts by the
+environment that actually impact them" / "Yes, we should fix it before wasting money"; and on a guard re-measuring a flat row at
+a second lock: "And I don't want that periodic thing".
