@@ -17,5 +17,5 @@ exports_files(
         "sm_100a.declarations.json",
         "sm_90a.declarations.json",
     ],
-    visibility = ["//probes:__pkg__"],
+    visibility = ["//probes:__pkg__", "//tests:__pkg__"],
 )

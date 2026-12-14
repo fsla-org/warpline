@@ -284,7 +284,7 @@ warpline_run_floor_test(
 
 #: THE PROBES' FACTS LIST (`test_probes.py`, docs/specs/floor/floor.md#the-probes): the list every descriptor answers
 #: (`probes/common/facts.cuh`) is the schema's facts, in its order, and sm_90a's `tensor` answer holds the value step's widths and the
-#: integer step. No GPU, no toolkit.
+#: integer step, and each descriptor's returning-atom sweep stops at the count its assembler holds without local memory. No GPU, no toolkit.
 warpline_py_test(
     name = "test_probes",
     size = "small",
@@ -292,10 +292,16 @@ warpline_py_test(
     args = [
         "$(rootpaths //probes/common)",
         "$(rootpath //probes:sm90a.cu)",
+        "$(rootpath //probes:sm80.cu)",
+        "$(rootpath //probes:sm100a.cu)",
+        "$(rootpath //probes/common:sm_100a.declarations.json)",
     ],
     data = [
+        "//probes:sm100a.cu",
+        "//probes:sm80.cu",
         "//probes:sm90a.cu",
         "//probes/common",
+        "//probes/common:sm_100a.declarations.json",
     ],
     main = "test_probes.py",
     tier = "unit",

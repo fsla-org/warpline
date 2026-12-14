@@ -22,13 +22,13 @@ namespace probes {
 //: the atomics a warp issues (a lane's: LANES x this, counted per warp instruction a lane at most), and the most counters
 constexpr int kAtomicOpsWide = 256, kAtomicOpsNarrow = 4096;
 constexpr uint32_t kAtomicMaxCounters = 1024;
-//: the most independent returning atoms a thread holds (a trip's returns are registers a thread of 512 holds, 128 each: 112 is
-//: the most that compiles without spilling, 126 registers; 120 spills): the atom's sweep ends at it, a row still rising there
-//: register-limited (`sweep_to_limit`). A returning atom pays its trip's drain (its returns waited for before the next trip's
+//: the most independent returning atoms a thread holds (a trip's returns are registers a thread of 512 holds, 128 each: on
+//: sm_80 and sm_90a 112 is the most that compiles without spilling, 126 registers; 120 spills; on sm_100a, 60, where 61 spills):
+//: the atom's sweep ends at an architecture's most (`atomic_rate_to`), a row still rising there register-limited (`sweep_to_limit`). A returning atom pays its trip's drain (its returns waited for before the next trip's
 //: atomics, the assembler hoisting a sum above them): the H100's 1 / rate is about 5.6 + 10 / T cycles an SM at one
 //: lane (T 2 to 64, 2026-12-02 recordings), so its rate a cycle is still 1% to 3% a doubling at 64 on its way to 0.18, where
 //: red's no-return form (no drain) holds 0.1955 from T 32
-constexpr int kAtomReturnsMost = 112;
+constexpr int kAtomReturnsMost = 112, kAtomReturnsMost100a = 60;
 
 //: ATOMIC ADDS: every warp `ops` atomics of 1 at its counters (a counter 32 words apart), TRIP independent ones a trip; the
 //: first lane alone (LANES 1) or all 32 at the one address. RED: red, no value returned; else atom, the old values summed.
@@ -72,7 +72,7 @@ inline std::vector<uint32_t> atomic_landed(int ctas, int ops, uint32_t counters,
   return n;
 }
 
-template <int RED, int LANES>
+template <int RED, int LANES, int... Counts>
 void atomic_placement(Device& d, std::string_view fact, int ctas, uint32_t counters, uint32_t* line,
                       unsigned long long* sums) {
   const std::string op = RED ? "red.global.add.u32" : "atom.global.add.u32";
@@ -122,11 +122,11 @@ void atomic_placement(Device& d, std::string_view fact, int ctas, uint32_t count
   else if constexpr (RED)
     row = sweep<2, 4, 8, 16, 32, 64, 128>(each);
   else
-    row = sweep_to_limit<2, 4, 8, 16, 32, 64, kAtomReturnsMost>(each);
+    row = sweep_to_limit<Counts...>(each);
   if (row) d.measures.push_back(*row);
 }
 
-template <int RED, int LANES>
+template <int RED, int LANES, int... Counts>
 void atomic_rate_of(Device& d, std::string_view fact) {
   static unsigned long long* sums = nullptr;
   static uint32_t* line = nullptr;
@@ -135,19 +135,34 @@ void atomic_rate_of(Device& d, std::string_view fact) {
     CK(cudaMalloc(&sums, static_cast<size_t>(d.sms) * kThreads * 8));
   }
   //: ONE COUNTER: 1, 2, 4 ... 64 SMs and all
-  for (int c = 1; c < d.sms; c *= 2) atomic_placement<RED, LANES>(d, fact, c, 1, line, sums);
-  atomic_placement<RED, LANES>(d, fact, d.sms, 1, line, sums);
+  for (int c = 1; c < d.sms; c *= 2) atomic_placement<RED, LANES, Counts...>(d, fact, c, 1, line, sums);
+  atomic_placement<RED, LANES, Counts...>(d, fact, d.sms, 1, line, sums);
   //: ALL SMS over K counters
-  for (uint32_t k = 2; k <= kAtomicMaxCounters; k *= 2) atomic_placement<RED, LANES>(d, fact, d.sms, k, line, sums);
+  for (uint32_t k = 2; k <= kAtomicMaxCounters; k *= 2) atomic_placement<RED, LANES, Counts...>(d, fact, d.sms, k, line, sums);
 }
 
-inline void atomic_run(Device& d, std::string_view fact, const Measure& m) {
+//: `Counts` are the returning atom's one-lane sweep alone (none for the other three forms, whose sweeps are the primitive's own)
+template <int... Counts>
+void atomic_run(Device& d, std::string_view fact, const Measure& m) {
   const bool red = static_cast<Atomic>(m.a) == Atomic::red;
   if (red) return m.b == 32 ? atomic_rate_of<1, 32>(d, fact) : atomic_rate_of<1, 1>(d, fact);
-  return m.b == 32 ? atomic_rate_of<0, 32>(d, fact) : atomic_rate_of<0, 1>(d, fact);
+  if (m.b == 32) return atomic_rate_of<0, 32>(d, fact);
+  if constexpr (sizeof...(Counts) > 0) atomic_rate_of<0, 1, Counts...>(d, fact);
 }
 
-//: the same-address atomic `op` (`atom` returning, `red` not) issued by `lanes` (1 or 32) lanes of a warp (`l2.atomic` rows)
-constexpr Measure atomic_rate(Atomic op, int lanes) { return {&atomic_run, static_cast<long long>(op), lanes}; }
+//: the returning atom of one lane (`l2.atomic` rows): the same-address `atom` of the first lane of a warp, swept over `Counts`
+//: (rising), the last of them the most independent returning atoms the architecture's assembler holds in registers without a
+//: local-memory access (the SASS check's stack findings find it)
+template <int... Counts>
+constexpr Measure atomic_rate_to(Atomic op, int lanes) {
+  static_assert(sizeof...(Counts) > 0, "the returning atom's one-lane sweep has counts");
+  return {&atomic_run<Counts...>, static_cast<long long>(op), lanes};
+}
+
+//: the other three forms of the same-address atomic (`atom` of 32 lanes, `red` of 1 and of 32 lanes), whose sweeps are the primitive's own
+constexpr Measure atomic_rate(Atomic op, int lanes) {
+  if (op == Atomic::atom && lanes == 1) throw "the returning atom of one lane takes its sweep's counts: atomic_rate_to";
+  return {&atomic_run<>, static_cast<long long>(op), lanes};
+}
 
 }  // namespace probes

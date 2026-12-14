@@ -3,8 +3,9 @@ must answer (the program refuses to compile where one leaves a fact unanswered),
 order: an architecture's, a card's, the rates' streams, the costs and the measures. A fact the schema gains is then a fact every
 descriptor answers, measured or not measurable with why.
 
-Arguments: the probes' common files (`//probes:common`; the facts list is the one named `facts.cuh`) and sm_90a's descriptor
-(`sm90a.cu`)."""
+Arguments: the probes' common files (`//probes/common`; the facts list is the one named `facts.cuh`, the atomic primitive
+`atomic.cuh`), the descriptors (`sm90a.cu`, `sm80.cu`, `sm100a.cu`) and sm_100a's declarations (`sm_100a.declarations.json`)."""
+import json
 import re
 import sys
 import unittest
@@ -14,6 +15,10 @@ from warpline import facts
 
 HEADER = next(Path(p) for p in sys.argv[1:] if Path(p).name == "facts.cuh")
 DESCRIPTOR = next(Path(p) for p in sys.argv[1:] if Path(p).name == "sm90a.cu")
+SM80 = next(Path(p) for p in sys.argv[1:] if Path(p).name == "sm80.cu")
+SM100A = next(Path(p) for p in sys.argv[1:] if Path(p).name == "sm100a.cu")
+ATOMIC = next(Path(p) for p in sys.argv[1:] if Path(p).name == "atomic.cuh")
+SM100A_DECLARATIONS = next(Path(p) for p in sys.argv[1:] if Path(p).name == "sm_100a.declarations.json")
 sys.argv = sys.argv[:1]
 
 
@@ -47,6 +52,33 @@ class Sm90aTensorRows(unittest.TestCase):
 
     def test_the_integer_step_is_measured(self):
         self.assertIn("wgmma_u8_rate()", self.answer())
+
+
+class AtomicSweepStops(unittest.TestCase):
+    """The returning atom's one-lane sweep (`l2.atomic`) stops at the most independent atoms an architecture's assembler holds
+    without local memory: 112 on sm_80 and sm_90a, 60 on sm_100a (61 spills there), so no sm_100a atomic row is a spilled
+    kernel's and its SASS declarations allow no stack memory."""
+
+    @staticmethod
+    def counts(descriptor: Path) -> list[str]:
+        call = re.search(r"atomic_rate_to<([^>]*)>\(Atomic::atom, 1\)", descriptor.read_text())
+        return [c.strip() for c in call.group(1).split(",")]
+
+    def constant(self, name: str) -> int:
+        return int(re.search(rf"\b{name} = (\d+)", ATOMIC.read_text()).group(1))
+
+    def test_sm_90a_and_sm_80_sweep_to_112(self):
+        for descriptor in (DESCRIPTOR, SM80):
+            self.assertEqual(self.counts(descriptor), ["2", "4", "8", "16", "32", "64", "kAtomReturnsMost"], descriptor.name)
+        self.assertEqual(self.constant("kAtomReturnsMost"), 112)
+
+    def test_sm_100a_sweeps_to_60(self):
+        self.assertEqual(self.counts(SM100A), ["2", "4", "8", "16", "32", "kAtomReturnsMost100a"])
+        self.assertEqual(self.constant("kAtomReturnsMost100a"), 60)
+
+    def test_sm_100a_declares_no_spill(self):
+        declared = json.loads(SM100A_DECLARATIONS.read_text())["declarations"]
+        self.assertEqual([d for d in declared if d.get("rule") == "stack_memory"], [])
 
 
 if __name__ == "__main__":
