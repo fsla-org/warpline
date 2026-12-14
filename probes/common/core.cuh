@@ -96,6 +96,42 @@ __device__ __forceinline__ void span_end(Span* s) {
   }
 }
 
+//: A BOUNDED WAIT of a rate's kernel on an mbarrier's phase (sm_90 and later): past kWaitTries tries (a try suspends the
+//: thread for a time of the hardware's, so the bound is far past any wait a rate makes and short of a hang's cost) it gives up
+//: and counts itself in `g_waits_gave_up`, which the rate's check reads (`waits_given_up`): a hang is a failed check, its row
+//: written invalid, never a lost recording
+constexpr uint32_t kWaitTries = 1u << 26;
+static __device__ unsigned int g_waits_gave_up;
+
+__device__ __forceinline__ void bounded_wait(uint32_t bar, uint32_t parity) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+#pragma unroll 1
+  for (uint32_t tries = 0; tries < kWaitTries; ++tries) {
+    uint32_t done;
+    asm volatile("{.reg .pred p; mbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2; selp.b32 %0, 1, 0, p;}"
+                 : "=r"(done) : "r"(bar), "r"(parity) : "memory");
+    if (done) return;
+  }
+  atomicAdd(&g_waits_gave_up, 1u);
+#endif
+}
+
+//: the bounded waits that gave up since the last reading (zeroed by it)
+inline unsigned int waits_given_up() {
+  unsigned int n = 0;
+  CK(cudaMemcpyFromSymbol(&n, g_waits_gave_up, sizeof n));
+  const unsigned int zero = 0;
+  CK(cudaMemcpyToSymbol(g_waits_gave_up, &zero, sizeof zero));
+  return n;
+}
+
+//: a check's words with the bounded waits that gave up: not exact where any did
+inline std::string with_waits(std::string check) {
+  const unsigned int n = waits_given_up();
+  return n ? std::to_string(n) + " bounded waits gave up (a hang, stopped at " + std::to_string(kWaitTries) + " tries); " + check
+           : check;
+}
+
 //: the table's 32-bit word at index `w`
 __host__ __device__ constexpr uint32_t word_of(uint64_t w) { return static_cast<uint32_t>(w) * 2654435761u + 1u; }
 

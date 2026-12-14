@@ -1,7 +1,8 @@
 """A RECORDING SAYS WHETHER EACH OUTPUT IS VALID, AND A CARD HOLDS FACTS ONLY (docs/specs/floor/floor.md#the-probes): the table a probe
 writes (`table_test.bin`, the probes' own writer over made-up sweeps) reads as a rates table, each row and cost stating
-`valid` (its exact check held and, swept, its sweep reached its plateau) and, invalid, why; the card's writer refuses a
-recording with an invalid output, naming it; a card is written with each row its rate or its points (`clock_ghz`, `rate`),
+`valid` (its exact check held and, swept, its sweep reached its plateau) and, invalid, why; the card's writer refuses each
+invalid output (at one lock: at every lock), naming it, and writes the rest; a recording keeps its table where a row failed,
+and a probe that dies is run again a fact a process, its lost fact named; a card is written with each row its rate or its points (`clock_ghz`, `rate`),
 no more (the runs, sweep, count, lock, probe's words and check stay in the recordings). No GPU: the tables are made up.
 
 Argument: the table writer's test program (`:table_test.bin`)."""
@@ -221,21 +222,73 @@ class Measures(unittest.TestCase):
 
 
 class Refused(unittest.TestCase):
-    def test_a_recording_with_an_invalid_output_is_refused_naming_it_and_the_card_kept(self):
+    def test_an_invalid_output_is_refused_naming_it_and_the_rest_kept(self):
         out = Path(tempfile.mkdtemp())
         subprocess.run([str(WRITER), str(out / "rates.json")], capture_output=True, text=True)
-        git = Path(tempfile.mkdtemp())
         table = json.loads((out / "rates.json").read_text())
-        subprocess.run(["git", "init", "-q", str(git)], check=True)
-        subprocess.run(["git", "-C", str(git), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"],
-                       check=True)
-        sha = subprocess.run(["git", "-C", str(git), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        table["source"]["probe"] = sha
-        (out / "rates.json").write_text(json.dumps(table))
-        with self.assertRaises(SystemExit) as e:
-            record_card.written_from([out], git)
-        self.assertIn("states invalid: tensor m16n8k16 f16.f32", str(e.exception))
-        self.assertFalse((git / "warpline").exists())
+        (kept,), why = record_card.refused([table])
+        self.assertTrue(any("tensor m16n8k16 f16.f32" in w for w in why), why)
+        self.assertEqual(record_card.invalid(kept), [])
+        self.assertTrue(kept["rows"])
+        self.assertEqual(len(kept["rows"]), sum(r.get("valid") is True for r in table["rows"]))
+
+    def test_a_row_refused_at_one_lock_is_refused_at_every_lock(self):
+        bad = {**clocked("hbm.read", 2500.0, 1.2), "valid": False, "invalid": "its check failed: made up"}
+        tables = [recording(1980, clocked("tensor", 0.665, 1.87, shape="m16n8k16", dtype="f16.f32"), clocked("hbm.read", 3300.0, 1.98),
+                            clocked("hbm.write", 3000.0, 1.98)),
+                  recording(1200, bad, clocked("hbm.write", 2400.0, 1.2)),
+                  recording(900, clocked("hbm.read", 2000.0, 0.9), {**clocked("hbm.write", 1.0, 0.9), "stream": "l2.own"})]
+        kept, why = record_card.refused(tables)
+        self.assertTrue(any(w.startswith("1200 MHz: hbm.read") for w in why), why)
+        self.assertTrue(any("missing at a lock" in w for w in why), why)   # hbm.write lacks 900, l2.own lacks 1980 and 1200
+        by = {r["stream"]: r for r in record_card.merged(kept)["rows"]}
+        self.assertEqual(set(by), {"tensor"})
+        self.assertEqual(by["tensor"]["rate"], 0.665)
+
+    def test_a_lost_fact_is_named(self):
+        table = {**recording(1980, clocked("hbm.read", 3300.0, 1.98)), "lost": [{"fact": "tensor", "how": "the probe exited 2 with no table"}]}
+        _, why = record_card.refused([table])
+        self.assertIn("1980 MHz: tensor: lost (the probe exited 2 with no table)", why)
+
+
+#: A STAND-IN PROBE: writes its table and exits 1 (a row's check failed), or dies at `--facts=` naming `tensor` or with no
+#: `--facts=` at all (a CUDA error ending the whole run), writing a table of one row a fact otherwise
+STAND_IN = """#!{python}
+import json, sys
+out, facts = sys.argv[1], (sys.argv[3][len("--facts="):].split(",") if len(sys.argv) > 3 else None)
+mode = "{mode}"
+if mode == "dies" and (facts is None or "tensor" in facts):
+    sys.exit(2)
+rows = [{{"stream": "hbm.read", "valid": mode != "fails", "rate": 3300.0, "sms": 148, "check": "x"}}] if facts is None or "hbm.read" in facts else []
+json.dump({{"format": "warpline-rates/2", "device": "NVIDIA B200", "sms": 148, "source": {{"kind": "measured", "card": "NVIDIA B200",
+           "probe": "abc"}}, "rows": rows, "facts": {{"sm_count": {{"value": 148, "measured_by": "x"}}}} if facts is None or "sm_count" in facts else {{}}}},
+          open(out, "w"))
+sys.exit(1 if mode == "fails" else 0)
+"""
+
+
+class Kept(unittest.TestCase):
+    def stand_in(self, mode: str) -> Path:
+        where = Path(tempfile.mkdtemp())
+        probe = where / "probe.py"
+        probe.write_text(STAND_IN.format(python=sys.executable, mode=mode))
+        probe.chmod(0o755)
+        return probe
+
+    def test_a_failed_row_keeps_its_table(self):
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        table = record_card.probe_table(self.stand_in("fails"), out, "abc", [])
+        self.assertEqual(table["rows"][0]["valid"], False)
+        self.assertNotIn("lost", table)
+
+    def test_a_probe_that_dies_is_run_a_fact_a_process_and_its_lost_fact_named(self):
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        table = record_card.probe_table(self.stand_in("dies"), out, "abc", [])
+        self.assertEqual([x["fact"] for x in table["lost"]], ["tensor"])
+        self.assertEqual([r["stream"] for r in table["rows"]], ["hbm.read"])
+        self.assertEqual(table["facts"]["sm_count"]["value"], 148)
+        self.assertEqual(json.loads(out.read_text()), table)
+        self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["rates.json"])
 
     def test_report_names_what_the_writer_would_refuse_and_writes_nothing(self):
         out = Path(tempfile.mkdtemp())

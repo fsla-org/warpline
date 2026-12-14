@@ -46,10 +46,10 @@ __host__ __device__ constexpr uint32_t tc_idesc(int m, int n) {
   return (1u << 4) | (1u << 7) | (1u << 10) | (static_cast<uint32_t>(n >> 3) << 17) | (static_cast<uint32_t>(m >> 4) << 24);
 }
 
+//: a wait on a commit's barrier, bounded (`bounded_wait`: a hang is the row's failed check)
 __device__ __forceinline__ void tc_wait(uint32_t bar, uint32_t parity) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
-  asm volatile("{.reg .pred p; TC_WAIT: mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1; @!p bra TC_WAIT;}"
-               ::"r"(bar), "r"(parity) : "memory");
+  bounded_wait(bar, parity);
 #endif
 }
 
@@ -75,13 +75,16 @@ __device__ __forceinline__ uint32_t tc_wrong(uint32_t tmem, float want) {
 
 //: THE STEP RATE: one thread issues `groups` groups of STEPS steps into one accumulator, each group committed to a barrier
 //: (two, alternately) and the group before it waited for; PAIR, a CTA pair's (`cta_group::2`, the even CTA issuing, the
-//: commit multicast to both). Each CTA's first four warps then read their accumulator lanes back: `wrong[thread]`
+//: commit multicast to both), and after the last group one more commit multicast to both CTAs' third barrier (`done`, one
+//: phase), which every CTA of the pair waits for: the odd CTA never follows the groups' phases (it could fall two phases behind
+//: a barrier and wait for a phase that never comes). Each CTA's first four warps then read their accumulator lanes back:
+//: `wrong[thread]`
 template <int N, bool ATMEM, bool PAIR, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wrong, Span* s) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
   __shared__ __align__(1024) uint32_t tiles[(128 * 16 + 256 * 16) / 2];
   __shared__ uint32_t base;
-  __shared__ __align__(8) uint64_t bars[2];
+  __shared__ __align__(8) uint64_t bars[3];
 #pragma unroll 1
   for (int i = threadIdx.x; i < static_cast<int>(sizeof(tiles) / 4); i += blockDim.x) tiles[i] = kTcOnes;
   asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
@@ -97,6 +100,7 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
   if (threadIdx.x == 0) {
     asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(tc_smem(&bars[0])));
     asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(tc_smem(&bars[1])));
+    if (PAIR) asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(tc_smem(&bars[2])));
     asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
   }
   asm volatile("tcgen05.fence::before_thread_sync;");
@@ -144,12 +148,15 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
         asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];" ::"r"(bar) : "memory");
       if (g >= 1) tc_wait((g & 1) ? bar0 : bar1, ((g - 1) >> 1) & 1);   // the group before it
     }
+    if (PAIR)
+      asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
+                   ::"r"(tc_smem(&bars[2])), "h"(static_cast<uint16_t>(3)) : "memory");
   }
   if (threadIdx.x == 0) {
-    const int last = groups - 1;   // every CTA (a pair's both) waits for the last group's commit on its own barrier
-    if (PAIR && !issues)
-      for (int g = 0; g < last; ++g) tc_wait((g & 1) ? bar1 : bar0, (g >> 1) & 1);
-    tc_wait((last & 1) ? bar1 : bar0, (last >> 1) & 1);
+    //: a CTA waits for the last group's commit on its own barrier; a pair's both for `done`
+    const int last = groups - 1;
+    if (PAIR) tc_wait(tc_smem(&bars[2]), 0);
+    else tc_wait((last & 1) ? bar1 : bar0, (last >> 1) & 1);
   }
   span_end(s);
   asm volatile("tcgen05.fence::after_thread_sync;");
@@ -289,7 +296,7 @@ void tc_row(Device& d) {
                      CK(cudaMemcpy(got.data(), d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
                      long long wrong = 0;
                      for (uint32_t w : got) wrong += w;
-                     return counted(wrong, static_cast<long long>(S) * 128 * N, "accumulator cells (16 x the steps)");
+                     return with_waits(counted(wrong, static_cast<long long>(S) * 128 * N, "accumulator cells (16 x the steps)"));
                    });
   });
   if (row) d.rows.push_back(*row);

@@ -181,8 +181,8 @@ program measured. THE CARD RECORDS FACTS ONLY: a row is its stream and key, its 
 are one rate) or its `points`; a cost its name, key and `cycles`; and one provenance line, the table's `source` (the probe's
 commit) and `about`. How a fact was measured stays in the probe and its recordings (`rates.json`, [the probes](../floor/floor.md#the-probes)):
 each row's `runs`, its `sweep` of the work in flight, the count taken, `plateau`, the lock asked, the probe's words and
-its check, and whether it is `valid` (its exact check held, its sweep reached a plateau; the card's writer refuses a
-recording with an invalid output). A reader of the rates reads none of them, and a hand-written table need not state them:
+its check, and whether it is `valid` (its exact check held, its sweep reached a plateau; the card's writer refuses each
+invalid output, naming it, and writes the card from the rest). A reader of the rates reads none of them, and a hand-written table need not state them:
 
     {"stream": "tensor", "shape": "m64n8k16", "dtype": "bf16.f32", "sms": 132, "points": [
       {"warpgroups": 4, "chain": false, "clock_ghz": 1.02, "rate": 0.66}, {"warpgroups": 4, "chain": false, "clock_ghz": 1.87, "rate": 0.665}, ...,

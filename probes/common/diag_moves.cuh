@@ -125,9 +125,17 @@ __global__ void __launch_bounds__(kThreads, 1) matmove(int iters, uint32_t* out,
   }
 }
 
+//: the label `ldmatrix.m16n16.x1.trans.b8` puts in thread t's register i, byte j, the tile's row a at the address thread a gives
+//: (row a, column c labelled 16 a + c): row 4 (t % 4) + 2 i + j % 2, column t / 4 + 8 (j / 2) (CUTLASS's `SM100_U8x8_LDSM_T`,
+//: its destination layout over its source layout: the PTX ISA's figure for the shape, read through the copy atom that issues it)
+__host__ __device__ constexpr uint32_t ldm16t_label(int t, int i, int j) {
+  return static_cast<uint32_t>(16 * (4 * (t % 4) + 2 * i + j % 2) + t / 4 + 8 * (j / 2));
+}
+
 //: A MATRIX-MOVE CASE: p = {op}. A load's last registers are held to the tile: `ldmatrix.m8n8.x2.b16` to its layout (thread t's
-//: register i the bytes 128 i + 16 (t / 4) + 4 (t % 4) to + 3), `.m16n16.x1.trans.b8` to a bijection (every label of the tile
-//: exactly once across the warp), its observed layout written beside it; a store's tile to its labels (half k holds k)
+//: register i the bytes 128 i + 16 (t / 4) + 4 (t % 4) to + 3), `.m16n16.x1.trans.b8` to its transposed layout (`ldm16t_label`)
+//: and to a bijection (every label of the tile exactly once across the warp), warp 0's whole observed layout written beside
+//: it; a store's tile to its labels (half k holds k)
 inline void matmove_case(Diag& x, const DiagCase& c) {
   const int op = static_cast<int>(c.p[0]), S = x.d.sms, iters = x.quick ? 4 : 4096;
   Result r;
@@ -159,8 +167,12 @@ inline void matmove_case(Diag& x, const DiagCase& c) {
             ++checked;
             wrong += word != (b | (b + 1) << 8 | (b + 2) << 16 | (b + 3) << 24);
           } else {
-            for (int j = 0; j < 4; ++j) ++seen[(word >> (8 * j)) & 0xFF];
-            if (cta == 0 && w == 0 && tt < 4)
+            for (int j = 0; j < 4; ++j) {
+              ++seen[(word >> (8 * j)) & 0xFF];
+              ++checked;
+              wrong += ((word >> (8 * j)) & 0xFF) != ldm16t_label(tt, i, j);
+            }
+            if (cta == 0 && w == 0)
               observed += (observed.empty() ? "" : ", ") + std::string("{\"thread\": ") + std::to_string(tt) + ", \"register\": " +
                           std::to_string(i) + ", \"labels\": \"" + std::to_string(word & 0xFF) + " " + std::to_string((word >> 8) & 0xFF) +
                           " " + std::to_string((word >> 16) & 0xFF) + " " + std::to_string(word >> 24) + "\"}";
@@ -171,7 +183,7 @@ inline void matmove_case(Diag& x, const DiagCase& c) {
     }
   }
   r.check(counted(wrong, checked, op == kStm8x2 ? "halves of the tiles stored" : op == kLdm8x2 ? "registers at the m8n8 layout"
-                                                                                               : "labels, each exactly once a warp"));
+                                                                                               : "bytes at the transposed layout and labels, each exactly once a warp"));
   r.add("cycles_per_instruction", "cycles a warp instruction a warp (4 warps, the card's clock)", span_cycles(x, t, 8.0 * iters));
   r.add("bytes_per_cycle", "bytes moved a cycle an SM (256 an instruction)",
         per_cycle(x, t, 4.0 * 8 * iters * 256));

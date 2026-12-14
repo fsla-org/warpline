@@ -160,8 +160,9 @@ store_samples(
 #: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on), in its
 #: order: the diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz), then the diagnostics
 #: (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass lost
-#: not run again), then the card's recording (`b200`), each lock behind the diagnostics; the samples and stores as the H100's:
-#:     bazel build --gpu_work //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+#: not run again), then the card's recording (`b200`), each lock behind the diagnostics; the samples and stores as the H100's.
+#: `--keep_going`: an action that fails (a lock whose probe wrote no table) cancels no other, and both stores still run:
+#:     bazel build --gpu_work --keep_going //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 probe_diagnostics(
     name = "b200_check",
     affinity = "b200",

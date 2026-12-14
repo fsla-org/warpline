@@ -38,10 +38,10 @@ __host__ __device__ inline uint32_t bulk_tile_word(uint32_t cta, uint32_t k, uin
 #define PROBES_BULK_SM100 1
 #endif
 
+//: a wait on a trip's barrier, bounded (`bounded_wait`: a hang is the row's failed check)
 __device__ __forceinline__ void bulk_wait(uint32_t bar, uint32_t parity) {
 #ifdef PROBES_BULK_SM100
-  asm volatile("{.reg .pred p; BULK_WAIT: mbarrier.try_wait.parity.shared::cta.b64 p, [%0], %1; @!p bra BULK_WAIT;}"
-               ::"r"(bar), "r"(parity) : "memory");
+  bounded_wait(bar, parity);
 #endif
 }
 
@@ -216,7 +216,7 @@ void bulk_rows_of(Device& d, std::string_view fact, bool scatter) {
           if (scatter) bulk_scatter<ROW, D><<<S, kThreads>>>(to, rows, d.spans);
           else bulk_gather<ROW, D><<<S, kThreads>>>(from, rows, d.sums, d.spans);
         },
-        [&] { return scatter ? bulk_scatter_check<D>(d, ROW, S, rows) : bulk_gather_check<D>(d, ROW, S, rows); });
+        [&] { return with_waits(scatter ? bulk_scatter_check<D>(d, ROW, S, rows) : bulk_gather_check<D>(d, ROW, S, rows)); });
   });
   if (row) d.measures.push_back(*row);
 }

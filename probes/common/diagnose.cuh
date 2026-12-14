@@ -47,8 +47,9 @@ using DiagRun = void (*)(Diag&, const DiagCase&);
 
 //: A CASE: its identifier (unique), its group (1 to 5, the order the session runs them in), its tier (core results first, then
 //: the sweeps, then the optional refinements), the function and parameters that run it, its parameters as JSON members (its
-//: identity in the result), what it measures, whether it is SUPPORTED (an illegal shape is listed, never run, the reason in
-//: `about`) and its expected seconds at full length (the runner's budget)
+//: identity in the result), what it measures, whether it is RUN (`supported`: an item not implemented is listed, never run, the
+//: reason in `about`), whether it is ISOLATED (the runner gives it a process of its own, early in the correctness pass: a shape
+//: whose acceptance by the hardware is unproven) and its expected seconds at full length (the runner's budget)
 struct DiagCase {
   std::string id;
   int group = 0;
@@ -56,12 +57,12 @@ struct DiagCase {
   DiagRun run = nullptr;
   long long p[8] = {};
   std::string params, about;
-  bool supported = true;
+  bool supported = true, isolated = false;
   double seconds = 1;
 };
 
 //: a case of the manifest: its identifier, group, tier, function, parameters (at most 8), their JSON members, what it measures
-//: and its expected seconds; `supported` false lists it unrun, `about` saying why
+//: and its expected seconds; `supported` false lists it unrun (omitted), `about` saying why
 inline DiagCase diag_case(std::string id, int group, Tier tier, DiagRun run, std::initializer_list<long long> p, std::string params,
                           std::string about, double seconds, bool supported = true) {
   DiagCase c;
@@ -430,7 +431,7 @@ inline int write_cases(const char* path, const std::vector<DiagCase>& cases, con
         std::fprintf(stderr, "cases: the identifier %s is listed twice\n", cases[i].id.c_str());
         return 2;
       }
-      if (cases[i].run == cases[j].run && std::equal(std::begin(cases[i].p), std::end(cases[i].p), std::begin(cases[j].p))) {
+      if (cases[i].supported && cases[i].run == cases[j].run && std::equal(std::begin(cases[i].p), std::end(cases[i].p), std::begin(cases[j].p))) {
         std::fprintf(stderr, "cases: %s and %s dispatch to the same function and parameters\n", cases[j].id.c_str(),
                      cases[i].id.c_str());
         return 2;
@@ -446,8 +447,9 @@ inline int write_cases(const char* path, const std::vector<DiagCase>& cases, con
                json_text(file).c_str(), kDiagRepeats);
   for (size_t i = 0; i < cases.size(); ++i) {
     const DiagCase& c = cases[i];
-    std::fprintf(f, "%s\n  {\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"supported\": %s, \"seconds\": %.3g, \"params\": {%s},\n   \"about\": %s}",
-                 i ? "," : "", json_text(c.id).c_str(), c.group, tier_name(c.tier), c.supported ? "true" : "false", c.seconds,
+    std::fprintf(f, "%s\n  {\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"supported\": %s, \"isolated\": %s, \"seconds\": %.3g, \"params\": {%s},\n   \"about\": %s}",
+                 i ? "," : "", json_text(c.id).c_str(), c.group, tier_name(c.tier), c.supported ? "true" : "false",
+                 c.isolated ? "true" : "false", c.seconds,
                  c.params.c_str(), json_text(c.about).c_str());
   }
   std::fprintf(f, "\n]}\n");
@@ -518,7 +520,7 @@ inline int diagnose(int argc, char** argv, const std::vector<DiagCase>& cases, c
     std::fflush(stderr);
     if (!c->supported) {
       std::fprintf(x.out, "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s, "
-                          "\"valid\": false, \"unsupported\": %s, \"checks\": [], \"flags\": [\"unsupported\"], \"series\": {}}\n",
+                          "\"valid\": false, \"omitted\": %s, \"checks\": [], \"flags\": [\"omitted\"], \"series\": {}}\n",
                    json_text(c->id).c_str(), c->group, tier_name(c->tier), json_text(x.d.name).c_str(), c->params.c_str(),
                    x.quick ? "true" : "false", json_text(c->about).c_str());
       std::fflush(x.out);

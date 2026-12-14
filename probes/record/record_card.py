@@ -5,7 +5,13 @@ commit, and the architecture facts it measured held to its architecture's file (
 file names the card and its architecture before its first recording (docs/specs/facts/hardware-facts.md#a-card); a card with no file is refused.
 A recording states per row and per cost whether it is VALID (`"valid"`: its exact check held and its sweep reached its
 plateau, docs/specs/floor/floor.md#the-probes); an invalid one is refused, named with the reason it gave (`invalid`): the hardware's
-peak may be above it, so a kernel could beat a floor priced at it.
+peak may be above it, so a kernel could beat a floor priced at it. The card is written from the rest (`refused`): a row
+refused at one lock is refused at every lock, and each refused row, cost and measure is listed.
+
+A RECORDING KEEPS ITS TABLE (`probe_table`): the probe exits 1 where a row's check failed, its table written with the row
+marked invalid, and the recording keeps it (exit 0); a probe that dies before its table (a CUDA error ends it, exit 2, or a
+signal) is run again a fact a process (`--facts=NAME`), the tables of the facts that finish joined and the facts whose process
+died listed (`lost`), so one fault costs its fact, never the lock's recording.
 
 THE MEASURES (`hbm.scatter`, `l2.atomic`: facts no floor prices yet) are the card's `measures`, each its key, its SMs and its rate
 (`KEEP`); the DRAM bytes a scattered read moved, which no probe program reads of itself, are the profiler's: `--ncu NCU` runs
@@ -81,6 +87,84 @@ KEEP = ("stream", "cost", "measure", "footprint", "shape", "dtype", "op", "rows"
 #: THE SITUATION a recording's row states past the clock (the schema's `situations`: a tensor row's warpgroups issuing at
 #: once and whether its steps form a chain): a probe writes a row a situation, the card a row its points in each
 SITUATION = tuple(facts.SCHEMA.situations)
+
+
+def all_facts() -> list[str]:
+    """THE FACTS LIST in its order (the schema's: an architecture's facts, a card's, the streams, the costs, the measures),
+    the names a probe's `--facts=` takes (`probes/common/facts.cuh` holds the same list)."""
+    return [*facts.SCHEMA.architecture, *facts.SCHEMA.card, *facts.SCHEMA.streams, *facts.SCHEMA.costs, *facts.SCHEMA.measures]
+
+
+def joined(tables: list[dict], lost: list[dict]) -> dict:
+    """Probe tables of disjoint facts (one process a fact) as one: the first's header, every row, cost and measure, every
+    fact the card states, and the facts whose process died (`lost`)."""
+    out = {k: v for k, v in tables[0].items() if k not in ("rows", "costs", "measures", "facts")}
+    for kind in ("rows", "costs", "measures"):
+        out[kind] = [r for t in tables for r in t.get(kind) or []]
+    out["facts"] = {k: v for t in tables for k, v in (t.get("facts") or {}).items()}
+    if lost:
+        out["lost"] = lost
+    return out
+
+
+def probe_table(probe: Path, path: Path, commit: str, only: list[str]) -> dict:
+    """THE PROBE'S TABLE at `path`: the probe run once (`only` the facts it measures, else every fact); a table it wrote is
+    kept whether every check held (exit 0) or a row's failed (exit 1: the row is written invalid, and says why); a probe that
+    died before its table is run again a fact a process, the finished facts' tables joined (`joined`) and the others `lost`."""
+    path.unlink(missing_ok=True)
+    flag = [f"--facts={','.join(only)}"] if only else []
+    run = subprocess.run([str(probe), str(path), commit, *flag])
+    if run.returncode in (0, 1) and path.exists():
+        return json.loads(path.read_text())
+    print(f"record_card: the probe exited {run.returncode} with no table: each fact again in a process of its own",
+          file=sys.stderr, flush=True)
+    tables, lost = [], []
+    for name in only or all_facts():
+        part = path.with_name(f"rates.{name}.json")
+        part.unlink(missing_ok=True)
+        one = subprocess.run([str(probe), str(part), commit, f"--facts={name}"])
+        if one.returncode in (0, 1) and part.exists():
+            tables.append(json.loads(part.read_text()))
+            part.unlink()
+        else:
+            lost.append({"fact": name, "how": f"the probe exited {one.returncode} with no table"})
+            print(f"record_card: {name}: lost (the probe exited {one.returncode})", file=sys.stderr, flush=True)
+    if not tables:
+        raise SystemExit(f"record_card: no fact's probe wrote a table (the first run exited {run.returncode})")
+    table = joined(tables, lost)
+    path.write_text(json.dumps(table, indent=1) + "\n")
+    return table
+
+
+def refused(tables: list[dict]) -> tuple[list[dict], list[str]]:
+    """THE TABLES' VALID RESULTS and what is refused: every cost and measure not stated valid, and every row not stated valid
+    at some lock, or (its stream moved by the SM clock, and measured below the highest lock) missing from a lock, removed
+    from every table; each named with its lock and reason (`invalid`), and every fact a lock lost (`lost`)."""
+    keyed = lambda r: (_ident(r), tuple(sorted(_where(r).items())))  # noqa: E731
+    out, why = [], []
+    bad_rows: set = set()
+    for t in tables:
+        lock = f"{t.get('locked_mhz')} MHz: " if t.get("locked_mhz") else ""
+        why += [f"{lock}{b}" for b in invalid(t)]
+        why += [f"{lock}{x['fact']}: lost ({x['how']})" for x in t.get("lost") or []]
+        bad_rows |= {keyed(r) for r in t.get("rows") or [] if r.get("valid") is not True}
+    if len(tables) > 1:
+        #: a clocked row is a point at every lock: one a lock lacks is refused as a whole
+        have = [{keyed(r) for r in t.get("rows") or []} for t in tables]
+        for t, keys in zip(tables, have):
+            for r in t.get("rows") or []:
+                k = keyed(r)
+                if _clocked(r) and k not in bad_rows and any(k not in h for h in have):
+                    bad_rows.add(k)
+                    why.append(f"{r['stream']} {_where(r) or ''} {_ident(r)[1:4]}: missing at a lock (a point at every lock or none)")
+    for t in tables:
+        keep = dict(t)
+        keep["rows"] = [r for r in t.get("rows") or [] if keyed(r) not in bad_rows]
+        for kind in ("costs", "measures"):
+            if kind in t:
+                keep[kind] = [r for r in t[kind] if r.get("valid") is True]
+        out.append(keep)
+    return out, why
 
 
 def clocked_facts() -> list[str]:
@@ -448,9 +532,11 @@ def report(recorded: list[Path]) -> int:
     tables = [json.loads((w / "rates.json").read_text()) for w in recorded]
     for t in sorted(tables, key=lambda t: t.get("locked_mhz") or 0):
         bad = invalid(t)
-        print(f"{t.get('locked_mhz')} MHz: {len(bad)} invalid")
+        print(f"{t.get('locked_mhz')} MHz: {len(bad)} invalid, {len(t.get('lost') or [])} lost")
         for b in bad:
             print(f"  {b}")
+        for x in t.get("lost") or []:
+            print(f"  {x['fact']}: lost ({x['how']})")
     evidence = clock_evidence(tables)
     print(f"clock evidence: {len(evidence)} counts, {sum(not e['agree'] for e in evidence)} disagree")
     for e in evidence:
@@ -466,8 +552,9 @@ def report(recorded: list[Path]) -> int:
 
 def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int:
     """Recordings' directories (`--out`'s: `rates.json`) into the checkout's card, several at their locked clocks as one
-    table of points (`merged`). Refused where a table's probe commit is not the checkout's (`probe_commit`: a recording
-    of another probe, or of a `probes/` the checkout has changed since), or a row or cost of one invalid. `old`: the
+    table of points (`merged`), the rows, costs and measures a recording states invalid (or lost) refused and listed
+    (`refused`). Refused whole where a table's probe commit is not the checkout's (`probe_commit`: a recording of another
+    probe, or of a `probes/` the checkout has changed since). `old`: the
     recordings are of a probe before situations (`legacy`), their commit kept as the card's source."""
     tables = []
     for where in recorded:
@@ -475,15 +562,18 @@ def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int
         table = json.loads(path.read_text())
         if old:
             table = legacy(table)
-        rates = facts.rates_from(table)
+        #: the table's valid results read as rates (an invalid row may state no positive rate)
+        rates = facts.rates_from(refused([table])[0][0])
         if not old and rates.source.get("probe") != probe_commit(checkout):
             raise SystemExit(f"record_card: {path} was recorded by the probe at {rates.source.get('probe')}, and the "
                              f"checkout's probe is {probe_commit(checkout)}: record it again from this checkout")
-        bad = invalid(table)
-        if bad:
-            raise SystemExit(f"record_card: {path}: the recording states invalid: {'; '.join(bad)}: record it again "
-                             f"(a failed check is a probe's bug; a sweep with no plateau needs a wider one, probes/common/)")
         tables.append(table)
+    tables, refusals = refused(tables)
+    for r in refusals:
+        print(f"refused: {r}")
+    if refusals:
+        print(f"record_card: {len(refusals)} refused (a failed check is a probe's bug; a sweep with no plateau needs a wider "
+              f"one, probes/common/): the card is written from the rest")
     table = merged(tables, recording_cited(recorded))
     evidence = clock_evidence(tables)
     off = clock_disagreements(evidence)
@@ -552,10 +642,15 @@ def main(argv=None) -> int:
         out = here / a.out if a.out else Path(tmp)
         out.mkdir(parents=True, exist_ok=True)
         probe = Path(a.probe_bin) if Path(a.probe_bin).exists() else here / a.probe_bin
-        only = [f"--facts={','.join(clocked_facts())}"] if a.clocked_only else []
-        subprocess.run([str(probe.resolve()), str(out / "rates.json"), commit, *only], check=True)
-        table = json.loads((out / "rates.json").read_text())
-        facts.rates_from(table)
+        table = probe_table(probe.resolve(), out / "rates.json", commit, clocked_facts() if a.clocked_only else [])
+        #: the valid results are a rates table; an invalid one stays in the recording, marked, for the writer to refuse
+        valid, bad = refused([table])
+        for b in bad:
+            print(f"kept, marked: {b}", file=sys.stderr)
+        try:
+            facts.rates_from(valid[0])
+        except (facts.FactsError, KeyError, TypeError) as e:
+            print(f"record_card: the recording's valid results are no rates table ({e}): kept for the desk", file=sys.stderr)
         if a.ncu:
             run = subprocess.run([a.ncu, "--metrics", DRAM_METRIC, "--csv", "--print-units", "base", "--kernel-name",
                                   "regex:scatter_read", str(probe.resolve()), str(out / "counters.json"), commit],

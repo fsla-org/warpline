@@ -3,7 +3,7 @@
 // the descriptor's order by its primitives, and writes the card's table, `warpline-rates/1`: every row and cost whose check
 // is exact, and the facts the card states of itself (`facts`, each with what measured it).
 //
-//   <arch>.bin rates.json COMMIT                 # every row and cost; one whose check fails is not written and the program exits 1
+//   <arch>.bin rates.json COMMIT                 # every row and cost; one whose check fails is written invalid and the program exits 1
 //   <arch>.bin rates.json COMMIT --facts=A,B,...  # the facts named alone (a card's recording at a lock below its highest: the
 //                                                 # facts whose streams the SM clock moves, docs/specs/floor/floor.md#the-probes)
 //
@@ -93,8 +93,9 @@ std::string valid_text(const R& r) {
 //: THE TABLE a run writes at `path` (`warpline-rates/2`): every row and cost, each stating whether it is valid (`valid_text`),
 //: each row's rate in its stream's canonical unit and no clock (a swept one with its sweep, the clocks it ran at its
 //: evidence), and the facts the card states of itself; 0 where every row and cost passed its check, 1 where one did not
-//: (written, invalid), 2 where no row did or the table cannot be written. Needs no card: a test writes a table of its own
-inline int write_table(const char* path, const Device& d, const std::string& commit, const std::string& file) {
+//: (written, invalid), 2 where no row did (a run of every fact; a SUBSET's, `--facts=`, may hold no row: a fact of costs or
+//: measures alone, or one not measurable here) or the table cannot be written. Needs no card: a test writes a table of its own
+inline int write_table(const char* path, const Device& d, const std::string& commit, const std::string& file, bool subset = false) {
   bool all = true, any = false;
   for (const Cost& c : d.costs) all = all && c.ok;
   for (const Row& r : d.measures) all = all && r.ok;
@@ -103,7 +104,7 @@ inline int write_table(const char* path, const Device& d, const std::string& com
     any = any || r.ok;
   }
   FILE* f = std::fopen(path, "w");
-  if (!f || !any) {
+  if (!f || !(any || subset)) {
     std::fprintf(stderr, "rates: %s\n", f ? "no row passed its check" : "cannot write the table");
     return 2;
   }
@@ -207,7 +208,7 @@ int run(int argc, char** argv, Program program) {
     for (int i = 0; i < a.count; ++i) a.by[i].run(d, a.fact, a.by[i]);
   }
 
-  return write_table(argv[1], d, commit, file);
+  return write_table(argv[1], d, commit, file, !only.empty());
 }
 
 }  // namespace probes

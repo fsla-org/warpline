@@ -251,7 +251,7 @@ struct Roles {
   uint32_t idesc;
   int m, n;
   int st_iters, ld_iters, math_iters;
-  float one;
+  float one, zero;
 };
 
 template <bool ATMEM>
@@ -278,7 +278,9 @@ __global__ void __launch_bounds__(kThreads, 1) overlap(Roles q, uint32_t* dump, 
   asm volatile("tcgen05.fence::before_thread_sync;");
   span_begin(s);
   asm volatile("tcgen05.fence::after_thread_sync;");
-  const int w = threadIdx.x / 32, t = threadIdx.x % 32;
+  //: the role's warp index made the warp's own (a shuffle from its first lane), so the math role's butterfly is a converged
+  //: warp's: no divergence guard inside its loop
+  const int w = __shfl_sync(0xFFFFFFFFu, static_cast<int>(threadIdx.x / 32), 0), t = threadIdx.x % 32;
   uint32_t sum = 0;
   if (w == 0 && (q.on & 1)) {
     if (t == 0) {
@@ -317,8 +319,9 @@ __global__ void __launch_bounds__(kThreads, 1) overlap(Roles q, uint32_t* dump, 
     }
     if (t == 0) stamp(st, w);
   } else if (w >= 12 && (q.on & 8)) {
-    //: 8 independent multiply-add chains (each x * one + one), a warp reduction (an xor shuffle) and a reciprocal and a
-    //: reciprocal root of one (their fixed point) a trip
+    //: 8 independent multiply-add chains (each x * one + one), a warp reduction (a five-step xor butterfly of a[0] + a[1] over
+    //: the warp, its sum carried into the next trip's first chain through a runtime zero, so no step of it leaves the loop) and a
+    //: reciprocal and a reciprocal root of one (their fixed point) a trip
     float a[8], red = 0, root = q.one;
 #pragma unroll
     for (int i = 0; i < 8; ++i) a[i] = static_cast<float>(i);
@@ -326,7 +329,10 @@ __global__ void __launch_bounds__(kThreads, 1) overlap(Roles q, uint32_t* dump, 
     for (int it = 0; it < q.math_iters; ++it) {
 #pragma unroll
       for (int i = 0; i < 8; ++i) a[i] = fmaf(a[i], q.one, q.one);
-      red = a[0] + __shfl_xor_sync(0xFFFFFFFFu, a[1], 1);
+      red = a[0] + a[1];
+#pragma unroll
+      for (int lane = 1; lane < 32; lane *= 2) red += __shfl_xor_sync(0xFFFFFFFFu, red, lane);
+      a[0] = fmaf(red, q.zero, a[0]);
       asm volatile("rcp.approx.ftz.f32 %0, %0;" : "+f"(root));
       asm volatile("rsqrt.approx.ftz.f32 %0, %0;" : "+f"(root));
     }
@@ -381,7 +387,7 @@ inline void overlap_checks(Diag& x, Result& r, const Roles& q, int S) {
     long long bad = 0;
     for (size_t i = 0; i < m.size(); i += 10) {
       for (int j = 0; j < 8; ++j) bad += m[i + j] != static_cast<float>(j + q.math_iters);
-      bad += m[i + 8] != static_cast<float>(1 + 2 * q.math_iters);
+      bad += m[i + 8] != static_cast<float>(32 * (1 + 2 * q.math_iters));
       bad += std::fabs(m[i + 9] - 1.0f) > 1e-6f;
     }
     r.check(counted(bad, static_cast<long long>(m.size()), "math values (chains exact, the root within 1e-6 of 1)"));
@@ -421,7 +427,7 @@ void overlap_case(Diag& x, const DiagCase& c) {
   const int roles = static_cast<int>(c.p[0]), m = static_cast<int>(c.p[1]), n = static_cast<int>(c.p[2]);
   Result r;
   r.c = &c;
-  Roles base{0, x.quick ? 16 : 4096, idesc_f16(m, n), m, n, x.quick ? 4 : 512, x.quick ? 4 : 512, x.quick ? 16 : 2048, 1.0f};
+  Roles base{0, x.quick ? 16 : 4096, idesc_f16(m, n), m, n, x.quick ? 4 : 512, x.quick ? 4 : 512, x.quick ? 16 : 2048, 1.0f, 0.0f};
   //: calibration: each role alone at the base work
   double alone[4] = {0, 0, 0, 0};
   for (int role = 0; role < 4; ++role) {
@@ -435,7 +441,8 @@ void overlap_case(Diag& x, const DiagCase& c) {
   if (!x.quick && target > 0) {
     if (alone[1] > 0) cal.st_iters = std::max(1, static_cast<int>(base.st_iters * target / alone[1]));
     if (alone[2] > 0) cal.ld_iters = std::max(1, static_cast<int>(base.ld_iters * target / alone[2]));
-    if (alone[3] > 0) cal.math_iters = std::max(1, static_cast<int>(base.math_iters * target / alone[3]));
+    //: the math's sum stays exact in f32 (32 (1 + 2 trips) below 2^24)
+    if (alone[3] > 0) cal.math_iters = std::clamp(static_cast<int>(base.math_iters * target / alone[3]), 1, 1 << 17);
   }
   std::string combos;
   double solo[4] = {0, 0, 0, 0};

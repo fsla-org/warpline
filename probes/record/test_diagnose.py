@@ -1,8 +1,9 @@
 """THE DIAGNOSTICS BEFORE A CARD (docs/specs/probes/diagnostics.md), no GPU: the sm_100a program's case manifest (`--cases`) holds every
-case once, each dispatch once, every group's core cases, and every unsupported shape beside the legal one run in its place;
-the runner, rehearsed on a stand-in probe, runs the pass and the run in their order, keeps a line for every case (a crash, a
-timeout and the deadline each written, the cases after a crash run in a new process) and sums them up; the reader turns a
-result's lines (`fixtures/diagnostics.jsonl`) into its tables, every flag kept.
+case once, each dispatch once, every group's core cases, the hand-off's widths run (M128 at N8, N40 and N72 isolated, their
+neighbour beside), the issuer's floor, and every omitted item listed with its reason; the runner, rehearsed on a stand-in
+probe, runs the pass (its isolated cases first, each a process) and the run in their order, keeps a line for every case (a
+crash, a timeout and the deadline each written, the cases after a crash run in a new process) and sums them up; the reader
+turns a result's lines (`fixtures/diagnostics.jsonl`) into its tables, R at the same N, every flag kept and its own added.
 
 Arguments: the sm_100a program (`//probes:sm100a`), the reader's fixture."""
 import json
@@ -42,29 +43,40 @@ class Manifest(unittest.TestCase):
     def test_every_group_has_core_cases(self):
         self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5})
 
-    def test_an_unsupported_shape_names_the_case_run_beside_it(self):
-        unsupported = [c for c in self.cases if not c["supported"]]
-        self.assertTrue(unsupported)
-        for c in unsupported:
-            self.assertTrue(c["about"].startswith("unsupported:"), c["case"])
-            instead = c["about"].split("; ")[-1].split(" is run beside it")[0]
-            prefix = instead.split("*")[0].split(" at ")[0]
-            self.assertTrue(any(i.startswith(prefix) for i in self.ids), (c["case"], instead))
+    def test_an_omitted_item_says_why_and_is_never_run(self):
+        omitted = [c for c in self.cases if not c["supported"]]
+        self.assertTrue(omitted)
+        for c in omitted:
+            self.assertTrue(c["about"].startswith("omitted: not implemented:"), c["case"])
+            self.assertFalse(c["isolated"], c["case"])
 
-    def test_the_comparison_is_whole(self):
-        """Group 1: every width, depth and placement of M64 has its M128 reference (the width itself, or the nearest legal)."""
+    def test_the_comparison_is_whole_at_the_same_width(self):
+        """Group 1: every width, depth and placement of M64 has its M128 reference at the same N, a thread's issue and (at
+        depths 8 and 16) the warp's, and the issuer's floor at every depth."""
         for n in (40, 64, 72):
             for depth in (4, 8, 16, 32):
                 for mode in ("fixed", "columns", "halves"):
                     self.assertIn(f"g1.m64.{mode}.n{n}.d{depth}", self.ids)
-                self.assertIn(f"g1.m128.full.n{n if n % 16 == 0 else n + 8}.d{depth}", self.ids)
+                self.assertIn(f"g1.m128.full.n{n}.d{depth}", self.ids)
+                self.assertIn(f"g1.m64.fixed.n8.d{depth}", self.ids)
+            for depth in (8, 16):
+                for head in ("m64.fixed", "m64.columns", "m64.halves", "m128.full"):
+                    self.assertIn(f"g1.warp.{head}.n{n}.d{depth}", self.ids)
 
-    def test_no_illegal_shape_runs(self):
-        """kind::f16 with A in tensor memory at M128 takes N a multiple of 16: no such case is supported otherwise."""
+    def test_the_widths_cutlass_refuses_run_isolated_with_their_neighbour(self):
+        """M128 kind::f16 at N not a multiple of 16 (PTX-legal: N 8 to 256 in steps of 8): each such case runs, isolated,
+        and the width 8 columns wider runs beside the comparison's and the burst's."""
         for c in self.cases:
             p = c["params"]
-            if c["supported"] and p.get("m") == 128 and p.get("a") == "tmem" and p.get("dtype") == "bf16.f32":
-                self.assertEqual(p["n"] % 16, 0, c["case"])
+            f16_n = int(p["f16"].split("n")[1].split("k")[0]) if "f16" in p else None
+            restricted = (p.get("m") == 128 and p.get("dtype") == "bf16.f32" and p.get("burst") != 0 and p.get("n", 16) % 16) or \
+                         (f16_n is not None and f16_n % 16 and p.get("schedule") != "i8_alone")
+            self.assertEqual(bool(c["isolated"]), bool(restricted), c["case"])
+            if restricted:
+                self.assertTrue(c["supported"], c["case"])
+        for id_ in ("g1.m128.ts.n8.d8", "g1.burst.m128.n72.b8", "g3.mixed.interleaved", "g1.m128.full.n80.d8", "g1.burst.m128.n80.b8",
+                    "g3.mixed.n80.interleaved"):
+            self.assertIn(id_, self.ids)
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:
@@ -99,6 +111,16 @@ STAND_IN = textwrap.dedent('''\
                                  "quick": quick, "valid": True, "checks": ["exact: 1 word"], "flags": [], "series": {{}},
                                  "clock": {{"card_mhz": 1500.0, "counter_ghz": [1.5], "locked_mhz": 1500}}}}) + "\\n")
     ''')
+
+
+class Processes(unittest.TestCase):
+    def test_an_isolated_case_runs_alone_and_first_in_the_pass(self):
+        cases = [{"case": "a", "group": 1}, {"case": "b", "group": 1, "isolated": True}, {"case": "c", "group": 1},
+                 {"case": "d", "group": 2}]
+        self.assertEqual([[c["case"] for c in run] for run in diagnose.processes(cases)], [["a"], ["b"], ["c", "d"]])
+        files = diagnose.ordered([{**c, "tier": "core"} for c in cases], "check")
+        self.assertEqual([(name, [c["case"] for c in cs]) for name, cs in files],
+                         [("check-isolated.jsonl", ["b"]), ("check-g1.jsonl", ["a", "c"]), ("check-g2.jsonl", ["d"])])
 
 
 class Runner(unittest.TestCase):
@@ -172,13 +194,23 @@ class Reader(unittest.TestCase):
     def test_the_comparison_table(self):
         row = next(line for line in self.text.splitlines() if line.split()[:2] == ["72", "8"])
         cells = row.split()
-        self.assertEqual(cells[5], "80")                 # M128's nearest legal width
-        self.assertAlmostEqual(float(cells[7]), 1.0, 2)  # R = 2 x 33 / 66
+        self.assertEqual(cells[5], "66")                 # Full at N72 itself
+        self.assertEqual(cells[6], "70")                 # Full 8 columns wider, beside
+        self.assertAlmostEqual(float(cells[7]), 1.0, 2)  # R = 2 x 33 / 66, at the same N
+        self.assertEqual(cells[9], "12")                 # the issuer's floor at the depth
+        self.assertNotIn("ISSUE-BOUND", row)
 
     def test_every_flag_is_kept(self):
-        for flag in ("unsupported", "check failed", "throttled", "crashed", "skipped"):
+        for flag in ("omitted", "check failed", "throttled", "crashed", "skipped"):
             self.assertIn(flag, self.text)
         self.assertIn("g5.tile.16k.s2: INVALID", self.text)
+
+    def test_the_readers_flags(self):
+        lines = {line.split(":")[0]: line for line in self.text.splitlines() if line.startswith("g")}
+        self.assertIn("READER: issue-bound", lines["g1.m128.ts.n16.d8"])         # 15 < 1.5 x 12
+        self.assertIn("unsaturated: depth 16 is 9% faster", lines["g1.m64.halves.n72.d8"])
+        self.assertIn("unsaturated: still 9% faster than depth 8 at the deepest", lines["g1.m64.halves.n72.d16"])
+        self.assertNotIn("READER", lines["g1.m64.fixed.n8.d8"])
 
 
 if __name__ == "__main__":

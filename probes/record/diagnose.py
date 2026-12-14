@@ -5,18 +5,25 @@ locked SM clock, every case's line kept, and the result read back as tables.
     python -m diagnose --probe-bin sm100a.bin --out DIR --commit C --phase full --checked D  # the cases behind it
     python -m diagnose --read DIR [DIR ...]                                                  # the tables of a result
 
-THE PASS (`check`): every case of the manifest (`<probe> --cases`), group by group, once each with its work cut short and its
-checks whole (`--quick`): `DIR/check-g<group>.jsonl`. THE RUN (`full`): the core cases of every group first, then the sweeps,
-then the optional refinements, each (tier, group) one process, `DIR/<tier>-g<group>.jsonl`; a case that killed its process
-in the pass (`--checked`) is not run again, its line saying so. A process that dies or passes its timeout loses only the case
-it was running: its line says how (`crashed`, `timed out`), and the cases after it run in a new process. Past the deadline the
-cases left are written `skipped`. NOTHING IS DROPPED: an unsupported shape, a failed check, a throttled clock, a crash and a
-skip are each a line with its flag. `DIR/diagnostics.json` sums the run up: the card, the commit, the lock, each case's file
+THE PASS (`check`): every case of the manifest (`<probe> --cases`) once with its work cut short and its checks whole
+(`--quick`): first the ISOLATED cases (the manifest's `isolated`: a shape whose acceptance by the hardware is unproven), each in
+a process of its own (`DIR/check-isolated.jsonl`), then the rest group by group (`DIR/check-g<group>.jsonl`). THE RUN (`full`):
+the core cases of every group first, then the sweeps, then the optional refinements, each (tier, group) one process
+(`DIR/<tier>-g<group>.jsonl`), an isolated case in a process of its own; a case that killed its process in the pass
+(`--checked`) is not run again, its line saying so. A process that dies or passes its timeout loses only the case it was
+running: its line says how (`crashed`, `timed out`), and the cases after it run in a new process. Past the deadline the cases
+left are written `skipped`. NOTHING IS DROPPED: an omitted item, a failed check, a throttled clock, a crash and a skip are
+each a line with its flag. `DIR/diagnostics.json` sums the run up: the card, the commit, the lock, each case's file
 and state, and the flagged cases. The run always exits 0 once the manifest is read, so the device actions behind it on the
 box (the card's locks) still run; 2 where there is no manifest.
 
-THE TABLES (`--read`): group 1's cycles a step by width, depth and placement with R = 2 c(halves) / c(full) and the samples'
-spread; then every other case's series (its median, spread and unit), its validity and checks, and its flags."""
+THE TABLES (`--read`): group 1's cycles a step by width, depth and placement with R = 2 c(halves) / c(full) at the same N and
+the samples' spread, Full 8 columns wider beside it, and the issuer's floor X (the M64 N8 steps' cycles a step at the depth: the
+issue's own cost), a thread's issue and then the warp's; then every case's series (its median, spread and unit), its validity,
+checks and flags, and THE READER'S FLAGS: `issue-bound` (a step's cycles below 1.5 X; R where 2 X / c(full) passes 0.8: the
+ratio is the issuer's, not the tensor pipe's), `unsaturated` (a deeper commit group of the same shape at least 5% faster per
+step, or the deepest still 5% faster than the one before it) and group 5's clock (L2 and HBM work counted in SM cycles at the
+lock)."""
 from __future__ import annotations
 
 import argparse
@@ -97,19 +104,34 @@ def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bo
 
 
 def ordered(cases: list[dict], phase: str) -> list[tuple[str, list[dict]]]:
-    """The session's files and their cases in order: the pass by group; the run by tier, then group."""
+    """The session's files and their cases in order: the pass's isolated cases first, then the pass by group; the run by tier,
+    then group."""
     groups = sorted({c["group"] for c in cases})
     if phase == "check":
-        return [(f"check-g{g}.jsonl", [c for c in cases if c["group"] == g]) for g in groups]
+        alone = [c for c in cases if c.get("isolated")]
+        return ([("check-isolated.jsonl", alone)] if alone else []) + [
+            (f"check-g{g}.jsonl", [c for c in cases if c["group"] == g and not c.get("isolated")]) for g in groups]
     return [(f"{t}-g{g}.jsonl", [c for c in cases if c["group"] == g and c["tier"] == t]) for t in TIERS for g in groups
             if any(c["group"] == g and c["tier"] == t for c in cases)]
+
+
+def processes(cases: list[dict]) -> list[list[dict]]:
+    """A file's cases in the processes that run them, in order: an isolated case alone, the cases between them together."""
+    out, run = [], []
+    for c in cases:
+        if c.get("isolated"):
+            out += ([run] if run else []) + [[c]]
+            run = []
+        else:
+            run.append(c)
+    return out + ([run] if run else [])
 
 
 def crashed_in(checked: Path | None) -> dict[str, str]:
     """The cases the correctness pass lost to a crash or a timeout, with how."""
     out = {}
     if checked:
-        for p in sorted(checked.glob("check-g*.jsonl")):
+        for p in sorted(checked.glob("check-*.jsonl")):
             for x in lines(p):
                 for f in x.get("flags", []):
                     if f.startswith(("crashed", "timed out")):
@@ -160,7 +182,8 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
                         if c["case"] in gone:
                             f.write(json.dumps(lost(c, f"not run: the correctness pass lost it ({gone[c['case']]})", False)) + "\n")
                 cases = [c for c in cases if c["case"] not in gone]
-            run_cases(probe, path, cases, commit, phase == "check", deadline, log)
+            for chunk in processes(cases):
+                run_cases(probe, path, chunk, commit, phase == "check", deadline, log)
     except Exception as e:  # the cases written stand; the box's next actions still run
         log(f"diagnose: the runner stopped: {e!r}")
     (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit), indent=1) + "\n")
@@ -186,6 +209,84 @@ def _fmt(v, digits: int = 4) -> str:
     return "-" if v is None else f"{v:.{digits}g}"
 
 
+#: THE READER'S THRESHOLDS: a step's cycles below ISSUE_NEAR x the issuer's floor are the issuer's; R whose floor share
+#: (2 X / c(full)) passes R_ISSUE is the issuer's; a deeper commit group faster by UNSATURATED is a depth that did not saturate
+ISSUE_NEAR, R_ISSUE, UNSATURATED = 1.5, 0.8, 0.05
+
+
+def _cycles(x: dict | None) -> list:
+    return ((x or {}).get("series", {}).get("cycles_per_step") or {}).get("samples", [])
+
+
+def _depthless(case: str) -> tuple[str, int] | None:
+    """A sequence case's identifier without its depth (`g1.m64.fixed.n72.d8` -> (`g1.m64.fixed.n72`, 8))."""
+    head, _, tail = case.rpartition(".d")
+    return (head, int(tail)) if head and tail.isdigit() else None
+
+
+def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
+    """THE READER'S FLAGS of every case: issue-bound (near its issue's floor at its depth), unsaturated (a deeper commit group
+    of the same shape faster a step, or the deepest still falling), group 5's clock."""
+    out: dict[str, list[str]] = {k: [] for k in by}
+    floors = {}
+    for issue, prefix in (("thread", "g1.m64.fixed.n8.d"), ("warp", "g1.warp.m64.fixed.n8.d")):
+        for k, x in by.items():
+            if k.startswith(prefix) and _median(_cycles(x)):
+                floors[(issue, int(k[len(prefix):]))] = _median(_cycles(x))
+    shapes: dict[str, dict[int, float]] = {}
+    for k, x in by.items():
+        c = _median(_cycles(x))
+        dl = _depthless(k)
+        if c is None or dl is None:
+            continue
+        shapes.setdefault(dl[0], {})[dl[1]] = c
+        floor = floors.get(("warp" if k.startswith("g1.warp.") else "thread", dl[1]))
+        if floor and ".n8." not in k and c < ISSUE_NEAR * floor:
+            out[k].append(f"issue-bound: {c:.4g} cycles a step, below {ISSUE_NEAR} x the issuer's floor {floor:.4g} at depth {dl[1]}")
+    for head, by_depth in shapes.items():
+        depths = sorted(by_depth)
+        for i, d in enumerate(depths):
+            deeper = [e for e in depths[i + 1:] if by_depth[e] < (1 - UNSATURATED) * by_depth[d]]
+            if deeper:
+                e = deeper[0]
+                out[f"{head}.d{d}"].append(f"unsaturated: depth {e} is {100 * (1 - by_depth[e] / by_depth[d]):.0f}% faster a step")
+        if len(depths) > 1 and by_depth[depths[-1]] < (1 - UNSATURATED) * by_depth[depths[-2]]:
+            out[f"{head}.d{depths[-1]}"].append(f"unsaturated: still {100 * (1 - by_depth[depths[-1]] / by_depth[depths[-2]]):.0f}% "
+                                                f"faster than depth {depths[-2]} at the deepest: saturation not shown")
+    for k, x in by.items():
+        if x.get("group") == 5 and x.get("series"):
+            out[k].append(f"clock: {(x.get('params') or {}).get('source', 'L2/HBM')}-served work counted in SM cycles at the lock "
+                          f"({(x.get('clock') or {}).get('locked_mhz')} MHz): moves with the SM clock as the L2's and HBM's do not")
+    return out
+
+
+def _table(by: dict[str, dict], prefix: str, issue: str) -> list[str]:
+    """Group 1's comparison of one issue (`prefix` its cases' head): per N and depth the placements, Full at the same N and 8
+    columns wider, R at the same N and its spread, the issuer's floor X and its share of R (2 X / c(full))."""
+    out = [f"{'N':>4} {'depth':>5} {'fixed':>9} {'columns':>9} {'halves':>9} {'full':>9} {'full N+8':>9} {'R':>6} {'R spread':>8} "
+           f"{'X':>7} {'2X/full':>7} {'clock MHz':>9}"]
+    rows = sorted({(x["params"].get("n"), x["params"].get("depth")) for k, x in by.items()
+                   if k.startswith(prefix + "m64.") and x.get("params", {}).get("n") not in (None, 8)})
+    for n, depth in rows:
+        def c(mode: str, m: int = 64, width: int = n):
+            x = by.get(f"{prefix}m{m}.{mode}.n{width}.d{depth}")
+            return _cycles(x), x
+        fixed, _ = c("fixed")
+        cols, _ = c("columns")
+        halves, hx = c("halves")
+        full, _ = c("full", 128)
+        wider, _ = c("full", 128, n + 8)
+        floor = _median(_cycles(by.get(f"{prefix}m64.fixed.n8.d{depth}")))
+        r = [2 * h / f for h, f in zip(halves, full) if isinstance(h, (int, float)) and isinstance(f, (int, float)) and f]
+        share = 2 * floor / _median(full) if floor and _median(full) else None
+        clock = (hx or {}).get("clock", {}).get("card_mhz")
+        out.append(f"{n:>4} {depth:>5} {_fmt(_median(fixed)):>9} {_fmt(_median(cols)):>9} {_fmt(_median(halves)):>9} "
+                   f"{_fmt(_median(full)):>9} {_fmt(_median(wider)):>9} {_fmt(_median(r), 3):>6} {_fmt(_spread(r), 2):>8} "
+                   f"{_fmt(floor):>7} {_fmt(share, 2):>7} {_fmt(clock, 5):>9}"
+                   + (f"  R ISSUE-BOUND ({issue}'s floor share {share:.2f} > {R_ISSUE})" if share and share > R_ISSUE else ""))
+    return out
+
+
 def read(dirs: list[Path]) -> str:
     """THE TABLES of the directories' case lines (the full run's over the pass's where a case has both)."""
     by: dict[str, dict] = {}
@@ -195,31 +296,21 @@ def read(dirs: list[Path]) -> str:
                 if x["case"] in by and not by[x["case"]].get("quick") and x.get("quick"):
                     continue
                 by[x["case"]] = x
-    out = ["GROUP 1: cycles a step (median of the samples, spread = (max - min) / median); R = 2 c(halves) / c(full)", ""]
-    out.append(f"{'N':>4} {'depth':>5} {'fixed':>9} {'columns':>9} {'halves':>9} {'full N':>7} {'full':>9} {'R':>6} {'R spread':>8} {'clock MHz':>9}")
-    rows = sorted({(x["params"].get("n"), x["params"].get("depth")) for x in by.values()
-                   if x["case"].startswith("g1.m64.") and "n" in x.get("params", {})})
-    for n, depth in rows:
-        def c(mode: str, m: int = 64, width: int = n):
-            x = by.get(f"g1.m{m}.{mode}.n{width}.d{depth}")
-            return (x or {}).get("series", {}).get("cycles_per_step", {}).get("samples", []), x
-        full_n = n if n % 16 == 0 else n + 8
-        fixed, _ = c("fixed")
-        cols, _ = c("columns")
-        halves, hx = c("halves")
-        full, _ = c("full", 128, full_n)
-        r = [2 * h / f for h, f in zip(halves, full) if isinstance(h, (int, float)) and isinstance(f, (int, float)) and f]
-        clock = (hx or {}).get("clock", {}).get("card_mhz")
-        out.append(f"{n:>4} {depth:>5} {_fmt(_median(fixed)):>9} {_fmt(_median(cols)):>9} {_fmt(_median(halves)):>9} {full_n:>7} "
-                   f"{_fmt(_median(full)):>9} {_fmt(_median(r), 3):>6} {_fmt(_spread(r), 2):>8} {_fmt(clock, 5):>9}")
-    out += ["", "EVERY CASE: series median (spread) unit; valid; checks; flags", ""]
+    out = ["GROUP 1: cycles a step (median of the samples, spread = (max - min) / median); R = 2 c(halves) / c(full), both at N;",
+           "X the issuer's floor (M64 N8 at the depth); 2X/full its share of R", "", "ONE THREAD'S ISSUE"]
+    out += _table(by, "g1.", "a thread")
+    if any(k.startswith("g1.warp.") for k in by):
+        out += ["", "THE WARP'S ISSUE (warp 0 whole, elect.sync once)"] + _table(by, "g1.warp.", "the warp")
+    reader = flags_of(by)
+    out += ["", "EVERY CASE: series median (spread) unit; valid; checks; flags; READER: the reader's flags", ""]
     for name in sorted(by, key=lambda k: (by[k].get("group", 9), k)):
         x = by[name]
         series = "; ".join(f"{k} {_fmt(_median(s.get('samples', [])))} ({_fmt(_spread(s.get('samples', [])), 2)}) {s.get('unit', '')}"
                            for k, s in x.get("series", {}).items())
         out.append(f"{name}: {'valid' if x.get('valid') else 'INVALID'}{' (quick)' if x.get('quick') else ''}"
                    f"{'; ' + series if series else ''}{'; checks: ' + ' | '.join(x.get('checks', [])) if x.get('checks') else ''}"
-                   f"{'; FLAGS: ' + ' | '.join(x.get('flags', [])) if x.get('flags') else ''}")
+                   f"{'; FLAGS: ' + ' | '.join(x.get('flags', [])) if x.get('flags') else ''}"
+                   f"{'; READER: ' + ' | '.join(reader[name]) if reader.get(name) else ''}")
     return "\n".join(out)
 
 
