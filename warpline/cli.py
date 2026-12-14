@@ -51,7 +51,7 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   READ FOR A PERSON (`card.py`): its identity and facts, then each priced row with its points, each cost and each measure under
   its key as code and docs cite it, with its value, its unit and the meaning the facts' schema states, nothing derived; with
   KEYs, those entries alone, a key the card does not hold refused with the nearest keys (exit 2). `--card` is a shipped card's
-  name, a card's facts file or a rates table; absent, the one shipped card.
+  name, a card's facts file or a rates table; absent, the one shipped card that holds rates.
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
 manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_PLACE`, `--profile` to a function `(profile
@@ -616,9 +616,9 @@ def write_card(a) -> int:
     try:
         given = a.card
         if given is None:
-            shipped = list(facts.cards())
+            shipped = list(facts.rated_cards())
             if len(shipped) != 1:
-                raise card_mod.CardError(f"name the card (--card): warpline ships {', '.join(shipped) or 'none'}")
+                raise card_mod.CardError(f"name the card (--card): warpline ships rates for {', '.join(shipped) or 'none'}")
             given = shipped[0]
         text = card_mod.render(given, a.format, a.section, a.key)
         if a.out:
@@ -784,7 +784,7 @@ def register(sub) -> None:
                          "card does not hold is refused, naming the nearest keys")
     cd.add_argument("--card", metavar="NAME|FILE",
                     help="a shipped card's name or its device's, a card's facts file (`warpline-facts/1`) or a rates table "
-                         f"(default: the one shipped card; shipped: {', '.join(facts.cards()) or 'none'})")
+                         f"(default: the one shipped card that holds rates; shipped: {', '.join(facts.cards()) or 'none'})")
     cd.add_argument("--format", default="text", choices=card_mod.FORMATS, help="text (default) or markdown")
     cd.add_argument("--section", default="all", choices=(*card_mod.SECTIONS, "all"),
                     help="the facts and this section's entries (default all)")

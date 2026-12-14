@@ -87,7 +87,7 @@ def cells(line: str) -> int:
 
 class EveryKey(unittest.TestCase):
     def test_every_key_of_the_file_is_printed_once_in_each_format(self):
-        keys = file_keys(facts.cards()[SHIPPED])
+        keys = file_keys(facts.rated_cards()[SHIPPED])
         self.assertEqual(len(keys), len(set(keys)))
         for form, read in (("text", text_keys), ("markdown", markdown_keys)):
             code, out, err = run("--card", SHIPPED, "--format", form)
@@ -97,7 +97,7 @@ class EveryKey(unittest.TestCase):
             self.assertEqual(len(printed), len(set(printed)), form)
 
     def test_the_default_card_is_the_one_shipped(self):
-        self.assertEqual(list(facts.cards()), [SHIPPED])
+        self.assertEqual(list(facts.rated_cards()), [SHIPPED])
         self.assertEqual(run()[1], run("--card", SHIPPED)[1])
         self.assertEqual(run()[1], run("--card", "NVIDIA H100 80GB HBM3")[1])
 
@@ -117,7 +117,7 @@ class EveryKey(unittest.TestCase):
 
 class Filters(unittest.TestCase):
     def test_a_section_prints_the_facts_and_its_entries_alone(self):
-        everything = set(file_keys(facts.cards()[SHIPPED]))
+        everything = set(file_keys(facts.rated_cards()[SHIPPED]))
         printed = {s: set(text_keys(run("--section", s)[1])) for s in card_mod.SECTIONS}
         self.assertEqual(set().union(*printed.values()), everything)
         for s, keys in printed.items():
@@ -164,7 +164,7 @@ class Markdown(unittest.TestCase):
     def test_the_same_file_prints_the_same_bytes_sorted_and_untimed(self):
         first, second = run("--format", "markdown")[1], run("--format", "markdown")[1]
         self.assertEqual(first, second)
-        self.assertNotRegex(first.replace(json.loads(facts.cards()[SHIPPED].read_text())["rates"]["about"], ""),
+        self.assertNotRegex(first.replace(json.loads(facts.rated_cards()[SHIPPED].read_text())["rates"]["about"], ""),
                             r"\b20\d\d-?\d\d-?\d\d")                        # no date but the file's own
         keys = markdown_keys(first)
         groups = [k.split(" ")[0].split("@")[0] for k in keys if k not in ("sm_count", "l2_bytes")]
@@ -177,13 +177,13 @@ class Markdown(unittest.TestCase):
 class Pages(unittest.TestCase):
     def test_every_shipped_card_has_its_page_and_it_is_what_the_verb_writes(self):
         pages = {p.stem: p for p in PAGES}
-        self.assertEqual(set(pages), set(facts.cards()))
+        self.assertEqual(set(pages), set(facts.rated_cards()))
         for slug, page in pages.items():
-            self.assertEqual(page.read_text(), card_mod.render(str(facts.cards()[slug]), "markdown"), slug)
+            self.assertEqual(page.read_text(), card_mod.render(str(facts.rated_cards()[slug]), "markdown"), slug)
 
     def test_the_pages_freshness_check_refuses_a_changed_card_value(self):
         page = next(p for p in PAGES if p.stem == SHIPPED)
-        doc = json.loads(facts.cards()[SHIPPED].read_text())
+        doc = json.loads(facts.rated_cards()[SHIPPED].read_text())
         with tempfile.TemporaryDirectory() as tmp:
             for name, change in (("same", None), ("changed", 3.96)):
                 if change is not None:

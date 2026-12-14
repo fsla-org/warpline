@@ -686,6 +686,11 @@ def cards() -> dict[str, Path]:
     return {p.stem: p for p in sorted(CARDS_DIR.glob("*.json"))}
 
 
+def rated_cards() -> dict[str, Path]:
+    """The shipped cards whose files hold measured rates (a card's file written by hand holds none until its recording)."""
+    return {n: p for n, p in cards().items() if "rates" in json.loads(p.read_text())}
+
+
 def card(name: str) -> Card:
     """A shipped card by its name or its device's (`NVIDIA H100 80GB HBM3`)."""
     known = cards()
