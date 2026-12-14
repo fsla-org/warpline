@@ -67,8 +67,8 @@ constexpr Answer kSm100a[] = {
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
     {"tmem.access", tmem_access(Tmem::store), tmem_access(Tmem::load)},
-    {"bulk.rows", not_measurable("no primitive measures the copy engine's four-row copies yet (tile::gather4 into shared memory, "
-                                 "tile::scatter4 out of it: a tensor map of a table far past the L2, rows at hashed rows)")},
+    {"bulk.rows", bulk_gather4(16), bulk_gather4(32), bulk_gather4(64), bulk_gather4(128), bulk_scatter4(16), bulk_scatter4(32),
+     bulk_scatter4(64), bulk_scatter4(128)},
     {"handoff", handoffs()},
 };
 
