@@ -278,7 +278,7 @@ def _model_findings(kernel: Kernel, rules: dict[str, Rule]) -> dict[str, RuleFin
     out = {}
     for rule in rules.values():
         found = sited(kernel, rule.check(kernel))
-        out[rule.name] = RuleFindings(sum(f.count for f in found), tuple(found), rule.refusal, rule.fix, bound=rule.bound)
+        out[rule.name] = RuleFindings(sum(f.count for f in found), tuple(found), rule.refusal, rule.fix, bound=rule.is_bound(kernel))
     return out
 
 

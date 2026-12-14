@@ -24,6 +24,25 @@ class Window(unittest.TestCase):
                                                              ("0x0d20", "examples/checker/loops/window_in_loop.cu:14")])
         self.assertIn("S2R R117, SR_SWINHI at 0x0d20 in the loop headed at 0x0cb0", sites[1].what)
 
+    def test_a_count_on_sm_90a_refused_undeclared(self):
+        from warpline import declare
+        found = declare.compare(self.manifest("window_in_loop"), [])
+        self.assertEqual([r.rule for r in found.refusals if r.rule == "shared_window_in_loop"], ["shared_window_in_loop"])
+        self.assertFalse(any("shared_window_in_loop" in f for f in found.figures))
+
+    def test_a_figure_on_sm_100a_reported_and_never_refused_undeclared(self):
+        from warpline import declare
+        sites = place("shared_window_in_loop", "window_in_loop_sm100a").rules["shared_window_in_loop"].sites
+        self.assertEqual(sum(s.count for s in sites), 2)
+        found = declare.compare(self.manifest("window_in_loop_sm100a"), [])
+        self.assertFalse([r for r in found.refusals if r.rule == "shared_window_in_loop"])
+        self.assertTrue(any("shared_window_in_loop: 2 (no bound declared)" in f for f in found.figures))
+
+    @staticmethod
+    def manifest(fixture):
+        (k,) = runner.kernels_of_files(str(RULES / "shared_window_in_loop" / fixture / "kernel")).values()
+        return collection.collect([k], R)
+
 
 class BranchAround(unittest.TestCase):
     def test_the_branch_names_its_region_and_its_access(self):

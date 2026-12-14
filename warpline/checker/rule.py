@@ -4,7 +4,7 @@ refusal's message and its fix, and at least two fixtures (one where it fires, on
 `rules/` that defines `RULE`; the registry (`rules/__init__.py`) finds it.
 A rule reads the model (`model.Kernel`) and never text. A BOUND rule (`bound=True`) reports a figure (bytes a step,
 instructions a step): a project's declaration is its bound, and with none declared the figure is reported (`manifest.figures`)
-and never refused. A PROFILE rule (`ProfileRule`) reads a profile (`ncu.Profile`)
+and never refused. A rule with `figure_on` is a bound rule on those architectures only. A PROFILE rule (`ProfileRule`) reads a profile (`ncu.Profile`)
 instead, has fixtures of the profiler's exports, and writes into a run manifest (`manifest.run_rules`), never the static one."""
 from __future__ import annotations
 
@@ -35,12 +35,20 @@ class Rule:
     fix: str
     fixtures: tuple[Fixture, ...]
     bound: bool = False
+    #: the architectures (`sm_100`, as `Kernel.architecture` names them) whose kernels hold this count-rule's count as a FIGURE,
+    #: as a bound rule's, and refuse it only above a declared bound; on any other architecture it is a count. The binary's
+    #: architecture chooses, never a kernel's name.
+    figure_on: tuple[str, ...] = ()
 
     def __post_init__(self):
         counts = {f.count for f in self.fixtures}
         if len(self.fixtures) < 2 or not any(counts) or (len(counts) < 2 if self.bound else all(counts)):
             raise ValueError(f"rule {self.name}: needs at least two fixtures, one where it fires and one where it does not "
                              f"(a bound rule that measures every kernel: two fixtures of different figures)")
+
+    def is_bound(self, kernel: Kernel) -> bool:
+        """Whether the rule's count on this kernel is a figure (`bound`, or the kernel's architecture is in `figure_on`)."""
+        return self.bound or (kernel.architecture in self.figure_on)
 
     def count(self, kernel: Kernel) -> int:
         """The rule's findings on a kernel, summed."""

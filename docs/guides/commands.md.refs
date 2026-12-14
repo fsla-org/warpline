@@ -5,7 +5,7 @@
 {"pinned_at": "b5fdddb52c51", "reviewed": true, "sha256": "da8421635287c794", "target": "docs/guides/run-layer.md#one-kernels-sass-warpline-lines-with-no-profile"}
 {"pinned_at": "b5fdddb52c51", "reviewed": true, "sha256": "9598063670fcfc89", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
-{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "3b9f42e00dcd41f8", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
+{"pinned_at": "bc90a2aa7a70", "reviewed": true, "sha256": "33c21cb11672b122", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
 {"pinned_at": "77b280980a62", "reviewed": true, "sha256": "4c1fd4a2f2cf19ea", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
 {"pinned_at": "4f4649db774f", "reviewed": true, "sha256": "605313de451965a3", "target": "docs/specs/floor/floor.md#a-kernels-time"}
 {"pinned_at": "ffb5a96dc172", "reviewed": true, "sha256": "70454d82a8c77c1f", "target": "docs/specs/floor/floor.md#the-runs-floor"}

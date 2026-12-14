@@ -10,7 +10,13 @@ a value whose source it can read again rather than keep it). Each read is a find
 
 Not counted: a read in a barrier's retry loop (a loop that holds the barrier's try-wait and nothing but its retry and the
 barrier address's forming: `Loop.spin`, or that with the window's reads and the moves and `LEA`s that form the address), in a
-block a converged warp never runs (`Block.cold`), and under `@!PT` (dead code)."""
+block a converged warp never runs (`Block.cold`), and under `@!PT` (dead code).
+
+A COUNT on `sm_90a`, a FIGURE on `sm_100a` (`figure_on`: the binary's architecture chooses). On Hopper the toolkit holds the window
+and the rule's evidence is a measured trip (289 -> 276 us), so a re-form is refused. On Blackwell the re-form is the toolkit's
+normal output (a barrier's or a tile's 32-bit shared address, `SR_CgaCtaId` and a `LEA`, in 131 of 443 probe kernels) and its cost
+is unmeasured, so it is reported and refused only above a declared bound. A measurement of the re-form's cost on a B200 reopens
+this."""
 from __future__ import annotations
 
 from ..model import Instruction, Kernel, Loop
@@ -64,5 +70,7 @@ RULE = Rule(
             "subtraction): a special register read and its address arithmetic a trip, for a value constant for the CTA",
     fix="hold the 32-bit shared address (`__cvta_generic_to_shared` once, before the loop) or the window's base in a register, "
         "and form each trip's address from it; where holding it would spill, declare the site at its line with that reason",
-    fixtures=(Fixture("window_in_loop", 2), Fixture("window_hoisted", 0), Fixture("retry", 0), Fixture("cold", 0)),
+    fixtures=(Fixture("window_in_loop", 2), Fixture("window_in_loop_sm100a", 2), Fixture("window_hoisted", 0), Fixture("retry", 0),
+              Fixture("cold", 0)),
+    figure_on=("sm_100",),
 )

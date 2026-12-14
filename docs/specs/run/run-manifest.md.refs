@@ -4,7 +4,7 @@
 {"pinned_at": "bbd89b3c879f", "reviewed": true, "sha256": "d834794d7be7e2e7", "target": "docs/guides/run-layer.md#a-session"}
 {"pinned_at": "b5fdddb52c51", "reviewed": true, "sha256": "9598063670fcfc89", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
-{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "3b9f42e00dcd41f8", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
+{"pinned_at": "bc90a2aa7a70", "reviewed": true, "sha256": "33c21cb11672b122", "target": "docs/specs/checker/manifest.md#the-checkers-in-the-declarations"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/profile.md"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "7a9f64a2ce1a1087", "target": "docs/specs/checker/profile.md#the-exports-ncupy"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}

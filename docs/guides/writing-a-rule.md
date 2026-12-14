@@ -73,7 +73,8 @@ A rule's fixtures under `tests/checker/fixtures/rules/` are async kernels; the s
 Static rules over the model, one module each, each with fixtures where it fires and where it must not. Two kinds: a COUNT
 rule (undeclared means zero, as in the table above) and a BOUND rule (`Rule(bound=True)`), whose count is a figure the rule
 reports (bytes, instructions): with no declaration the figure is printed (`figures of a bound rule, with no bound
-declared`) and never refused; a declaration's `allow` is the project's bound, and a figure above it is refused.
+declared`) and never refused; a declaration's `allow` is the project's bound, and a figure above it is refused. A count rule may be a figure on some architectures only
+(`Rule(figure_on=("sm_100",))`, named as `Kernel.architecture` names them: the binary's architecture chooses, never a kernel's name).
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
@@ -256,13 +257,13 @@ under `@!PT` is not counted. Each finding is sited at its instruction's address,
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
-| `shared_window_in_loop` | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA. A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted | 1 a read | `window_in_loop` 2; quiet: `window_hoisted`, `retry`, `cold` |
+| `shared_window_in_loop` (a figure on `sm_100a`) | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA. A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted. A count on `sm_90a`, where the toolkit holds the window and a re-form is the measured cost (a trip 289 to 276 us); a figure on `sm_100a`, where the re-form is the toolkit's normal output (161 reads in 131 of the 443 probe kernels) and its cost is unmeasured: reported, refused only above a declared bound. A measurement of the re-form's cost on a B200 reopens that | 1 a read | `window_in_loop` 2, `window_in_loop_sm100a` 2; quiet: `window_hoisted`, `retry`, `cold` |
 | `branch_around_access` | a forward conditional branch inside a loop whose skipped instructions are exactly one store, reduction or atomic that writes no register (`STS`, `STG`, `ST`, `RED`, `REDG`, an atomic into `RZ`), `NOP`s aside; the finding names the convergence region (`BSSY` ... `BSYNC`) around it where there is one. A branch every thread takes alike is counted: it still costs the branch | 1 a guarded access, sited at the branch | `red_predicated` 1, `red_predicated_sm100a` 1; quiet: `store_predicated` |
 | `constant_reload_in_loop` (bound) | a load of the kernel-parameter bank at a fixed offset (`LDC`, `LDCU`, `ULDC` of `c[0x0][imm]`) inside a loop: a parameter loaded again each trip. A figure, because the toolkit does it on purpose to free a register; an operand that names the bank (`c[0x0][0x0]` in an `IMAD`) is no load | loads, a finding each | `param_reload` 1; `param_held` 0 |
 
 The fixtures are the toolkit's own output (13.5, `sm_90a`, with line information): `examples/checker/loops/<kernel>.cu`, laid out
-under `tests/checker/fixtures/rules/<rule>/<kernel>/` by `//tests/checker/fixtures:built`, the predicated reduction also built for
-`sm_100a` (`red_predicated_sm100a`); `shared_window_in_loop`'s `retry` and `cold` are saved listings (a window read in a try-wait's
+under `tests/checker/fixtures/rules/<rule>/<kernel>/` by `//tests/checker/fixtures:built`, the predicated reduction and the window's reads also built for
+`sm_100a` (`red_predicated_sm100a`, `window_in_loop_sm100a`); `shared_window_in_loop`'s `retry` and `cold` are saved listings (a window read in a try-wait's
 retry, and one in a `BRA.DIV` fallback beside one under `@!PT`). `tests/checker/test_loop_rules.py` holds what each finding names
 at its line and the loops' `branches` figure.
 

@@ -5,7 +5,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/writing-a-rule.md"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "943aa2752ffa849c", "target": "docs/guides/writing-a-rule.md#loop_held"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "60507140fdb708bd", "target": "docs/guides/writing-a-rule.md#region_marks"}
-{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "a39a549cd9c52f3e", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
+{"pinned_at": "bc90a2aa7a70", "reviewed": true, "sha256": "ffc0bb6dc7874957", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "ed5ef03daa428996", "target": "docs/specs/checker/manifest.md#as-build-actions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/model.md"}

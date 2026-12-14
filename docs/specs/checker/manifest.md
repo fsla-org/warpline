@@ -245,6 +245,9 @@ refused when its count is above the first declaration (file order) whose regex m
 the rule's `default`. A declaration may tighten as well as allow: `allow: 0` on a rule a notice row accepts by default refuses the
 notice; `allow: 2` on a refused one accepts two.
 
+A rule may be a count on one architecture and a figure on another (`Rule.figure_on`: `shared_window_in_loop` is a count on `sm_90a` and a
+figure on `sm_100a`): the place's rule is a bound rule when the binary's architecture is one of them, never by a kernel's name.
+
 ### Coverage
 
 `"coverage": true` at the top of the declarations (absent or false: off, so a project's existing declarations never break) asks
