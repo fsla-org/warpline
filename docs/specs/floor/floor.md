@@ -812,8 +812,9 @@ SAMPLE AND STORE (`stored`: `b200_<mhz>.sample` and `b200_<mhz>.store`, the lock
 ([the session](../probes/diagnostics.md#the-session)); the card is written from the locks that are stored, each lock's own
 run of the session (`--from <records>/warpline/probes/record/b200_[0-9]*/*/b200_[0-9]*`: the locks alone, the diagnostics'
 `b200_check` and `b200_diagnostics` beside them are no lock's, and a directory holding no table is refused by name), and
-cites each sample; `//probes/record:b200_tensor` is the tensor fact alone at the 1950 MHz lock, its own sample and store, given
-beside the locks (`--from ... <records>/warpline/probes/record/b200_tensor/*/b200_tensor`), the card's tensor rows its own. And EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
+cites each sample; `//probes/record:b200_tensor` is the facts `tcgen05.cuh` measures (`tensor`, `tmem.access`) alone at the 1950 MHz
+lock, its own sample and store, given beside the locks (`--from ... <records>/warpline/probes/record/b200_tensor/*/b200_tensor`),
+the card's rows of those facts its own. And EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
 clock moves its rate in its native unit (its `situated_by` names `clock`: [the rates](../facts/hardware-facts.md#the-rates)):
 HBM's and the L2's do, the SM's own streams do not (within 1% across the H100's 8 locks). Its 1950 MHz lock runs every fact; each
 lock below it runs the clocked facts alone, the clocked streams' and the clocked costs' and measures' (`global.reduce`,

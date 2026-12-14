@@ -322,17 +322,21 @@ probe_recordings(
     visibility = ["//:__subpackages__"],
 )
 
-#: THE B200's TENSOR FACT ALONE at its every-fact lock (`facts`: the probe's `--facts=tensor`), 1950 MHz, on the B200 session's box
-#: (affinity `b200`), its own sample and store (`b200_tensor.sample`, `b200_tensor.store`, the table at the label
-#: `@warpline//probes/record:b200_tensor`): the card's writer takes the tensor fact from it and every other fact from the locks'
-#: tables, each fact held to the files that measure it (`record_card.by_fact`); its worst case its timeout:
+#: THE B200's TENSOR STEP AND TENSOR MEMORY FACTS ALONE at its every-fact lock (`facts`: the probe's `--facts=tensor,tmem.access`, the
+#: two facts `probes/common/tcgen05.cuh` measures), 1950 MHz, on the B200 session's box (affinity `b200`), its own sample and store
+#: (`b200_tensor.sample`, `b200_tensor.store`, the table at the label `@warpline//probes/record:b200_tensor`): the card's writer
+#: takes those facts from it and every other fact from the locks' tables, each fact held to the files that measure it
+#: (`record_card.by_fact`); its worst case its timeout:
 #:     bazel build --gpu_work //probes/record:b200_tensor.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:card -- --from <records>/warpline/probes/record/b200_[0-9]*/*/b200_[0-9]* <records>/warpline/probes/record/b200_tensor/*/b200_tensor
 probe_recording(
     name = "b200_tensor",
     affinity = "b200",
     clock_mhz = 1950,
-    facts = ["tensor"],
+    facts = [
+        "tensor",
+        "tmem.access",
+    ],
     needs = [
         "card_b200",
         "gpu_exclusive",
@@ -344,6 +348,6 @@ probe_recording(
         "gpu",
         "manual",
     ],
-    timeout_s = 420,
+    timeout_s = 600,
     visibility = ["//:__subpackages__"],
 )
