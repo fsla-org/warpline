@@ -200,7 +200,7 @@ prints a card's file for a person ([the cards' page](../specs/facts/hardware-fac
 then each priced row with its points (situation, clock, rate), each cost and each measure, under its KEY as code and docs cite it,
 with its value as the file holds it, its unit and the meaning the facts' schema states (`meaning: none stated` where it states
 none). Nothing is derived: a dependent latency, 1 / a rate, is the reader's to compute. `--card` is a shipped card's name or its
-device's, a card's facts file or a rates table (absent: the one shipped card that holds rates); `--section` keeps the facts and that section's
+device's, a card's facts file or a rates table (absent: the one shipped card that holds rates; with several, refused, naming them); `--section` keeps the facts and that section's
 entries; KEYs keep those entries alone, the way to check a doc's citation by hand, and a key the card does not hold is refused,
 naming the nearest keys (exit 2):
 

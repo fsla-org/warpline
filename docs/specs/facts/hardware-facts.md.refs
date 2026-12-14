@@ -1,11 +1,12 @@
 {"python": "3.14"}
+{"pinned_at": "77b280980a62", "reviewed": true, "sha256": "", "target": "docs/cards/b200.md"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "", "target": "docs/cards/h100-80gb-hbm3.md"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "c86aa97ce5748f1e", "target": "docs/cards/h100-80gb-hbm3.md#hbmread"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "7164d160fd8a7197", "target": "docs/cards/h100-80gb-hbm3.md#issue"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "77b05607f34b1cf2", "target": "docs/cards/h100-80gb-hbm3.md#l2own"}
 {"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "029631049b8a526f", "target": "docs/cards/h100-80gb-hbm3.md#l2shared"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "f9d593dcf291a09a", "target": "docs/cards/h100-80gb-hbm3.md#tensor"}
-{"pinned_at": "a9c4fa63e9e6", "reviewed": true, "sha256": "e497b32437285a66", "target": "docs/guides/commands.md#the-common-card"}
+{"pinned_at": "77b280980a62", "reviewed": true, "sha256": "5b32ce221c32066f", "target": "docs/guides/commands.md#the-common-card"}
 {"pinned_at": "e2927cbae72f", "reviewed": true, "sha256": "002a8c2d8a10c452", "target": "docs/specs/checker/model.md#the-opcode-table"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/floor/floor.md"}

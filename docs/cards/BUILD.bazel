@@ -25,9 +25,29 @@ committed_file(
     visibility = ["//:__subpackages__"],
 )
 
+#: the page the graph writes from the B200's card, and its committed page held to it
+genrule(
+    name = "b200_generated",
+    srcs = ["//warpline/facts/cards:b200.json"],
+    outs = ["b200.generated.md"],
+    cmd = "$(execpath //warpline:cli) card --card $(execpath //warpline/facts/cards:b200.json) --format markdown -o $@",
+    tools = ["//warpline:cli"],
+)
+
+committed_file(
+    name = "b200",
+    committed = "b200.md",
+    generated = ":b200_generated",
+    python = "@warpline_env//:python",
+    visibility = ["//:__subpackages__"],
+)
+
 #: the committed pages, for the test that every shipped card has one and that its freshness check refuses a changed value
 filegroup(
     name = "pages",
-    srcs = ["h100-80gb-hbm3.md"],
+    srcs = [
+        "b200.md",
+        "h100-80gb-hbm3.md",
+    ],
     visibility = ["//tests:__pkg__"],
 )

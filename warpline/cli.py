@@ -51,7 +51,7 @@ refusal, 2 when an input, the declarations, notes, ledger or a manifest file is 
   READ FOR A PERSON (`card.py`): its identity and facts, then each priced row with its points, each cost and each measure under
   its key as code and docs cite it, with its value, its unit and the meaning the facts' schema states, nothing derived; with
   KEYs, those entries alone, a key the card does not hold refused with the nearest keys (exit 2). `--card` is a shipped card's
-  name, a card's facts file or a rates table; absent, the one shipped card that holds rates.
+  name, a card's facts file or a rates table; absent, the one shipped card that holds rates (with several, refused, naming them).
 
 A module gives what it can through its `cli`: `RUN_GIVES`, a flag of `run-manifest` to a function `(paths, place) ->
 manifest.RunPart` (the `SELECTED` input's also takes `launch`, `--launch I`); `RUN_PLACE`, `--profile` to a function `(profile

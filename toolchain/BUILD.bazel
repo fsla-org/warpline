@@ -88,6 +88,8 @@ repo_checks(
         "//:wheel",
         "//docs:docrefs",
         "//docs:rules",
+        "//docs/cards:b200",
+        "//docs/cards:b200_update",
         "//docs/cards:h100-80gb-hbm3",
         "//docs/cards:h100-80gb-hbm3_update",
         "//examples:two_roles",

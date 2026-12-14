@@ -11,7 +11,7 @@
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/checker"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/facts"}
-{"pinned_at": "c59b57a82bdf", "reviewed": true, "sha256": "2a7777cfb018af95", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
+{"pinned_at": "77b280980a62", "reviewed": true, "sha256": "4c1fd4a2f2cf19ea", "target": "docs/specs/facts/hardware-facts.md#the-cards-page"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/floor"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/platform"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "", "target": "docs/specs/record"}

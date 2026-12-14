@@ -102,7 +102,8 @@ No floor test's run is under its floor at the clock it ran at ([the floor's test
 <a id="the-cards-page"></a>
 
 A CARD IS READ FOR A PERSON by `python -m warpline card` ([the command](../../guides/commands.md#the-common-card)), and each shipped
-card's page, [`docs/cards/h100-80gb-hbm3.md`](../../cards/h100-80gb-hbm3.md), is its markdown: the card's identity, each priced
+card's page, `docs/cards/<slug>.md` (the H100's [`h100-80gb-hbm3.md`](../../cards/h100-80gb-hbm3.md), the B200's
+[`b200.md`](../../cards/b200.md)), is its markdown: the card's identity, each priced
 row with its points, each cost and each measure under the KEY code and docs cite (a row's `Rate.label`, a cost's `Cost.label`, a
 measure's `Measure.label`, ` on <N> SMs` where it was measured on fewer SMs than the table's), its value as the file holds it, its
 unit and the meaning this schema states (none where it states none), nothing derived. A doc cites a card's number by its key and a

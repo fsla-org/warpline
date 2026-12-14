@@ -22,10 +22,12 @@ PAGES = [Path(p) for p in os.environ.get("CARD_PAGES", "").split()]
 CHECK = os.environ.get("COMMITTED_FILE_CHECK", "")
 
 
-def run(*argv) -> tuple[int, str, str]:
+def run(*argv, card: str | None = SHIPPED) -> tuple[int, str, str]:
+    """`warpline card` with `argv`, the H100's card named where `argv` names none (`card=None`: no card named)."""
     out, err = io.StringIO(), io.StringIO()
+    named = [] if card is None or "--card" in argv else ["--card", card]
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = command.main(["card", *argv], modules=[cli])
+        code = command.main(["card", *named, *argv], modules=[cli])
     return code, out.getvalue(), err.getvalue()
 
 
@@ -96,10 +98,12 @@ class EveryKey(unittest.TestCase):
             self.assertEqual(sorted(printed), sorted(keys), form)
             self.assertEqual(len(printed), len(set(printed)), form)
 
-    def test_the_default_card_is_the_one_shipped(self):
-        self.assertEqual(list(facts.rated_cards()), [SHIPPED])
-        self.assertEqual(run()[1], run("--card", SHIPPED)[1])
-        self.assertEqual(run()[1], run("--card", "NVIDIA H100 80GB HBM3")[1])
+    def test_with_several_cards_shipped_the_verb_asks_which(self):
+        self.assertEqual(sorted(facts.rated_cards()), ["b200", SHIPPED])
+        code, out, err = run(card=None)
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("name the card (--card): warpline ships rates for b200, h100-80gb-hbm3", err)
+        self.assertEqual(run("--card", SHIPPED)[1], run("--card", "NVIDIA H100 80GB HBM3")[1])
 
     def test_a_value_is_the_files_and_nothing_is_derived(self):
         code, out, _ = run("issue.float", "shared.port cp.async.cg", "issue.placed LDS 1 1 1")
