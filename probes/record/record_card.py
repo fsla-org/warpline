@@ -46,14 +46,17 @@ prices by (`locked_mhz` stays in the recording).
 
 `--out DIR` runs the probe alone into `DIR/rates.json` (what the device action runs: the clock level its action locked,
 `FSLA_GPU_CLOCK_MHZ`, written as the table's `locked_mhz`; below the highest lock `--clocked-only`, the facts the clock moves:
-the clocked streams, costs and measures, `clocked_facts`, a clocked cost or measure a card's points at every lock); `--from DIR...` writes recordings' tables into the checkout's
-card, their probe commit held to the checkout's (`probe_commit`)."""
+the clocked streams, costs and measures, `clocked_facts`, a clocked cost or measure a card's points at every lock; `--facts`,
+named facts alone: a fact recorded again at a lock, beside the lock's every-fact table); `--from DIR...` writes recordings'
+tables into the checkout's card, each fact held to its table's probe commit (`by_fact`: the files that measure it unchanged
+since, `measuring_files`), a fact recorded again at a lock taken from its own table."""
 from __future__ import annotations
 
 import argparse
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -66,6 +69,9 @@ from warpline import facts
 
 #: THE PROBE'S OWN FILES: what measures (the primitives, the descriptors and their build), not this writer
 PROBE_FILES = ("probes/common", "probes/sm100a.cu", "probes/sm90a.cu", "probes/sm80.cu", "probes/BUILD.bazel")
+#: THE PROGRAM'S SHARED FILES: every fact's measurement runs through them beside its own primitives' headers (`measuring_files`):
+#: the program (its main, the facts' order, the table's writer) and the probes' build
+PROGRAM_FILES = ("probes/common/program.cuh", "probes/BUILD.bazel")
 
 
 def probe_commit(checkout: Path) -> str:
@@ -74,6 +80,135 @@ def probe_commit(checkout: Path) -> str:
     dirty = subprocess.run(["git", "-C", str(checkout), "status", "--porcelain", "--", *PROBE_FILES], check=True,
                            capture_output=True, text=True)
     return head.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
+
+
+def _code(text: str) -> str:
+    """C++ source with its comments removed (string literals kept, whatever they hold)."""
+    return re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*|/\*.*?\*/', lambda m: m.group(1) or " ", text, flags=re.S)
+
+
+def answers(text: str) -> dict[str, str]:
+    """THE DESCRIPTOR'S ANSWERS: each fact's entry of its `Answer` table (`constexpr Answer k...[] = {...}`, probes/common/
+    descriptor.cuh), the entry's text with comments removed and its whitespace collapsed (a comment or a line break moves no
+    answer)."""
+    code = _code(text)
+    start = re.search(r"constexpr\s+Answer\s+\w+\[\]\s*=\s*\{", code)
+    if start is None:
+        raise SystemExit("record_card: the descriptor holds no `constexpr Answer k...[] = {...}`")
+    out, depth, entry, quoted, i = {}, 1, None, False, start.end()
+    while depth and i < len(code):
+        c = code[i]
+        if quoted:
+            if c == "\\":
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c == "{":
+            depth += 1
+            if depth == 2:
+                entry = i
+        elif c == "}":
+            if depth == 2 and entry is not None:
+                text_of = " ".join(code[entry:i + 1].split())
+                out[re.match(r'\{\s*"([^"]+)"', text_of).group(1)] = text_of
+            depth -= 1
+        i += 1
+    return out
+
+
+def _includes(checkout: Path, files: list[str]) -> set[str]:
+    """The files and every file they include (`#include "..."`, beside the including file or under `include/`), as
+    checkout-relative paths; a file the checkout lacks is kept, its includes unknown."""
+    seen: set[str] = set()
+    todo = list(files)
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        path = checkout / f
+        if not path.is_file():
+            continue
+        for inc in re.findall(r'^\s*#\s*include\s+"([^"]+)"', path.read_text(), re.M):
+            for base in (Path(f).parent, Path("include")):
+                there = os.path.normpath(base / inc)
+                if (checkout / there).is_file():
+                    todo.append(there)
+                    break
+    return seen
+
+
+def measuring_files(checkout: Path, descriptor: str, fact: str) -> tuple[list[str], str]:
+    """THE FILES THAT MEASURE A FACT (docs/specs/floor/floor.md#the-probes): the headers of `probes/common/` defining the primitives
+    the descriptor answers it by (each `constexpr <type> <primitive>(` its answer calls) and every file they include, and the
+    program's shared files (`PROGRAM_FILES`); and the descriptor's answer for it (`answers`), which the descriptor's other
+    answers, its diagnostics and its comments do not move. Refused where the descriptor answers no such fact or calls a
+    primitive no header defines."""
+    entry = answers((checkout / descriptor).read_text()).get(fact)
+    if entry is None:
+        raise SystemExit(f"record_card: {descriptor} answers no fact {fact}")
+    called = set(re.findall(r"\b([A-Za-z_]\w*)\s*(?:<[^()]*?>)?\s*\(", re.sub(r'"(?:\\.|[^"\\])*"', '""', entry)))
+    headers = sorted((checkout / "probes" / "common").glob("*.cuh"))
+    defined = {}
+    for h in headers:
+        for name in re.findall(r"\bconstexpr\s+[\w:<>]+\s+([A-Za-z_]\w*)\s*\(", _code(h.read_text())):
+            defined.setdefault(name, h.relative_to(checkout).as_posix())
+    missing = sorted(called - defined.keys())
+    if missing:
+        raise SystemExit(f"record_card: {descriptor} answers {fact} by {', '.join(missing)}, which no header of probes/common "
+                         f"defines")
+    return sorted(_includes(checkout, sorted({defined[n] for n in called})) | set(PROGRAM_FILES)), entry
+
+
+def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(checkout), *args], capture_output=True, text=True)
+
+
+def changed_since(checkout: Path, commit: str, files: list[str]) -> list[str]:
+    """The files of `files` the checkout's working tree holds otherwise than `commit` (changed, added, removed, or untracked)."""
+    diff = _git(checkout, "diff", "--name-only", commit, "--", *files)
+    if diff.returncode:
+        raise SystemExit(f"record_card: git diff against {commit} failed: {diff.stderr.strip()}")
+    loose = _git(checkout, "ls-files", "--others", "--exclude-standard", "--", *files)
+    return sorted({*diff.stdout.split(), *loose.stdout.split()})
+
+
+def descriptor_at(checkout: Path, commit: str, descriptor: str) -> str | None:
+    """The descriptor's text at `commit` (None where the commit has none)."""
+    shown = _git(checkout, "show", f"{commit}:{descriptor}")
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def stale(checkout: Path, commit: str, descriptor: str, fact: str, at: dict) -> list[str]:
+    """WHAT MOVED A FACT SINCE ITS TABLE (docs/specs/floor/floor.md#the-probes): the files measuring it (`measuring_files`) that
+    the checkout holds otherwise than the table's probe commit, and its descriptor's answer where that changed; none where the
+    table's probe is the checkout's own (`probe_commit`, a recording just made from it). `at` caches the descriptor's answers by
+    commit and each fact's verdict. A commit recorded with uncommitted changes (`-dirty`) moves every fact; one this checkout
+    does not hold is refused (fetch it)."""
+    if (commit, fact) in at:
+        return list(at[(commit, fact)])
+    if "own" not in at:
+        at["own"] = probe_commit(checkout)
+    if commit == at["own"]:
+        return []
+    if commit.endswith("-dirty"):
+        return [f"its probe {commit} had uncommitted changes, which no checkout holds"]
+    if not descriptor.startswith("probes/") or not (checkout / descriptor).is_file():
+        raise SystemExit(f"record_card: a table of the probe at {commit} names no descriptor of this checkout's probes "
+                         f"({descriptor!r}, its `about`'s first word): its facts' files cannot be told")
+    if commit not in at:
+        if _git(checkout, "cat-file", "-e", f"{commit}^{{commit}}").returncode:
+            raise SystemExit(f"record_card: the probe commit {commit} is not in this checkout's history: fetch it")
+        text = descriptor_at(checkout, commit, descriptor)
+        at[commit] = answers(text) if text is not None else {}
+    files, entry = measuring_files(checkout, descriptor, fact)
+    moved = list(changed_since(checkout, commit, files))
+    if at[commit].get(fact) != entry:
+        moved.append(f"{descriptor} (its answer for {fact})")
+    at[(commit, fact)] = moved
+    return list(moved)
 
 
 def invalid(table: dict) -> list[str]:
@@ -132,6 +267,10 @@ OBSERVATIONS = "warpline-observations/1"
 #: cycle counter UNDERCOUNTING below this fraction of the card's own reported clock (a light load: its clock is the card's,
 #: docs/specs/probes/clocks.md#light-load)
 PLATEAU, THROTTLE, UNDERCOUNT = 0.01, 0.9, 0.8
+#: THE TOLERANCE of the probe's clock against the card's own: a launch's clock (a CTA's `clock64()` over its `globaltimer`)
+#: within this fraction of the SM clock NVML reported during it agrees (docs/specs/probes/clocks.md#light-load); a device
+#: stream's count beyond it takes the card's (docs/specs/probes/clocks.md#device-streams)
+CLOCK_TOLERANCE = 0.05
 
 
 def _device(name: str) -> bool:
@@ -161,8 +300,10 @@ def _plateau_of(points: list[tuple[float, list[float]]], higher: bool) -> bool:
 def _settled(p: dict, device: bool, cost: bool) -> dict | None:
     """A count's point, judged: its runs at the clock they ran at, SETTLED where the cycle counter undercounted (their mean below
     UNDERCOUNT of NVML's: each run of an SM's own stream, or a cost, rescaled to the card's clock and the clock written the card's,
-    the counter's own beside it as `counter_ghz`); its value the best run (a rate's most, a cost's least), the clock of that run,
-    and an SM's rate a cycle there (`per_cycle`). None where it holds no run (its launches stopped before one)."""
+    the counter's own beside it as `counter_ghz`), and A DEVICE STREAM'S where its best run's counter clock disagrees with NVML's
+    beyond CLOCK_TOLERANCE (docs/specs/probes/clocks.md#device-streams: its runs the work a nanosecond, which no clock moves, the
+    point at the card's own clock); its value the best run (a rate's most, a cost's least), the clock of that run, and an SM's
+    rate a cycle there (`per_cycle`). None where it holds no run (its launches stopped before one)."""
     runs, clocks, nvml = list(p.get("runs") or []), list(p.get("run_clocks") or []), p.get("nvml_sm_ghz")
     if not runs:
         return None
@@ -171,6 +312,8 @@ def _settled(p: dict, device: bool, cost: bool) -> dict | None:
     if settled and not device:
         runs = [x * c / nvml if not cost else x * nvml / c for x, c in zip(runs, clocks)]
     best = (min if cost else max)(range(len(runs)), key=lambda i: runs[i])
+    if device and clocks and nvml and abs(clocks[best] / nvml - 1) > CLOCK_TOLERANCE:
+        settled = True
     value = runs[best]
     out["cycles" if cost else "rate"] = value
     if clocks:
@@ -434,6 +577,85 @@ def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_
     return table
 
 
+def fact_of(r: dict) -> str:
+    """The fact a probe's result answers: a row's stream (an issue row's, `issue.*`, `issue`), a cost's or a measure's name."""
+    if "stream" in r:
+        return "issue" if r["stream"].startswith("issue.") else r["stream"]
+    return r.get("cost") or r.get("measure") or ""
+
+
+def _held(t: dict) -> set[str]:
+    """The facts a probe's table holds: its results', the card's and architecture's facts it states, and its `measured`."""
+    return ({fact_of(r) for kind in ("rows", "costs", "measures") for r in t.get(kind) or []}
+            | set(t.get("facts") or {}) | set(t.get("measured") or []))
+
+
+def by_fact(given: list[tuple[Path, dict]], checkout: Path) -> tuple[list[dict], list[str]]:
+    """EACH FACT FROM THE TABLE THAT MEASURED IT AT ITS PROBE (docs/specs/floor/floor.md#the-probes): the probe's tables (`given`,
+    each its directory) as one table a lock, each fact held to the files that measure it (`stale`: unchanged between its table's
+    probe commit and the checkout). SEVERAL TABLES AT ONE LOCK are one: each fact taken from the table whose files hold (a fact
+    recorded again after its files changed, beside the lock's every-fact table), in the order of the table of the most facts,
+    whose header it keeps; a fact two tables at one lock hold at their probes is refused whole (give one). A fact whose files
+    moved since every table of it at its lock is REFUSED, naming them: its results removed (it stays `measured`, so
+    `holds_every_fact` reads the lock as having measured it) and listed. Each lock's table names the commits its facts were
+    measured at other than its header's (`probes`: commit, its facts), which the card cites (`merged`). Returns the locks'
+    tables and the refusals."""
+    order = {f: i for i, f in enumerate(all_facts())}
+    at: dict = {}
+    locks: dict = {}
+    for where, t in given:
+        locks.setdefault(t.get("locked_mhz"), []).append((where, t))
+    out, why = [], []
+    for lock, group in sorted(locks.items(), key=lambda x: x[0] or 0):
+        group.sort(key=lambda x: -len(_held(x[1])))
+        home = group[0][1]
+        named = f"{lock} MHz: " if lock else ""
+        descriptor = (home.get("about") or "").split(":")[0]
+        source: dict[str, dict] = {}
+        for fact in sorted({f for _, t in group for f in _held(t)}, key=lambda f: order.get(f, len(order))):
+            holding, moved = [], []
+            for where, t in group:
+                if fact in _held(t):
+                    commit = (t.get("source") or {}).get("probe", "")
+                    m = stale(checkout, commit, descriptor, fact, at)
+                    (moved if m else holding).append((where, t, commit, m))
+            if len(holding) > 1:
+                raise SystemExit(f"record_card: {named}{fact} is measured at its probe by {', '.join(str(w) for w, *_ in holding)}: "
+                                 f"give one")
+            if holding:
+                source[fact] = holding[0][1]
+                continue
+            why.append(f"{named}{fact}: its files changed since its table's probe {', '.join(sorted({c[:12] for *_, c, _ in moved}))}: "
+                       f"{', '.join(sorted({f for *_, m in moved for f in m}))} (record it again from this checkout)")
+        t = {k: v for k, v in home.items() if k not in ("rows", "costs", "measures", "facts", "measured", "lost", "probes")}
+        for kind in ("rows", "costs", "measures"):
+            if not any(kind in x for _, x in group):
+                continue
+            t[kind], done = [], set()
+            for _, x in group:
+                for r in x.get(kind) or []:
+                    f = fact_of(r)
+                    if f in source and f not in done:
+                        done.add(f)
+                        t[kind] += [q for q in source[f].get(kind) or [] if fact_of(q) == f]
+        t["facts"] = {k: v for _, x in group for k, v in (x.get("facts") or {}).items() if source.get(k) is x}
+        if any("measured" in x for _, x in group):
+            t["measured"] = sorted({f for _, x in group for f in x.get("measured") or []}, key=lambda f: order.get(f, len(order)))
+        lost = [e for _, x in group for e in x.get("lost") or [] if source.get(e["fact"], x) is x]
+        if lost:
+            t["lost"] = lost
+        own = (home.get("source") or {}).get("probe")
+        cited: dict[str, list[str]] = {}
+        for f, x in source.items():
+            c = (x.get("source") or {}).get("probe")
+            if c != own:
+                cited.setdefault(c, []).append(f)
+        if cited:
+            t["probes"] = cited
+        out.append(t)
+    return out, why
+
+
 def lost_name(x: dict) -> str:
     """A lost entry's name: its fact, and the measure of it where one measure was lost (`measure`, its index in the fact's)."""
     return x["fact"] + (f" measure {x['measure']}" if "measure" in x else "")
@@ -582,11 +804,6 @@ def _rows(points: dict[tuple, list[dict]], first: dict[tuple, dict]) -> list[dic
     return rows
 
 
-#: THE TOLERANCE of the probe's clock against the card's own: a launch's clock (a CTA's `clock64()` over its `globaltimer`)
-#: within this fraction of the SM clock NVML reported during it agrees (docs/specs/probes/clocks.md#light-load)
-CLOCK_TOLERANCE = 0.05
-
-
 #: A SATURATED COUNT (docs/specs/probes/clocks.md#saturation): an SM's own stream's count whose rate a cycle sits within this fraction of
 #: its row's plateau, the probes' own `kPlateau` (probes/common/core.cuh)
 SATURATION = 0.01
@@ -710,6 +927,16 @@ def _at_clocks(r: dict, tables: list[dict], value: str) -> dict:
     return out
 
 
+def _cited(tables: list[dict]) -> dict[str, list[str]]:
+    """The commits facts were measured at other than their lock's table's (`by_fact`'s `probes`), each its facts, of every lock."""
+    out: dict[str, list[str]] = {}
+    for t in tables:
+        for c, fs in (t.get("probes") or {}).items():
+            out.setdefault(c, [])
+            out[c] += [f for f in fs if f not in out[c]]
+    return out
+
+
 def merged(tables: list[dict], recording: str | None = None) -> dict:
     """THE CLOCK'S POINTS: recordings at several locked SM clocks as one table of facts (`KEEP`), each row the list of its
     points, one a recording and a situation (`SITUATION`: a probe writes a row a situation, the card one row a stream and
@@ -723,7 +950,7 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     tables = sorted(tables, key=lambda t: t.get("locked_mhz") or 0)
     locks = [t.get("locked_mhz") for t in tables]
     home = tables[-1]
-    base = {k: v for k, v in home.items() if k not in ("locked_mhz", "rows", "costs", "measures")}
+    base = {k: v for k, v in home.items() if k not in ("locked_mhz", "rows", "costs", "measures", "probes")}
     costs = [_at_clocks(c, tables, "cycles") for c in home.get("costs", [])]
     if costs:
         base["costs"] = costs
@@ -778,6 +1005,7 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
                      f"its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), "
                      f"the rows of the streams the SM clock does not move, and the costs and measures it does not, the "
                      f"{home['locked_mhz']} MHz recording's (a cost or a measure it moves its points at every lock)"
+                     + "".join(f"; {', '.join(fs)} measured by the probe at {c[:12]}" for c, fs in _cited(tables).items())
                      + (f"; built from the recording {recording}" if recording else ""))
     return base
 
@@ -894,10 +1122,14 @@ def write_card(card: Path, table: dict) -> None:
     card.write_text(text)
 
 
-def report(recorded: list[Path]) -> int:
-    """WHAT `--from` WOULD REFUSE, written nothing: each recording's invalid rows and costs and measures, each named with its
-    reason, per lock, and the card's own clock beside the probe's (`clock_evidence`) where the two disagree. Always exits 0."""
-    tables = [judged(json.loads((w / "rates.json").read_text())) for w in recorded]
+def report(recorded: list[Path], checkout: Path) -> int:
+    """WHAT `--from` WOULD REFUSE, written nothing: the facts whose files changed since their tables (`by_fact`), each
+    recording's invalid rows and costs and measures, each named with its reason, per lock, and the card's own clock beside the
+    probe's (`clock_evidence`) where the two disagree. Always exits 0."""
+    raws, moved = by_fact([(w, json.loads((w / "rates.json").read_text())) for w in recorded], checkout)
+    for m in moved:
+        print(f"refused: {m}")
+    tables = [judged(t) for t in raws]
     for t in sorted(tables, key=lambda t: t.get("locked_mhz") or 0):
         bad = invalid(t)
         print(f"{t.get('locked_mhz')} MHz: {len(bad)} invalid, {len(t.get('lost') or [])} lost")
@@ -939,29 +1171,29 @@ def holds_every_fact(tables: list[dict]) -> None:
 def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int:
     """Recordings' directories (`--out`'s: `rates.json`) into the checkout's card, several at their locked clocks as one
     table of points (`merged`), the rows, costs and measures a recording states invalid (or lost) refused and listed
-    (`refused`). Refused whole where a table's probe commit is not the checkout's (`probe_commit`: a recording of another
-    probe, or of a `probes/` the checkout has changed since), where a directory holds no table (`rates.json`: not a lock's
-    recording, the diagnostics' directories among them), and where the highest lock read did not measure every fact
-    (`holds_every_fact`: a lower lock measures the clocked facts alone, so a set whose every-fact lock is missing is no
-    card). `old`: the recordings are of a probe before situations (`legacy`), their commit kept as the card's source."""
-    tables, probed = [], []
+    (`refused`), and EACH FACT HELD TO ITS PROBE (`by_fact`): a fact whose measuring files changed since its table's probe
+    commit refused, naming them, and a lock's fact recorded again since (a table of that fact alone at the lock) taken from
+    it. Refused whole where a directory holds no table (`rates.json`: not a lock's recording, the diagnostics' directories
+    among them), and where the highest lock read did not measure every fact (`holds_every_fact`: a lower lock measures the
+    clocked facts alone, so a set whose every-fact lock is missing is no card). `old`: the recordings are of a probe before
+    situations (`legacy`), their commit kept as the card's source."""
+    given = []
     for where in recorded:
         path = where / "rates.json"
         if not path.is_file():
             raise SystemExit(f"record_card: {where} holds no table (rates.json): not a lock's recording (the diagnostics' "
                              f"directories are none): give the locks' alone")
-        raw = json.loads(path.read_text())
+        given.append((where, json.loads(path.read_text())))
+    raws, moved = ([t for _, t in given], []) if old else by_fact(given, checkout)
+    tables, probed = [], []
+    for raw in raws:
         table = judged(raw)
         if old:
             table = legacy(table)
-        probe = (table.get("source") or {}).get("probe")
-        if not old and probe != probe_commit(checkout):
-            raise SystemExit(f"record_card: {path} was recorded by the probe at {probe}, and the checkout's probe is "
-                             f"{probe_commit(checkout)}: record it again from this checkout")
         if not table.get("rows"):
             #: A LOCK THAT LOST EVERY ROW (its every fact lost, or a table of no rows): named and not read, so its loss refuses
             #: no other lock's points
-            print(f"record_card: {path} ({table.get('locked_mhz')} MHz) holds no row "
+            print(f"record_card: the {table.get('locked_mhz')} MHz recording holds no row "
                   f"({', '.join(x['fact'] for x in table.get('lost') or []) or 'none lost'}): not read")
             continue
         tables.append(table)
@@ -971,11 +1203,12 @@ def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int
     #: of the probe's tables as it wrote them (`judged` keeps no `measured`)
     holds_every_fact(probed)
     tables, refusals = refused(tables)
+    refusals = moved + refusals
     for r in refusals:
         print(f"refused: {r}")
     if refusals:
         print(f"record_card: {len(refusals)} refused (a failed check is a probe's bug; a sweep with no plateau needs a wider "
-              f"one, probes/common/): the card is written from the rest")
+              f"one, probes/common/; a fact whose files changed is recorded again): the card is written from the rest")
     table = merged(tables, recording_cited(recorded))
     evidence = clock_evidence(tables)
     off = clock_disagreements(evidence)
@@ -1009,7 +1242,7 @@ def main(argv=None) -> int:
                                         "runfiles (`probes/sm90a.bin`), else the invoker's")
     ap.add_argument("--out", help="a directory for the table alone (`rates.json`): the device action's")
     ap.add_argument("--commit", help="the probe's commit, a device action's (default: the checkout's, `probe_commit`); `--from` "
-                                     "holds it to the checkout's")
+                                     "holds each fact to it (`by_fact`)")
     ap.add_argument("--from", dest="recorded", nargs="+", help="recordings' directories (`--out`'s), one a locked clock: "
                                                                "written into the checkout's card as its points (`merged`)")
     ap.add_argument("--report", action="store_true", help="with --from: print what the writer would refuse (invalid rows per lock, "
@@ -1019,6 +1252,8 @@ def main(argv=None) -> int:
     ap.add_argument("--clocked-only", action="store_true", help="with --probe-bin: measure only the facts whose streams the SM clock "
                                                                 "moves (the schema's `situated_by` names `clock`: `clocked_facts`), "
                                                                 "a recording at a lock below its highest")
+    ap.add_argument("--facts", help="with --probe-bin: measure these facts alone (comma-separated, the facts list's names, "
+                                     "`all_facts`): a fact recorded again at a lock, beside the lock's every-fact table")
     ap.add_argument("--deadline-s", type=float, help="with --probe-bin: the seconds the recording ends its table within (the device "
                                                      "action's timeout less its start): the probe's processes stopped past it "
                                                      "and the facts not reached written lost")
@@ -1033,7 +1268,7 @@ def main(argv=None) -> int:
         if not checkout:
             raise SystemExit("record_card: --from writes the checkout's card: run it with `bazel run`")
         if a.report:
-            return report([here / r for r in a.recorded])
+            return report([here / r for r in a.recorded], Path(checkout))
         return written_from([here / r for r in a.recorded], Path(checkout), a.legacy)
     if not a.probe_bin:
         raise SystemExit("record_card: give --from a recording, or --probe-bin the card's probe program")
@@ -1043,12 +1278,17 @@ def main(argv=None) -> int:
         raise SystemExit("record_card: the probe's commit is given empty: a device recording takes the checkout's "
                          "(`--define=probe_commit=$(git rev-parse HEAD)`)")
     commit = a.commit or probe_commit(Path(checkout or "."))
+    named = [f for f in (a.facts or "").split(",") if f]
+    unknown = [f for f in named if f not in all_facts()]
+    if unknown or (named and a.clocked_only):
+        raise SystemExit(f"record_card: --facts names {', '.join(unknown)}, no fact of the facts list" if unknown
+                         else "record_card: give --facts or --clocked-only, not both")
     with tempfile.TemporaryDirectory() as tmp:
         out = here / a.out if a.out else Path(tmp)
         out.mkdir(parents=True, exist_ok=True)
         probe = Path(a.probe_bin) if Path(a.probe_bin).exists() else here / a.probe_bin
         #: THE RECORDING JUDGES NOTHING: the probe's table as it wrote it, its lost facts named, whatever it observed
-        table = probe_table(probe.resolve(), out / "rates.json", commit, clocked_facts() if a.clocked_only else [],
+        table = probe_table(probe.resolve(), out / "rates.json", commit, named or (clocked_facts() if a.clocked_only else []),
                             a.deadline_s - DEADLINE_MARGIN_S if a.deadline_s else None)
         if a.ncu:
             try:

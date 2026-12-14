@@ -34,7 +34,8 @@ during a light probe beside the probe's reading"):
   a point is taken from it, to `probes/record/clocks/<card>.json`.
 - AGREEMENT KEEPS THE POINTS, DISAGREEMENT FIXES THE PROBE'S CLOCK MEASUREMENT, where the count does not saturate its pipe. A
   count a point is taken from whose probe clock disagrees with the card's own, and which does not saturate, refuses the
-  recording (`clock_disagreements`: a point at a clock the card did not run at). A light count not taken, whose probe clock
+  recording (`clock_disagreements`: a point at a clock the card did not run at); an SM's own stream's alone, a device
+  stream's count taking the card's clock ([device streams](#device-streams)). A light count not taken, whose probe clock
   was 0.55 of the card's: the card ran at its lock and the counter undercounted (settled above). A SATURATED count's
   disagreement is the card's reading lagging a throttle, and is logged ([saturation](#saturation)).
 
@@ -46,6 +47,20 @@ CYCLE COUNTER UNDERCOUNTED. The counter's reading of a light load is the fault, 
 over NVML's clock (the work a nanosecond was always sound), and the counter's own reading is written beside it
 (`counter_ghz`). A recording of a probe before this (the H100's) settled it in the probe, and is read as it is. A heavy launch under a power cap reads within a few percent of NVML (the 1980 MHz lock's m64n64k16 counts, 0.95
 and 1.06) and keeps its own. Where NVML is absent the counter's reading stands.
+
+<a id="device-streams"></a>
+
+### A device stream's clock is the card's
+
+A DEVICE STREAM (HBM's and the L2's, and the copy engine's rows from HBM, `bulk.rows`: `record_card._device`) runs the work a
+nanosecond, every SM at once: no SM's cycle counter times it, and the clock is only where its point sits. Under its memory-bound
+load the SM's counter reads short of the card's clock: the B200's 2026-12-14 recordings' `l2.own` and `l2.shared` counts read 0.87
+to 0.99 of NVML's at every one of 8 locks, 141 of their 200 beyond 5%, while NVML read the lock (0.9 GHz at 900 MHz, 1.845 at
+1950, its throttle): the counter's under-count of a light load ([above](#light-load)). So a device stream's count TAKES THE CARD'S OWN CLOCK
+where its best run's counter clock disagrees with NVML's beyond `CLOCK_TOLERANCE`: the writer (`_settled`) writes NVML's as its
+`clock_ghz` and the counter's mean beside it (`counter_ghz`), its rate (a nanosecond's) unchanged, and the count agrees
+(`clock_evidence`). The agreement check stays for the SM's own streams, where a disagreement that does not saturate still
+refuses.
 
 <a id="saturation"></a>
 
@@ -73,6 +88,8 @@ launch.
 ## Why
 
 Blake (2026-12-02): "record the card's own reported SM clock during a light probe beside the probe's reading".
+
+Blake (2026-12-14), for the memory-side points: "the card's clock".
 
 Blake (2026-12-08): "isnt it just about saturation? if you arent saturating the instruction pipe, then your instructions per second
 wont actually match the clock. once you do, then it can".

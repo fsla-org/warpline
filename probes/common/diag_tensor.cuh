@@ -163,15 +163,6 @@ struct TcArgs {
   int fresh, fill, m, bfill;
 };
 
-//: the lane of a converged warp `elect.sync` chooses: 1 on it, 0 on the others
-__device__ __forceinline__ uint32_t elect_one() {
-  uint32_t one = 0;
-#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
-  asm volatile("{.reg .pred p; .reg .b32 r; elect.sync r|p, 0xFFFFFFFF; selp.b32 %0, 1, 0, p;}" : "=r"(one));
-#endif
-  return one;
-}
-
 //: A WARP'S STEP: kind::f16, A in tensor memory, issued by every lane of a converged warp and predicated on `one` (the
 //: elected lane's 1), so the step is the warp's own instruction, no loop over its lanes around it
 __device__ __forceinline__ void dmma_warp(uint32_t d, uint32_t a_tm, uint64_t b_desc, uint32_t idesc, uint32_t acc, uint32_t one) {

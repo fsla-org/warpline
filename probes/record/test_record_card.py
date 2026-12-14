@@ -484,8 +484,8 @@ class Kept(unittest.TestCase):
         import contextlib
         import io
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self.assertEqual(record_card.report([out]), 0)
+        with contextlib.redirect_stdout(buf), mock.patch.object(record_card, "stale", return_value=[]):
+            self.assertEqual(record_card.report([out], out), 0)
         self.assertIn("invalid", buf.getvalue())
         self.assertIn("tensor m16n8k16 f16.f32", buf.getvalue())
         self.assertIn("clock evidence:", buf.getvalue())
@@ -798,6 +798,9 @@ class Stored(unittest.TestCase):
 
 
 THROTTLED = json.loads((Path(__file__).parent / "fixtures" / "clock_throttled.json").read_text())
+#: the B200's stored locks (their headers, `l2.own` and `l2.shared` rows, and the 1950 MHz lock's tcgen05 tensor rows)
+B200 = json.loads((Path(__file__).parent / "fixtures" / "b200_locks.json").read_text())
+E287 = "e287ee71faf26289b7df7630d0c494179fc9e1a4"
 
 
 class Judged(unittest.TestCase):
@@ -899,6 +902,134 @@ class Saturation(unittest.TestCase):
                 if t["locked_mhz"] == 1980 and r["warpgroups"] == 2 and r["chain"] is False:
                     r["sweep"] = [dict(p, counter_ghz=0.9) if p["in_flight"] == 4 else p for p in r["sweep"]]
         self.assertEqual(len(record_card.clock_disagreements(record_card.clock_evidence(tables))), 1)
+
+
+def b200(mhz: int) -> dict:
+    """A stored B200 lock's table as the probe wrote it (a copy)."""
+    return copy.deepcopy(B200["locks"][str(mhz)])
+
+
+class DeviceClock(unittest.TestCase):
+    """A DEVICE STREAM'S CLOCK IS THE CARD'S (docs/specs/probes/clocks.md#device-streams), on the B200's stored locks: the SM's counter
+    read the L2's counts at 0.87 to 0.99 of NVML's at every lock, 141 of 200 beyond 5%, each of those taking NVML's clock, its
+    counter's beside it, its rate a nanosecond unchanged, and no point's clock disagrees; an SM's own stream keeps the check."""
+
+    def tables(self):
+        return [record_card.judged(b200(mhz)) for mhz in (900, 1050, 1200, 1350, 1500, 1650, 1800, 1950)]
+
+    def test_every_l2_count_whose_counter_disagrees_takes_the_cards_clock(self):
+        raw = {(t["locked_mhz"], i, p["in_flight"]): p for t in map(b200, (900, 1950))
+               for i, r in enumerate(t["rows"]) if r["stream"].startswith("l2") for p in r["sweep"]}
+        moved = kept = 0
+        for t in (record_card.judged(b200(900)), record_card.judged(b200(1950))):
+            for i, r in enumerate(t["rows"]):
+                if not r["stream"].startswith("l2"):
+                    continue
+                for q in r["sweep"]:
+                    p = raw[(t["locked_mhz"], i, q["in_flight"])]
+                    best = max(range(len(p["runs"])), key=lambda k: p["runs"][k])
+                    self.assertEqual(q["runs"], p["runs"])
+                    if abs(p["run_clocks"][best] / p["nvml_sm_ghz"] - 1) > record_card.CLOCK_TOLERANCE:
+                        moved += 1
+                        self.assertEqual((q["clock_ghz"], q["counter_ghz"]), (p["nvml_sm_ghz"], round(sum(p["run_clocks"]) / len(p["run_clocks"]), 6)))
+                    else:
+                        kept += 1
+                        self.assertEqual((q["clock_ghz"], "counter_ghz" in q), (round(p["run_clocks"][best], 6), False))
+        self.assertGreater(moved, 0)
+        self.assertGreater(kept, 0)
+
+    def test_no_point_disagrees_and_each_l2_point_is_at_the_cards_clock(self):
+        tables = self.tables()
+        evidence = record_card.clock_evidence(tables)
+        self.assertEqual(record_card.clock_disagreements(evidence), [])
+        self.assertEqual([e for e in evidence if e["stream"].startswith("l2") and not e["agree"]], [])
+        kept, _ = record_card.refused([dict(t, rows=[r for r in t["rows"] if r["stream"].startswith("l2")]) for t in tables])
+        own = next(r for r in record_card.merged(kept)["rows"] if r["stream"] == "l2.own")
+        self.assertEqual([p["clock_ghz"] for p in own["points"]], [0.9, 1.05, 1.2, 1.35, 1.5, 1.65, 1.8, 1.845])
+
+    def test_an_sm_streams_disagreement_still_refuses(self):
+        t = b200(1950)
+        row = next(r for r in t["rows"] if r["stream"] == "tensor")
+        for p in row["sweep"]:
+            p["run_clocks"] = [c * 0.9 for c in p["run_clocks"]]
+        evidence = record_card.clock_evidence([record_card.judged(t)])
+        self.assertTrue(any(e["stream"] == "tensor" and e["taken"] and not e["agree"] for e in evidence))
+
+
+class HeldToItsProbe(unittest.TestCase):
+    """EACH FACT HELD TO ITS TABLE'S PROBE (docs/specs/floor/floor.md#the-probes), on the B200's stored locks (the probe at e287ee7):
+    a fact whose measuring files changed since is refused, naming them, and the rest written; the tensor fact recorded alone at
+    1950 MHz since is taken from its own table, in the lock's order, and cited by the card."""
+    NEW = "f" * 40
+
+    @staticmethod
+    def moved(checkout, commit, descriptor, fact, at):
+        """tcgen05.cuh changed since e287ee7: the tensor fact's and tmem.access's file."""
+        return ["probes/common/tcgen05.cuh"] if commit == E287 and fact in ("tensor", "tmem.access") else []
+
+    def tensor_alone(self):
+        t = b200(1950)
+        t["source"] = {**t["source"], "probe": self.NEW}
+        t["rows"] = [dict(r, probe="warp 0 issuing") for r in t["rows"] if r["stream"] == "tensor"]
+        t["measured"] = ["tensor"]
+        return t
+
+    def run_by_fact(self, *tables):
+        with mock.patch.object(record_card, "stale", side_effect=self.moved):
+            return record_card.by_fact([(Path(f"t{i}"), t) for i, t in enumerate(tables)], Path("."))
+
+    def test_a_fact_whose_files_changed_is_refused_naming_them(self):
+        (t1800, t1950), why = self.run_by_fact(b200(1950), b200(1800))
+        self.assertEqual(why, [f"1950 MHz: tensor: its files changed since its table's probe {E287[:12]}: probes/common/tcgen05.cuh "
+                               f"(record it again from this checkout)",
+                               f"1950 MHz: tmem.access: its files changed since its table's probe {E287[:12]}: "
+                               f"probes/common/tcgen05.cuh (record it again from this checkout)"])
+        self.assertEqual({r["stream"] for r in t1950["rows"]}, {"l2.own", "l2.shared"})
+        self.assertIn("tensor", t1950["measured"])
+        self.assertEqual((t1800["locked_mhz"], "probes" in t1950), (1800, False))
+
+    def test_a_fact_recorded_alone_since_is_taken_from_its_table_and_cited(self):
+        old = b200(1950)
+        (t1800, t1950), why = self.run_by_fact(b200(1800), old, self.tensor_alone())
+        self.assertEqual([w.split(":")[1].strip() for w in why], ["tmem.access"])
+        self.assertEqual([r["stream"] for r in t1950["rows"]], [r["stream"] for r in old["rows"]])
+        self.assertEqual({r.get("probe") for r in t1950["rows"] if r["stream"] == "tensor"}, {"warp 0 issuing"})
+        self.assertEqual(t1950["source"]["probe"], E287)
+        self.assertEqual(t1950["probes"], {self.NEW: ["tensor"]})
+        self.assertEqual(t1950["measured"], old["measured"])
+        tables = [record_card.judged(t) for t in (t1800, t1950)]
+        kept, _ = record_card.refused(tables)
+        self.assertIn(f"; tensor measured by the probe at {self.NEW[:12]}", record_card.merged(kept)["about"])
+
+    def test_a_fact_two_tables_hold_at_one_lock_is_refused(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_by_fact(b200(1950), self.tensor_alone(), self.tensor_alone())
+        self.assertIn("1950 MHz: tensor is measured at its probe by t1, t2: give one", str(e.exception))
+
+    def test_stale_reads_the_files_and_the_descriptors_answer(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "probes" / "common").mkdir(parents=True)
+        (root / "probes" / "common" / "rate.cuh").write_text('#include "base.cuh"\nconstexpr Measure tc_rate(int n) { return {}; }\n')
+        (root / "probes" / "common" / "base.cuh").write_text("// the base\n")
+        answer = 'constexpr Answer kX[] = {\n    {"tensor", tc_rate(64)},  // a comment\n    {"cc", tc_rate(1)},\n};\n'
+        (root / "probes" / "sm100a.cu").write_text(answer)
+        self.assertEqual(record_card.measuring_files(root, "probes/sm100a.cu", "tensor"),
+                         (sorted(["probes/common/base.cuh", "probes/common/rate.cuh", *record_card.PROGRAM_FILES]),
+                          '{"tensor", tc_rate(64)}'))
+        ok = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(record_card, "probe_commit", return_value="own"), \
+                mock.patch.object(record_card, "_git", return_value=ok), \
+                mock.patch.object(record_card, "changed_since", return_value=[]) as changed, \
+                mock.patch.object(record_card, "descriptor_at", return_value=answer.replace("tc_rate(64)", "tc_rate(128)")):
+            at: dict = {}
+            self.assertEqual(record_card.stale(root, "own", "probes/sm100a.cu", "tensor", at), [])
+            self.assertEqual(record_card.stale(root, "abc", "probes/sm100a.cu", "tensor", at),
+                             ["probes/sm100a.cu (its answer for tensor)"])
+            self.assertEqual(record_card.stale(root, "abc", "probes/sm100a.cu", "cc", at), [])
+            self.assertEqual(changed.call_args.args[1:], ("abc", sorted(["probes/common/base.cuh", "probes/common/rate.cuh",
+                                                                         *record_card.PROGRAM_FILES])))
+            self.assertEqual(record_card.stale(root, "abc-dirty", "probes/sm100a.cu", "cc", at),
+                             ["its probe abc-dirty had uncommitted changes, which no checkout holds"])
 
 
 if __name__ == "__main__":

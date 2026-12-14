@@ -5,13 +5,17 @@
 // pair's launch the clusters that fit at once (`cudaOccupancyMaxActiveClusters`): no SM holds two CTAs, no TPC two pairs.
 //
 // `tcgen05_rate(N, a_tmem)`: the `tensor` rows of `tcgen05.mma.cta_group::1.kind::f16`, m128nNk16 bf16.f32, B a shared tile of
-// ones and A a shared tile (`a_tmem` false) or a block of tensor memory (`a_tmem` true), one thread of a CTA an SM issuing STEPS
-// steps into one accumulator (the K loop of a tile: `chain` true) and committing them to a barrier, each group's wait for the one
-// before it (two groups in flight), swept over 4, 8, 16 and 32 steps a group (32: a narrow N's group, ~32 pipe cycles a step at
-// N64, still covers the commit's round trip and the next group's issue); `tcgen05_pair_rate(N)`: the same of a CTA pair
-// (`cta_group::2`, a cluster of 2, the even CTA issuing), m256nNk16, the pair's commit multicast to both CTAs' barriers. A step is
-// one warp instruction, its issuing warp's. Exact: every accumulator of tensor memory holds 16 x the steps (a step adds K = 16
-// products of ones), read back by `tcgen05.ld`.
+// ones and A a shared tile (`a_tmem` false) or a block of tensor memory (`a_tmem` true), WARP 0 of a CTA an SM issuing STEPS steps
+// into one accumulator (the K loop of a tile: `chain` true) and committing them to a barrier, each group's wait for the one before
+// it (two groups in flight), swept over 4, 8, 16 and 32 steps a group (32: a narrow N's group, ~32 pipe cycles a step at N64,
+// still covers the commit's round trip and the next group's issue); `tcgen05_pair_rate(N)`: the same of a CTA pair
+// (`cta_group::2`, a cluster of 2, the even CTA's warp 0 issuing), m256nNk16, the pair's commit multicast to both CTAs' barriers.
+// THE WARP ISSUES, as the diagnostics' `g1.warp.*` cases do (`diag_tensor.cuh`): the whole warp is in the loop, one lane chosen
+// once before it (`elect.sync`) predicating each step and commit, so the steps are back to back in the SASS
+// (`sm_100a.declarations.json`); one thread's issue is wrapped a step by the assembler (a loop over the warp's active lanes, an
+// ELECT and a BRA.U.ANY a step), and that thread, not the pipe, sets its rate (the diagnostics: ~55 cycles a step at 32 a group).
+// A step is one warp instruction, its issuing warp's. Exact: every accumulator of tensor memory holds 16 x the steps (a step adds
+// K = 16 products of ones), read back by `tcgen05.ld`.
 //
 // `tmem_access(op)`: the `tmem.access` measures, tensor memory's stores (`tcgen05.st.32x32b.xC`) or loads (`tcgen05.ld`) alone,
 // C 8, 16, 32 columns a lane an instruction, on 4 and 16 warps of a CTA an SM (a warp its quarter of the lanes, warp % 4): the
@@ -40,6 +44,15 @@ constexpr int kTmemIters = 4096, kTmemBatch = 8;
 constexpr uint32_t kTcOnes = 0x3F803F80u;
 
 __device__ __forceinline__ uint32_t tc_smem(const void* p) { return static_cast<uint32_t>(__cvta_generic_to_shared(p)); }
+
+//: the lane of a converged warp `elect.sync` chooses: 1 on it, 0 on the others
+__device__ __forceinline__ uint32_t elect_one() {
+  uint32_t one = 0;
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  asm volatile("{.reg .pred p; .reg .b32 r; elect.sync r|p, 0xFFFFFFFF; selp.b32 %0, 1, 0, p;}" : "=r"(one));
+#endif
+  return one;
+}
 
 //: a shared tile's descriptor, no swizzle, K-major: core matrices of 8 rows x 16 bytes, 128 bytes apart along K (LBO) and 256
 //: along M or N (SBO), version 1 (sm_100). The tiles are all ones, so the layout moves no product
@@ -80,11 +93,13 @@ __device__ __forceinline__ uint32_t tc_wrong(uint32_t tmem, float want) {
   return wrong;
 }
 
-//: THE STEP RATE: one thread issues `groups` groups of STEPS steps into one accumulator, each group committed to a barrier
-//: (two, alternately) and the group before it waited for; PAIR, a CTA pair's (`cta_group::2`, the even CTA issuing, the
-//: commit multicast to both), and after the last group one more commit multicast to both CTAs' third barrier (`done`, one
-//: phase), which every CTA of the pair waits for: the odd CTA never follows the groups' phases (it could fall two phases behind
-//: a barrier and wait for a phase that never comes). Each CTA's first four warps then read their accumulator lanes back:
+//: THE STEP RATE: warp 0 issues `groups` groups of STEPS steps into one accumulator, each group committed to a barrier (two,
+//: alternately) and the group before it waited for (every lane waits); PAIR, a CTA pair's (`cta_group::2`, the even CTA's warp 0
+//: issuing, the commit multicast to both), and after the last group one more commit multicast to both CTAs' third barrier (`done`,
+//: one phase), which every CTA of the pair waits for: the odd CTA never follows the groups' phases (it could fall two phases
+//: behind a barrier and wait for a phase that never comes). THE WARP'S ISSUE: its index and the tensor memory base made the
+//: warp's own by a shuffle (operands the assembler knows uniform, no loop over the lanes around a step), one lane chosen once
+//: (`elect_one`) predicating each step and commit. Each CTA's first four warps then read their accumulator lanes back:
 //: `wrong[thread]`
 template <int N, bool ATMEM, bool PAIR, int STEPS>
 __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wrong, Span* s) {
@@ -124,9 +139,10 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
   asm volatile("tcgen05.fence::before_thread_sync;");
   span_begin(s);
   asm volatile("tcgen05.fence::after_thread_sync;");
-  const bool issues = threadIdx.x == 0 && (!PAIR || (blockIdx.x % 2) == 0);
+  const bool issues = __shfl_sync(0xFFFFFFFFu, threadIdx.x / 32, 0) == 0 && (!PAIR || (blockIdx.x % 2) == 0);
   const uint32_t bar0 = tc_smem(&bars[0]), bar1 = tc_smem(&bars[1]);
   if (issues) {
+    const uint32_t t = __shfl_sync(0xFFFFFFFFu, tmem, 0), one = elect_one();
     const uint64_t a = tc_desc(tc_smem(&tiles[0])), b = tc_desc(tc_smem(&tiles[128 * 16 / 2]));
     constexpr uint32_t idesc = tc_idesc(PAIR ? 256 : 128, N);
 #pragma unroll 1
@@ -135,29 +151,33 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
       for (int k = 0; k < STEPS; ++k) {
         const uint32_t accumulate = (g | k) != 0;
         if (PAIR)
-          asm volatile("{.reg .pred p; setp.ne.b32 p, %4, 0;\n"
-                       "tcgen05.mma.cta_group::2.kind::f16 [%0], %1, %2, %3, p;}"
-                       ::"r"(tmem), "l"(a), "l"(b), "r"(idesc), "r"(accumulate));
+          asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
+                       "@e tcgen05.mma.cta_group::2.kind::f16 [%0], %1, %2, %3, p;}"
+                       ::"r"(t), "l"(a), "l"(b), "r"(idesc), "r"(accumulate), "r"(one));
         else if (ATMEM)
-          asm volatile("{.reg .pred p; setp.ne.b32 p, %4, 0;\n"
-                       "tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, p;}"
-                       ::"r"(tmem), "r"(tmem + kTcA), "l"(b), "r"(idesc), "r"(accumulate));
+          asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
+                       "@e tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, p;}"
+                       ::"r"(t), "r"(t + kTcA), "l"(b), "r"(idesc), "r"(accumulate), "r"(one));
         else
-          asm volatile("{.reg .pred p; setp.ne.b32 p, %4, 0;\n"
-                       "tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p;}"
-                       ::"r"(tmem), "l"(a), "l"(b), "r"(idesc), "r"(accumulate));
+          asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
+                       "@e tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p;}"
+                       ::"r"(t), "l"(a), "l"(b), "r"(idesc), "r"(accumulate), "r"(one));
       }
       const uint32_t bar = (g & 1) ? bar1 : bar0;
       if (PAIR)
-        asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
-                     ::"r"(bar), "h"(static_cast<uint16_t>(3)) : "memory");
+        asm volatile("{.reg .pred e; setp.ne.b32 e, %2, 0;\n"
+                     "@e tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;}"
+                     ::"r"(bar), "h"(static_cast<uint16_t>(3)), "r"(one) : "memory");
       else
-        asm volatile("tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];" ::"r"(bar) : "memory");
+        asm volatile("{.reg .pred e; setp.ne.b32 e, %1, 0;\n"
+                     "@e tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];}"
+                     ::"r"(bar), "r"(one) : "memory");
       if (g >= 1) tc_wait((g & 1) ? bar0 : bar1, ((g - 1) >> 1) & 1);   // the group before it
     }
     if (PAIR)
-      asm volatile("tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;"
-                   ::"r"(tc_smem(&bars[2])), "h"(static_cast<uint16_t>(3)) : "memory");
+      asm volatile("{.reg .pred e; setp.ne.b32 e, %2, 0;\n"
+                   "@e tcgen05.commit.cta_group::2.mbarrier::arrive::one.shared::cluster.multicast::cluster.b64 [%0], %1;}"
+                   ::"r"(tc_smem(&bars[2])), "h"(static_cast<uint16_t>(3)), "r"(one) : "memory");
   }
   if (threadIdx.x == 0) {
     //: a CTA waits for the last group's commit on its own barrier; a pair's both for `done`
@@ -301,9 +321,10 @@ void tc_row(Device& d) {
                             "k16\", \"dtype\": \"bf16.f32\", \"chain\": true, \"a_registers\": false, \"a_tmem\": " +
                             (ATMEM ? "true" : "false");
     const std::string words = std::string("tcgen05.mma.cta_group::") + (PAIR ? "2" : "1") + ".kind::f16, A from " +
-                              (ATMEM ? "tensor memory" : "a shared tile") + ", B a shared tile, one thread " +
-                              (PAIR ? "of a CTA pair" : "a CTA an SM") + " issuing " + std::to_string(T) +
-                              " steps a commit group into one accumulator, the group before it waited for";
+                              (ATMEM ? "tensor memory" : "a shared tile") + ", B a shared tile, warp 0 " +
+                              (PAIR ? "of a CTA pair's even CTA" : "of a CTA an SM") + " issuing (one lane elect.sync chose "
+                              "once) " + std::to_string(T) + " steps a commit group into one accumulator, the group before it "
+                              "waited for";
     return measure(d, S, static_cast<double>(kTcSteps) * (PAIR ? S / 2 : S), {"tensor", key, words, ""},
                    [&] { CK(cudaLaunchKernelEx(&config, kernel, groups, d.sums, d.spans)); },
                    [&] {

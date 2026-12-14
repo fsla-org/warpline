@@ -1,7 +1,14 @@
-"""The card writer's test inputs: a recording whose clocks the card throttled; the diagnostics' reader's: a result's case lines."""
+"""The card writer's test inputs: a recording whose clocks the card throttled, the B200's stored locks; the diagnostics' reader's: a
+result's case lines."""
 
 exports_files(
     ["clock_throttled.json"],
+    visibility = ["//probes/record:__pkg__"],
+)
+
+#: the B200's 8 stored locks (the probe at e287ee7): each table's header and L2 rows, and the 1950 MHz lock's tcgen05 tensor rows
+exports_files(
+    ["b200_locks.json"],
     visibility = ["//probes/record:__pkg__"],
 )
 

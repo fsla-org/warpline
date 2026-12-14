@@ -55,7 +55,7 @@ probe_recording_sample = macro(
 
 def _probe_recording_impl(ctx):
     #: the probe's commit, the checkout's (`--define=probe_commit=...`): `record_card.py` refuses one given empty, and `--from`
-    #: holds it to the checkout's
+    #: holds each fact of the table to it (the files that measure the fact unchanged since, `record_card.by_fact`)
     commit = ctx.var.get("probe_commit", "")
     out = ctx.actions.declare_directory(ctx.label.name)
     own = device_backend(ctx)
@@ -65,6 +65,8 @@ def _probe_recording_impl(ctx):
     args.add("--commit", commit)
     if ctx.attr.clocked_only:
         args.add("--clocked-only")
+    if ctx.attr.facts:
+        args.add("--facts", ",".join(ctx.attr.facts))
     if ctx.attr.deadline_s > 0:
         args.add("--deadline-s", str(ctx.attr.deadline_s))
     ctx.actions.run(
@@ -86,6 +88,7 @@ _probe_recording = rule(
     attrs = {
         "probe": attr.label(mandatory = True, executable = True, cfg = "target", doc = "the card's architecture's probe program"),
         "clocked_only": attr.bool(default = False, doc = "measure only the facts the SM clock moves (`record_card --clocked-only`)"),
+        "facts": attr.string_list(doc = "measure these facts alone (`record_card --facts`); empty: every fact"),
         "deadline_s": attr.int(default = 0, doc = "the seconds `record_card` ends its table within (`--deadline-s`: the action's timeout less its start); 0: none"),
         "_record": attr.label(default = "//probes/record:card", executable = True, cfg = config.exec(DEVICE)),
     },
@@ -97,8 +100,19 @@ _probe_recording = rule(
 #: docs/specs/probes/diagnostics.md#the-session)
 _RECORDING_START_S = 120
 
-def _probe_recording_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, tags):
-    _probe_recording(name = name, probe = probe, tags = tags, visibility = visibility, deadline_s = timeout_s - _RECORDING_START_S, **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None))
+def _probe_recording_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, facts, affinity, stored, workspace, tags):
+    _probe_recording(
+        name = name,
+        probe = probe,
+        facts = facts,
+        tags = tags,
+        visibility = visibility,
+        deadline_s = timeout_s - _RECORDING_START_S,
+        **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None, affinity = affinity or None)
+    )
+    if stored:
+        _probe_recording_sample(name = name + ".sample", recording = name, recordings = [":" + name], workspace = workspace, tags = tags, visibility = visibility)
+        store_samples(name = name + ".store", samples = [":%s.sample" % name], venv = VENV, tags = tags, visibility = visibility)
 
 probe_recording = macro(
     implementation = _probe_recording_macro_impl,
@@ -107,9 +121,13 @@ probe_recording = macro(
         "needs": attr.string_list(mandatory = True, configurable = False),
         "timeout_s": attr.int(mandatory = True, configurable = False),
         "clock_mhz": attr.int(default = -1, configurable = False, doc = "where `gpu_clock_lock` is among the needs, the level it locks the SM clock at"),
+        "facts": attr.string_list(default = [], configurable = False, doc = "the facts it measures alone (`record_card --facts`); empty: every fact"),
+        "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`): the actions of one key run on one box"),
+        "stored": attr.bool(default = False, configurable = False, doc = "its own sample and store (`<name>.sample`, `<name>.store`, at its label)"),
+        "workspace": attr.string(default = "warpline", configurable = False, doc = "the module's name (a stored recording's label)"),
         "tags": attr.string_list(configurable = False),
     },
-    doc = "A card's facts recorded by its architecture's `probe` on a card its `needs` route it to, its stated timeout seconds.",
+    doc = "A card's facts recorded by its architecture's `probe` on a card its `needs` route it to, its stated timeout seconds: every fact, or `facts` alone; where `stored`, its own sample and store.",
 )
 
 def _floor_recording_impl(ctx):

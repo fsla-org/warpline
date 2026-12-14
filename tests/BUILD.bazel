@@ -284,7 +284,8 @@ warpline_run_floor_test(
 
 #: THE PROBES' FACTS LIST (`test_probes.py`, docs/specs/floor/floor.md#the-probes): the list every descriptor answers
 #: (`probes/common/facts.cuh`) is the schema's facts, in its order, and sm_90a's `tensor` answer holds the value step's widths and the
-#: integer step, and each descriptor's returning-atom sweep stops at the count its assembler holds without local memory. No GPU, no toolkit.
+#: integer step, each descriptor's returning-atom sweep stops at the count its assembler holds without local memory, and each
+#: answer names the files that measure it (`//probes/record:record_card`). No GPU, no toolkit.
 warpline_py_test(
     name = "test_probes",
     size = "small",
@@ -305,7 +306,10 @@ warpline_py_test(
     ],
     main = "test_probes.py",
     tier = "unit",
-    deps = ["//warpline/facts"],
+    deps = [
+        "//probes/record:record_card",
+        "//warpline/facts",
+    ],
 )
 
 #: THE RUNNER's stub task (`run_stub.py task`): copies a record into the run, as a stamped task writes one; and a stub profiler

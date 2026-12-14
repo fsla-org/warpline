@@ -4,13 +4,16 @@ order: an architecture's, a card's, the rates' streams, the costs and the measur
 descriptor answers, measured or not measurable with why.
 
 Arguments: the probes' common files (`//probes/common`; the facts list is the one named `facts.cuh`, the atomic primitive
-`atomic.cuh`), the descriptors (`sm90a.cu`, `sm80.cu`, `sm100a.cu`) and sm_100a's declarations (`sm_100a.declarations.json`)."""
+`atomic.cuh`), the descriptors (`sm90a.cu`, `sm80.cu`, `sm100a.cu`) and sm_100a's declarations (`sm_100a.declarations.json`).
+Each descriptor's every answer names the files that measure it (`record_card.measuring_files`, read from the runfiles as a
+checkout's tree), which the card's writer holds each fact's table to."""
 import json
 import re
 import sys
 import unittest
 from pathlib import Path
 
+import record_card
 from warpline import facts
 
 HEADER = next(Path(p) for p in sys.argv[1:] if Path(p).name == "facts.cuh")
@@ -83,3 +86,33 @@ class AtomicSweepStops(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MeasuringFiles(unittest.TestCase):
+    """THE FILES THAT MEASURE A FACT (`record_card.measuring_files`, docs/specs/floor/floor.md#the-probes): every fact of every
+    descriptor resolves to the headers defining the primitives its answer calls, their includes and the program's shared
+    files; a fact's own primitives' header is its and no other primitive's fact's (`tensor` and `tmem.access` share sm_100a's
+    `tcgen05.cuh`, which holds both)."""
+    ROOT = Path(".")
+
+    def files(self, descriptor: Path, fact: str) -> set[str]:
+        return set(record_card.measuring_files(self.ROOT, descriptor.as_posix(), fact)[0])
+
+    def test_every_answer_of_every_descriptor_resolves(self):
+        for descriptor in (DESCRIPTOR, SM80, SM100A):
+            answers = record_card.answers(descriptor.read_text())
+            self.assertEqual(list(answers), listed(), descriptor)
+            for fact in answers:
+                self.assertTrue(set(record_card.PROGRAM_FILES) <= self.files(descriptor, fact), (descriptor, fact))
+
+    def test_a_facts_files_are_its_primitives_and_their_includes(self):
+        common = "probes/common/"
+        tensor = self.files(SM100A, "tensor")
+        self.assertTrue({common + h for h in ("tcgen05.cuh", "instruction.cuh", "core.cuh", "descriptor.cuh", "kinds.cuh")} <= tensor)
+        self.assertNotIn(common + "stream.cuh", tensor)
+        self.assertIn(common + "tcgen05.cuh", self.files(SM100A, "tmem.access"))
+        l2 = self.files(SM100A, "l2.own")
+        self.assertIn(common + "stream.cuh", l2)
+        self.assertFalse({common + "tcgen05.cuh", common + "diag_tensor.cuh"} & l2)
+        self.assertIn(common + "wgmma.cuh", self.files(DESCRIPTOR, "tensor"))
+
