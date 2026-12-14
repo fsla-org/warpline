@@ -16,7 +16,7 @@
 {"pinned_at": "2981a258f689", "reviewed": true, "sha256": "e48a8d0c535ca9bf", "target": "docs/specs/floor/floor.md#the-counters"}
 {"pinned_at": "5b44589968ce", "reviewed": true, "sha256": "0648532970953cdd", "target": "docs/specs/floor/floor.md#the-floors-tests"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
-{"pinned_at": "5b44589968ce", "reviewed": true, "sha256": "f2728d50cbaf7d8c", "target": "docs/specs/floor/floor.md#the-probes"}
+{"pinned_at": "761a15f94093", "reviewed": true, "sha256": "cc168ae25b6d0d1a", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "156292ff4429bbea", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "7efbe0dc76b4955c", "target": "docs/specs/floor/floor.md#the-twin-check"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "99370f8020de5fc0", "target": "docs/specs/floor/floor.md#the-work-function"}
@@ -24,7 +24,7 @@
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "d7baf587824ba3bc", "target": "docs/specs/floor/floor.md#work-function-inputs"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "8c4d428d539116cc", "target": "docs/specs/probes/clocks.md#light-load"}
-{"pinned_at": "5b44589968ce", "reviewed": true, "sha256": "16e295a593e1b230", "target": "docs/specs/probes/diagnostics.md#the-session"}
+{"pinned_at": "761a15f94093", "reviewed": true, "sha256": "ba92c2715d3789eb", "target": "docs/specs/probes/diagnostics.md#the-session"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
 {"pinned_at": "5cc42ecc868c", "reviewed": true, "sha256": "7ebbc0fadf3b0956", "target": "docs/specs/run/run-manifest.md#one-launch"}
 {"pinned_at": "94137bf68372", "reviewed": true, "sha256": "3ad916b6a118ecd1", "target": "docs/specs/run/run-manifest.md#the-twin"}

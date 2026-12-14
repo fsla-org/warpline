@@ -10,6 +10,7 @@ words and check stay in the recordings). No GPU: the tables are made up.
 Argument: the table writer's test program (`:table_test.bin`)."""
 import copy
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 
+import child_output
 import record_card
 import sample
 from warpline import facts, pricing
@@ -272,13 +274,19 @@ class Refused(unittest.TestCase):
 #: A STAND-IN PROBE, the program's protocol: a `fact NAME` line on the standard error at each fact's start, its table
 #: (observations) written after each measure (`partial` inside a fact), `--facts=` and `--from-measure=`; `tensor` is three
 #: measures (a row each). A row's check differs (`fails`, exit 0: the program judges nothing), or it dies (`dies`) or hangs
-#: (`hangs`; `hangs_short` 8 s) in tensor's measure 1, its table of every measure before it written
+#: (`hangs`; `hangs_short` 8 s) in tensor's measure 1, its table of every measure before it written; `hangs_each`: tensor is
+#: four measures and hangs in each from measure 1; `quiet`: it dies in tensor's measure 1 with no `fact tensor` line (its
+#: output not read to the end); `no_start`: it starts no fact; every mode writes a line on its standard output, and `fails`
+#: where its standard input is (`<out>.stdin`)
 STAND_IN = """#!{python}
 import json, os, sys, time
 out, args = sys.argv[1], sys.argv[3:]
+mode, every = "{mode}", {facts}
+print("the stand-in's standard output", flush=True)
+if mode == "fails":
+    open(out + ".stdin", "w").write(os.path.realpath("/proc/self/fd/0"))
 given = next((a[len("--facts="):].split(",") for a in args if a.startswith("--facts=")), None)
 start = next((int(a[len("--from-measure="):]) for a in args if a.startswith("--from-measure=")), 0)
-mode, every = "{mode}", {facts}
 rows, done = [], []
 def write(partial=None):
     doc = {{"format": "warpline-observations/1", "device": "NVIDIA B200", "sms": 148, "source": {{"kind": "measured", "card": "NVIDIA B200",
@@ -286,12 +294,15 @@ def write(partial=None):
            "measured": done, **({{"partial": partial}} if partial else {{}})}}
     json.dump(doc, open(out + ".part", "w"))
     os.replace(out + ".part", out)
+if mode == "no_start":
+    time.sleep(60)
 for fact in given or every:
-    print("fact " + fact, file=sys.stderr, flush=True)
-    count = 3 if fact == "tensor" else 1
+    if not (mode == "quiet" and fact == "tensor"):
+        print("fact " + fact, file=sys.stderr, flush=True)
+    count = (4 if mode == "hangs_each" else 3) if fact == "tensor" else 1
     for i in range(start, count):
-        if fact == "tensor" and i == 1 and mode in ("dies", "hangs", "hangs_short"):
-            if mode == "dies":
+        if fact == "tensor" and (i == 1 and mode in ("dies", "quiet", "hangs", "hangs_short") or i >= 1 and mode == "hangs_each"):
+            if mode in ("dies", "quiet"):
                 sys.exit(2)
             time.sleep(8 if mode == "hangs_short" else 60)
         if fact in ("hbm.read", "tensor"):
@@ -352,7 +363,8 @@ class Kept(unittest.TestCase):
 
     def test_a_fact_past_its_bound_is_stopped_and_the_facts_after_it_still_run(self):
         """A HANG COSTS ITS OWN FACT'S TIME: the fact stopped where the time left falls under the reserve of the facts after
-        it, its measure lost, the rest of it and every later fact measured, well within the deadline."""
+        it, its measure lost and its measures after it (its bound passed: no process started for them), every later fact
+        measured, well within the deadline."""
         out = Path(tempfile.mkdtemp()) / "rates.json"
         bounds = record_card.FACT_MIN_S, record_card.FACT_RESERVE_S
         record_card.FACT_MIN_S, record_card.FACT_RESERVE_S = 1, 1
@@ -363,10 +375,10 @@ class Kept(unittest.TestCase):
         finally:
             record_card.FACT_MIN_S, record_card.FACT_RESERVE_S = bounds
         self.assertLess(time.monotonic() - began, after + 6)
-        self.assertEqual([(x["fact"], x.get("measure")) for x in table["lost"]], [("tensor", 1)])
+        self.assertEqual([(x["fact"], x.get("measure")) for x in table["lost"]], [("tensor", 1), ("tensor", 2)])
         self.assertIn("passed its bound", table["lost"][0]["how"])
-        self.assertEqual(self.rows(table), ["hbm.read", "tensor m0", "tensor m2"])
-        self.assertEqual(sorted(table["measured"]), sorted(record_card.all_facts()))
+        self.assertEqual(self.rows(table), ["hbm.read", "tensor m0"])
+        self.assertEqual(sorted(table["measured"]), sorted(f for f in record_card.all_facts() if f != "tensor"))
 
     def test_a_process_that_cannot_be_reaped_starts_no_other(self):
         """A hung process whose kill does not take (the kill made a no-op: a process the driver holds) is left after REAP_S:
@@ -387,6 +399,77 @@ class Kept(unittest.TestCase):
             self.assertTrue(lost[(fact, None)].startswith("not run: a probe process could not be reaped"), fact)
         self.assertEqual(self.rows(table), ["hbm.read", "tensor m0"])
         self.assertEqual(json.loads(out.read_text()), table)
+
+    def test_a_fact_that_hangs_in_every_measure_has_one_bound_across_its_processes(self):
+        """A FACT'S BOUND IS ONE ACROSS ITS PROCESSES: a fact hanging in each measure is stopped once, at its bound from its
+        first start; its measures left are written lost without a process, and every later fact still runs."""
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        bounds = record_card.FACT_MIN_S, record_card.FACT_RESERVE_S
+        record_card.FACT_MIN_S, record_card.FACT_RESERVE_S = 1, 1
+        try:
+            after = len(record_card.all_facts()) - 1 - record_card.all_facts().index("tensor")
+            table = record_card.probe_table(self.stand_in("hangs_each"), out, "abc", [], deadline_s=after + 6)
+        finally:
+            record_card.FACT_MIN_S, record_card.FACT_RESERVE_S = bounds
+        self.assertEqual([(x["fact"], x.get("measure")) for x in table["lost"]], [("tensor", 1), ("tensor", 2)])
+        self.assertIn("passed its bound", table["lost"][0]["how"])
+        self.assertTrue(table["lost"][1]["how"].startswith("not run: the fact's bound passed"), table["lost"][1])
+        self.assertEqual(self.rows(table), ["hbm.read", "tensor m0"])
+        self.assertEqual(sorted(table["measured"]), sorted(f for f in record_card.all_facts() if f != "tensor"))
+
+    def test_a_probe_that_starts_no_fact_starts_no_other(self):
+        """A PROCESS THAT DOES NOT REACH THE CARD: no `fact` line START_S after it began, it is stopped, no process is started
+        after it, and every fact is written lost in its table."""
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        saved = record_card.START_S
+        record_card.START_S = 1
+        began = time.monotonic()
+        try:
+            table = record_card.probe_table(self.stand_in("no_start"), out, "abc", [], deadline_s=60)
+        finally:
+            record_card.START_S = saved
+        self.assertLess(time.monotonic() - began, 10)
+        self.assertEqual([x["fact"] for x in table["lost"]], record_card.all_facts())
+        self.assertTrue(all(x["how"].startswith("not run: a probe process did not start its first fact") for x in table["lost"]))
+        self.assertEqual(table["rows"], [])
+        self.assertEqual(json.loads(out.read_text()), table)
+
+    def test_the_measure_a_process_ended_in_is_read_from_its_table(self):
+        """The output not read to its end (no `fact tensor` line): the table's `partial` names the fact and the measure the
+        process died in, so that measure alone is lost and the fact resumes after it, no measure run twice."""
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        table = record_card.probe_table(self.stand_in("quiet"), out, "abc", [])
+        self.assertEqual([(x["fact"], x.get("measure")) for x in table["lost"]], [("tensor", 1)])
+        self.assertEqual(self.rows(table), ["hbm.read", "tensor m0", "tensor m2"])
+
+    def test_the_probe_reads_no_input_and_writes_to_the_recordings_file(self):
+        """The probe's standard input is empty and its standard output goes to the recording's file, never the action's own
+        streams (a process the driver holds keeps a stream it inherited open)."""
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        with tempfile.TemporaryFile() as caught:
+            fd = os.dup(1)
+            os.dup2(caught.fileno(), 1)
+            try:
+                record_card.probe_table(self.stand_in("fails"), out, "abc", [])
+            finally:
+                os.dup2(fd, 1)
+                os.close(fd)
+            caught.seek(0)
+            self.assertNotIn(b"stand-in's standard output", caught.read())
+        self.assertEqual(Path(str(out) + ".stdin").read_text(), "/dev/null")
+
+    def test_the_output_is_read_without_moving_the_childs_offset(self):
+        """`child_output.Lines`: complete lines alone, a partial last line kept for the next read and given by a final one, and
+        the file's offset (the child's, shared with the runner's descriptor) never moved by a read."""
+        with tempfile.TemporaryFile() as f:
+            lines = child_output.Lines(f, echo=None)
+            os.write(f.fileno(), b"fact a\nfa")
+            self.assertEqual(lines.read(), ["fact a"])
+            self.assertEqual(os.lseek(f.fileno(), 0, os.SEEK_CUR), 9)
+            os.write(f.fileno(), b"ct b\npart")
+            self.assertEqual(lines.read(), ["fact b"])
+            self.assertEqual(lines.read(final=True), ["part"])
+            self.assertEqual(os.lseek(f.fileno(), 0, os.SEEK_CUR), 18)
 
     def test_no_table_at_all_is_still_a_table_of_lost_facts(self):
         out = Path(tempfile.mkdtemp()) / "rates.json"
@@ -655,6 +738,20 @@ class Stored(unittest.TestCase):
             t["about"] = "probes/sm90a.cu: made up"
         self.assertIn("built from the recording " + self.LABEL, record_card.merged(tables, record_card.recording_cited(parts))["about"])
         self.assertNotIn("built from", record_card.merged(tables)["about"])
+
+    def test_a_card_from_a_sample_a_lock_cites_each(self):
+        """A STORE A LOCK (the B200's): each lock's table its own sample at its own label, the card citing every one."""
+        root = Path(tempfile.mkdtemp())
+        parts, want = [], []
+        for lock, run in (("b200_1800", "20261215T000000Z-aaaa0001"), ("b200_1950", "20261215T001000Z-aaaa0002")):
+            folder = root / "records" / "warpline" / "probes" / "record" / lock / run
+            folder.mkdir(parents=True)
+            label = f"@warpline//probes/record:{lock}"
+            (folder.parent / f"{run}.json").write_text(json.dumps({"label": label, "run": run}))
+            parts.append(folder / lock)
+            want.append(f"{label} sample {run} (data:records/warpline/probes/record/{lock}/{run})")
+        self.assertEqual(record_card.recording_cited(parts), "; ".join(want))
+        self.assertIsNone(record_card.recording_cited([*parts, *self.recordings(root / "loose")]))
 
 
 THROTTLED = json.loads((Path(__file__).parent / "fixtures" / "clock_throttled.json").read_text())

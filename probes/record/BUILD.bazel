@@ -4,11 +4,19 @@ device action routed by fsla-devtools' rules (a development dependency), so a wo
 this package. Nothing here needs a GPU to build but a card's recording."""
 
 load("@fsla_devtools//bazel:defs.bzl", "store_samples")
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("@warpline_env//:flags.bzl", "VENV")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//bazel/private:recording.bzl", "probe_diagnostics", "probe_recording_sample", "probe_recordings")
 load("//bazel/private:test.bzl", "warpline_py_test")
+
+#: A PROBE PROCESS'S OUTPUT READ AS IT IS WRITTEN (`child_output.py`): the runners' reader of a probe's file (`os.pread`, its own
+#: offset), the card's recording's and the diagnostics'
+py_library(
+    name = "child_output",
+    srcs = ["child_output.py"],
+    imports = ["."],
+)
 
 #: THE WRITER: `--from` recordings' directories into the checkout's card (several locked clocks': its points); on a machine with the
 #: card, `--probe-bin probes/sm90a.bin` runs the probe and writes it at once
@@ -22,7 +30,10 @@ py_binary(
     ],
     main = "record_card.py",
     visibility = ["//:__subpackages__"],
-    deps = ["//warpline/facts"],
+    deps = [
+        ":child_output",
+        "//warpline/facts",
+    ],
 )
 
 #: THE DIAGNOSTICS' RUNNER (`diagnose.py`, docs/specs/probes/diagnostics.md): a card's diagnostic cases on the card, their pass or their run,
@@ -32,6 +43,7 @@ py_binary(
     srcs = ["diagnose.py"],
     main = "diagnose.py",
     visibility = ["//:__subpackages__"],
+    deps = [":child_output"],
 )
 
 #: THE RECORDING AS A SAMPLE OF THE RESULTS STORE (`h100.sample` below): the recordings' directories laid out as the store step's sample
@@ -78,6 +90,7 @@ warpline_py_test(
     main = "test_record_card.py",
     tier = "unit",
     deps = [
+        ":child_output",
         "//warpline:shared",
         "//warpline/facts",
     ],
@@ -103,6 +116,7 @@ warpline_py_test(
     imports = ["."],
     main = "test_diagnose.py",
     tier = "unit",
+    deps = [":child_output"],
 )
 
 #: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (an H100,
@@ -159,24 +173,33 @@ store_samples(
 )
 
 #: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on; each
-#: needs the card, `card_b200`), THE CARD FIRST: the card's recording (`b200`, its 8 locks, behind nothing), then the
-#: diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz, behind every lock), then the
-#: diagnostics (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case
-#: the pass lost not run again), so a diagnostic that wedges the card costs no lock; the samples and stores as the H100's.
-#: EVERY ACTION ENDS WITH ITS RAW OUTPUT WRITTEN, whatever it measured: each lock's recording and the diagnostics' runner end
-#: within their deadlines (their timeouts less their start) and exit 0, a fact, a measure or a case they lost written so (a
-#: process that cannot be reaped starts no other), so no action fails for what it observed and the stores take what was
-#: recorded (a lock with no rows named in its sample, never a refusal).
-#: Bazel runs no action whose input failed: a lock that failed so (the box lost) runs no diagnostics and no `b200.sample`;
-#: `--keep_going` keeps every branch that does not depend on it going (the card's store beside the diagnostics), and an action
-#: that passed is in the remote cache, so building the stores again takes it as it is.
-#: THE SESSION'S WORST CASE is its timeouts' sum: 1500 (1950 MHz) + 7 x 900 (the lower locks, the clocked facts alone) + 900
-#: + 1500 = 10,200 s = 2.83 h, about $9.4 at $3.3/h, $10.2 with the box's start, within the money left:
-#:     bazel build --gpu_work --keep_going //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+#: needs the card, `card_b200`), TWO COMMANDS IN ORDER, THE CARD FIRST: the card's 8 locks and their stores, then the
+#: diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz), the diagnostics
+#: (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass
+#: lost not run again) and their stores; the second command depends on nothing of the first (no edge: the order is the
+#: commands'), so a diagnostic that wedges the card costs no lock and a lock that fails costs no diagnostic. ONE FAILED ACTION
+#: COSTS ONLY ITSELF: each lock is its own sample and store (`b200_<mhz>.sample`, `.store`, at the lock's own label), so a lock
+#: that fails costs its own store and no other lock's, and the card is written from the locks stored; the pass and the run each
+#: their own (`b200_check.store`, `b200_diagnostics.store`), so a failed run costs only itself and a failed pass costs the run
+#: as well (it reads the pass's directory: the cases the pass lost).
+#: WHAT AN ACTION LEAVES: each lock's recording and the diagnostics' runner end within their deadlines (their timeouts less
+#: their start) with their raw output written and exit 0, whatever they measured, a fact, a measure or a case they lost
+#: written so; but the action ends only when every process of its sandbox has (on the box an action runs as the first process
+#: of a PID namespace of its own), so a probe process the driver holds (killed, still alive 30 s later: the card wedged) keeps
+#: it running to its step timeout, where it FAILS, as one does whose box is lost: A FAILED ACTION LEAVES NO OUTPUT (Bazel
+#: returns and caches nothing of it), and nothing depending on it runs (`--keep_going` keeps the rest going). An action that
+#: passed is in the remote cache: where a command ends before its stores (a desk lost, an interrupt), building again the stores
+#: of the actions that passed (never one whose action failed: that would run it again) takes each from the cache, starts no
+#: box, and stores it.
+#: THE SESSION'S WORST CASE is its timeouts' sum: 1500 (1950 MHz) + 7 x 900 (the lower locks, the clocked facts alone) = 7,800
+#: s, then 900 (the pass) + 1500 (the run) = 2,400 s: 10,200 s = 2.83 h, about $9.4 at $3.3/h, $10.2 with the box's start,
+#: within the money left; the second command follows the first whatever it ended with (`;`, never `&&`), within the box's
+#: idle hold:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
+#:     bazel build --gpu_work --keep_going //probes/record:b200_check.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 probe_diagnostics(
     name = "b200_check",
     affinity = "b200",
-    after = [":b200"],
     clock_mhz = 1500,
     needs = [
         "card_b200",
@@ -190,6 +213,24 @@ probe_diagnostics(
     ],
     timeout_s = 900,
     visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_check.sample",
+    diagnostics = True,
+    recording = "b200_check",
+    recordings = [":b200_check"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_check.store",
+    samples = [":b200_check.sample"],
+    venv = VENV,
 )
 
 probe_diagnostics(
@@ -215,10 +256,7 @@ probe_recording_sample(
     name = "b200_diagnostics.sample",
     diagnostics = True,
     recording = "b200_diagnostics",
-    recordings = [
-        ":b200_check",
-        ":b200_diagnostics",
-    ],
+    recordings = [":b200_diagnostics"],
     tags = [
         "gpu",
         "manual",
@@ -236,9 +274,10 @@ store_samples(
 #: clock locked), 900 to 1950 MHz 150 MHz apart, each fact at the clocks that move it (`once_at_highest`): every fact at 1950
 #: MHz, and below it the facts the schema situates by the clock alone (HBM's and the L2's streams, and the L2- and HBM-bound
 #: costs and measures: `global.reduce`, `l2.atomic`, `hbm.scatter`, `bulk.rows`, `handoff`'s copies), each lower lock its own
-#: timeout (`lower_timeout_s`); the session's first actions, behind nothing (the diagnostics behind them):
-#: `bazel build --gpu_work //probes/record:b200 --define=probe_commit=$(git rev-parse HEAD)`, its sample `b200.sample` and its
-#: store `b200.store` as the H100's
+#: timeout (`lower_timeout_s`); EACH LOCK ITS OWN SAMPLE AND STORE (`stored`: `b200_<mhz>.sample` and `b200_<mhz>.store`, the
+#: lock's table at the label `@warpline//probes/record:b200_<mhz>`), the session's first command (above), and the card written
+#: from the stored locks' tables (`bazel run //probes/record:card -- --from <records>/warpline/probes/record/b200_*/<run>/b200_*`,
+#: each lock's run of the session), which cites each
 probe_recordings(
     name = "b200",
     affinity = "b200",
@@ -260,27 +299,11 @@ probe_recordings(
     lower_timeout_s = 900,
     once_at_highest = True,
     probe = "//probes:sm100a",
+    stored = True,
     tags = [
         "gpu",
         "manual",
     ],
     timeout_s = 1500,
     visibility = ["//:__subpackages__"],
-)
-
-probe_recording_sample(
-    name = "b200.sample",
-    recording = "b200",
-    recordings = [":b200"],
-    tags = [
-        "gpu",
-        "manual",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
-store_samples(
-    name = "b200.store",
-    samples = [":b200.sample"],
-    venv = VENV,
 )

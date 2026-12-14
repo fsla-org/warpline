@@ -12,12 +12,15 @@ refused at one lock is refused at every lock, and each refused row, cost and mea
 observations (the H100's) states its verdicts itself and is read as it is.
 
 A RECORDING ALWAYS ENDS WITH ITS TABLE (`probe_table`), within its deadline (`--deadline-s`, the device action's): the program
-writes its table after each measure; a fact is bounded in time (FACT_MIN_S, and past it the time the facts after it are kept);
-a run that dies (a CUDA error, a signal), passes a fact's bound or the deadline keeps every measure it finished, loses the
-measure it was on, and the fact runs on from the measure after it, then each fact after it, a process each under the time left;
-the tables joined and the measures and facts not finished listed (`lost`), so a fault or a hang costs its measure, never the
-fact's other measures nor the lock's recording. A killed process that cannot be reaped (REAP_S) starts no other, its facts left
-written lost. The recording judges nothing and exits 0.
+writes its table after each measure; a fact is bounded in time, one bound across every process that runs it (FACT_MIN_S, and
+past it the time the facts after it are kept); a run that dies (a CUDA error, a signal), passes a fact's bound or the deadline
+keeps every measure it finished, loses the measure it was on, and the fact runs on from the measure after it while its bound
+holds, then each fact after it, a process each under the time left; the tables joined and the measures and facts not
+finished listed (`lost`), so a fault or a hang costs its measure, never the fact's other measures nor the lock's recording. A
+process that has not started its first fact within START_S, or a killed one that cannot be reaped (REAP_S), starts no other,
+its facts left written lost. A probe process's standard input is empty and its output a file read at the recording's own
+offset (`child_output`). The recording judges nothing and exits 0; the device action ends when every process of its
+sandbox has, so a process the driver holds still fails it at its timeout (docs/specs/probes/diagnostics.md#the-session).
 
 THE MEASURES (`hbm.scatter`, `l2.atomic`: facts no floor prices yet) are the card's `measures`, each its key, its SMs and its rate
 (`KEEP`); the DRAM bytes a scattered read moved, which no probe program reads of itself, are the profiler's: `--ncu NCU` runs
@@ -57,6 +60,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import child_output
 from warpline import facts
 
 
@@ -254,72 +258,98 @@ def judged(table: dict) -> dict:
 
 #: THE MARGIN a recording keeps of its deadline: the writing of its table after the probe's last process
 DEADLINE_MARGIN_S = 30
-#: A FACT'S TIME BOUND (`_probe_run`): a fact the probe started (its `fact NAME` line) is stopped once it has run FACT_MIN_S and
-#: the time left falls under FACT_RESERVE_S for each fact after it, so a hang outside any wait costs its own fact's time and
-#: never the later facts' (the per-fact runs after it each get their reserve); its process is killed and the run goes on fact by
-#: fact from the measure after the one it was on
+#: A FACT'S TIME BOUND (`_bound`): a fact the probe started (its first `fact NAME` line, in whichever process) is stopped once it
+#: has run FACT_MIN_S and the time left falls under FACT_RESERVE_S for each fact after it, ONE BOUND A FACT ACROSS EVERY PROCESS
+#: THAT RUNS IT (its first start carried to the processes that resume it), so a hang outside any wait, in one measure or in
+#: each, costs its own fact's time and never the later facts': its process is killed, the run goes on from the measure after
+#: the one it was on while the bound holds, and past it the fact's measures left are written lost and the next fact starts
 FACT_MIN_S, FACT_RESERVE_S = 300, 60
+#: THE SECONDS a probe process has to start its first fact (its `fact NAME` line): its CUDA start and its tables' fill take
+#: seconds, so a process past this has not reached the card (one an earlier process wedged, in this action or one before it):
+#: it is stopped, no process is started after it, and every fact left is written lost
+START_S = 120
 #: THE SECONDS a killed probe process is waited for: a CUDA process killed while its kernel is wedged may sit in the driver's
 #: teardown for long or for good; past this it is left (UNKILLABLE), no process is started after it, and every fact not finished
-#: is written lost, so the recording still ends with its table
+#: is written lost, so the recording still writes its table (the device action ends only when every process of its sandbox has:
+#: docs/specs/probes/diagnostics.md#the-session)
 REAP_S = 30
-#: how often a running probe's standard error is read (its `fact` lines) and its bounds compared
+#: how often a running probe's output is read (its `fact` lines) and its bounds compared
 POLL_S = 0.5
 
 
+def _bound(fact: str, began: dict[str, float], end: float, after: dict[str, int]) -> float:
+    """THE TIME (time.monotonic) `fact` is stopped at: FACT_MIN_S after its first start (`began`, carried across its processes),
+    or later while the time left keeps FACT_RESERVE_S for each fact after it."""
+    return max(began[fact] + FACT_MIN_S, end - FACT_RESERVE_S * after.get(fact, 0))
+
+
+def _was_in(table: dict | None, on: str | None, fact: str) -> bool:
+    """Whether a process ended inside `fact`: its last `fact` line names it, or its table's `partial` does (the measures of
+    the fact under way: the table, written after each measure, decides where the output was not read to its end)."""
+    return on == fact or ((table or {}).get("partial") or {}).get("fact") == fact
+
+
 def _probe_run(probe: Path, path: Path, commit: str, only: list[str], end: float, after: dict[str, int],
-               start: int = 0) -> tuple[str, dict | None, str | None, bool]:
+               began: dict[str, float], start: int = 0) -> tuple[str, dict | None, str | None, str | None]:
     """ONE PROCESS of the probe into `path` (`only` its facts, else every fact; `start` the measure its one fact starts from),
-    stopped at `end` (time.monotonic) or where the fact it is on passes its bound (FACT_MIN_S after its start, and past the time
-    left less FACT_RESERVE_S for each of the `after` facts that follow it): how it ended ("" where it ended itself with 0), the
-    table it left (the program writes it after each measure, so a process that dies or is stopped leaves every measure before),
-    the fact it was on (its last `fact` line), and whether it could not be reaped (killed, still alive REAP_S later)."""
+    its standard input empty and its output to a file of the runner's (read by `child_output.Lines`, its `fact` lines each
+    fact's first start into `began`), stopped at `end` (time.monotonic), where it has not started its first fact START_S after
+    it began, or where the fact it is on passes its bound (`_bound`): how it ended ("" where it ended itself with 0), the table
+    it left (the program writes it after each measure, so a process that dies or is stopped leaves every measure before), the
+    fact it was on (its last `fact` line), and why no process may be started after it (None: one may): it did not start its
+    first fact, or it was killed and was still alive REAP_S later."""
     path.unlink(missing_ok=True)
     flag = ([f"--facts={','.join(only)}"] if only else []) + ([f"--from-measure={start}"] if start else [])
     if end - time.monotonic() <= 0:
-        return "not run: the recording's deadline passed", None, None, False
-    with tempfile.TemporaryFile("w+b") as err:
+        return "not run: the recording's deadline passed", None, None, None
+    with tempfile.TemporaryFile("w+b") as out:
         try:
-            proc = subprocess.Popen([str(probe), str(path), commit, *flag], stderr=err)
+            proc = subprocess.Popen([str(probe), str(path), commit, *flag], stdin=subprocess.DEVNULL, stdout=out, stderr=out)
         except OSError as e:
-            return f"the probe did not start: {e}", None, None, False
-        on, began, read, how, stuck = None, time.monotonic(), 0, "", False
-        t0 = began
+            return f"the probe did not start: {e}", None, None, None
+        output = child_output.Lines(out)
+        on, how, halt, t0 = None, "", None, time.monotonic()
+
+        def seen(final: bool = False) -> None:
+            nonlocal on
+            for line in output.read(final):
+                if line.startswith("fact "):
+                    on = line[len("fact "):].strip()
+                    began.setdefault(on, time.monotonic())
+
         while True:
             try:
                 code = proc.wait(timeout=POLL_S)
             except subprocess.TimeoutExpired:
                 code = None
-            err.seek(read)
-            text = err.read().decode(errors="replace")
-            read += len(text.encode())
-            if text:
-                sys.stderr.write(text)
-                sys.stderr.flush()
-            for line in text.splitlines():
-                if line.startswith("fact "):
-                    on, began = line[len("fact "):].strip(), time.monotonic()
+            seen(final=code is not None)
             if code is not None:
                 how = "" if code == 0 else f"the probe exited {code}"
                 break
             now = time.monotonic()
-            bound = max(began + FACT_MIN_S, end - FACT_RESERVE_S * after.get(on, 0)) if on else end
-            if now >= min(end, bound):
-                how = (f"the probe passed its {end - t0:.0f} s (the recording's deadline) and was stopped" if now >= end
-                       else f"the fact {on} passed its bound ({now - began:.0f} s, the time left kept for the {after.get(on, 0)} "
-                            f"facts after it) and its process was stopped")
-                proc.kill()
-                try:
-                    proc.wait(timeout=REAP_S)
-                except subprocess.TimeoutExpired:
-                    stuck = True
-                    how += f"; the process could not be reaped within {REAP_S} s (unkillable: the card wedged)"
-                break
+            if now >= end:
+                how = f"the probe passed its {end - t0:.0f} s (the recording's deadline) and was stopped"
+            elif on is None and now - t0 >= START_S:
+                how = f"the probe did not start its first fact within {START_S} s and was stopped"
+                halt = f"a probe process did not start its first fact within {START_S} s (the card held)"
+            elif on is not None and now >= _bound(on, began, end, after):
+                how = (f"the fact {on} passed its bound ({now - began[on]:.0f} s since it began, the time left kept for the "
+                       f"{after.get(on, 0)} facts after it) and its process was stopped")
+            else:
+                continue
+            proc.kill()
+            try:
+                proc.wait(timeout=REAP_S)
+            except subprocess.TimeoutExpired:
+                how += f"; the process could not be reaped within {REAP_S} s (unkillable: the card wedged)"
+                halt = "a probe process could not be reaped (the card wedged)"
+            seen(final=True)
+            break
     try:
         table = json.loads(path.read_text()) if path.exists() else None
     except json.JSONDecodeError:
         table = None
-    return how, table, on, stuck
+    return how, table, on, halt
 
 
 def _resume_at(table: dict | None, fact: str, start: int) -> int:
@@ -334,14 +364,16 @@ def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_
     facts it measures, else every fact); where it ended before its last fact (an exit, a signal, a fact past its bound, the
     deadline), every measure it finished is kept (its table's `measured` facts and the `partial` fact's measures before the one
     it was on), the MEASURE it ended in is lost, and the fact runs on in a process of its own FROM THE MEASURE AFTER IT
-    (`--from-measure`), again past each measure a process ends in, then each fact after it a process of its own under the time
-    left; the tables joined (`joined`) and every measure and fact not finished `lost`, with how. A process that cannot be reaped
-    (`_probe_run`) starts no other: every fact left is lost. It judges nothing: every result is kept as the probe wrote it, and
-    the writer judges (`judged`)."""
+    (`--from-measure`), again past each measure a process ends in while the fact's bound holds (`_bound`: one a fact, across
+    its processes; past it the fact's measures left are lost), then each fact after it a process of its own under the time
+    left; the tables joined (`joined`) and every measure and fact not finished `lost`, with how. A process that did not start
+    its first fact or cannot be reaped (`_probe_run`) starts no other: every fact left is lost. It judges nothing: every result
+    is kept as the probe wrote it, and the writer judges (`judged`)."""
     end = time.monotonic() + (deadline_s if deadline_s is not None else 1e9)
     wanted = only or all_facts()
     after = {f: len(wanted) - 1 - i for i, f in enumerate(wanted)}
-    how, table, on, stuck = _probe_run(probe, path, commit, only, end, after)
+    began: dict[str, float] = {}
+    how, table, on, halt = _probe_run(probe, path, commit, only, end, after, began)
     done = set((table or {}).get("measured") or [])
     if not how and table is not None and all(f in done for f in wanted):
         return table
@@ -352,19 +384,27 @@ def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_
     for name in wanted:
         if name in done:
             continue
-        start, said = 0, how
-        if name == ended_in and how and on == name:
+        start = 0
+        if name == ended_in and how and _was_in(table, on, name):
             #: the measure the whole run ended in is lost; the fact goes on past it
             start = _resume_at(table, name, 0)
             lost.append({"fact": name, "measure": start, "how": f"{how}, in this measure"})
             print(f"record_card: {name}: measure {start} lost ({lost[-1]['how']})", file=sys.stderr, flush=True)
             start += 1
         while True:
-            if stuck:
-                lost.append({"fact": name, "how": "not run: a probe process could not be reaped (the card wedged), so none was started after it"})
+            if halt:
+                lost.append({"fact": name, **({"measure": start} if start else {}),
+                             "how": f"not run: {halt}, so none was started after it"})
+                break
+            if name in began and time.monotonic() >= _bound(name, began, end, after):
+                #: THE FACT'S BOUND PASSED across its processes: its measures from this one are not run
+                lost.append({"fact": name, "measure": start,
+                             "how": f"not run: the fact's bound passed ({time.monotonic() - began[name]:.0f} s since it began, "
+                                    f"the time left kept for the {after.get(name, 0)} facts after it), its measures from this one"})
+                print(f"record_card: {name}: {lost[-1]['how']}", file=sys.stderr, flush=True)
                 break
             part = path.with_name(f"rates.{name}.{start}.json")
-            one_how, one, one_on, stuck = _probe_run(probe, part, commit, [name], end, after, start)
+            one_how, one, one_on, halt = _probe_run(probe, part, commit, [name], end, after, began, start)
             part.unlink(missing_ok=True)
             if one is not None and (one.get("rows") or one.get("costs") or one.get("measures") or one.get("facts")
                                     or name in (one.get("measured") or [])):
@@ -372,7 +412,7 @@ def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_
             if one is not None and name in (one.get("measured") or []):
                 break
             said = one_how or "the probe wrote no table of it"
-            if one_on != name:
+            if not _was_in(one, one_on, name):
                 #: the process ended before the fact began (the deadline, a start that failed): the fact's measures left, lost
                 lost.append({"fact": name, **({"measure": start} if start else {}), "how": f"{said}, before it began"
                              if one_how and not one_how.startswith("not run") else said})
@@ -627,25 +667,25 @@ def clock_throttled(evidence: list[dict]) -> list[str]:
 
 
 def recording_cited(recorded: list[Path]) -> str | None:
-    """THE RECORDING A CARD IS BUILT FROM, as the results store holds it: where `recorded` (`--from`'s directories) are the parts of
-    a stored sample (`<records>/<workspace>/<package>/<target>/<run>/h100_*`, its file `<run>.json` beside the folder), its label
-    and run and the path a citation of the data takes (`data:records/...`); None where they are a loose directory (a recording
-    not stored, which a card must not claim to be one)."""
-    folders = {r.resolve().parent for r in recorded}
-    if len(folders) != 1:
-        return None
-    folder = folders.pop()
-    sample = folder.parent / f"{folder.name}.json"
-    if not sample.is_file():
-        return None
-    doc = json.loads(sample.read_text())
-    if doc.get("run") != folder.name or "label" not in doc:
-        return None
-    parts = folder.parts
-    if "records" not in parts:
-        return None
-    root = len(parts) - 1 - parts[::-1].index("records")
-    return f"{doc['label']} sample {doc['run']} ({'data:' + '/'.join(parts[root:])})"
+    """THE RECORDING A CARD IS BUILT FROM, as the results store holds it: where `recorded` (`--from`'s directories) are the parts
+    of stored samples (`<records>/<workspace>/<package>/<target>/<run>/<lock>`, each sample's file `<run>.json` beside its
+    folder: one sample of every lock, the H100's, or a sample a lock, the B200's), each sample's label and run and the path a
+    citation of the data takes (`data:records/...`), joined; None where any is a loose directory (a recording not stored, which
+    a card must not claim to be one)."""
+    cited = []
+    for folder in sorted({r.resolve().parent for r in recorded}):
+        sample = folder.parent / f"{folder.name}.json"
+        if not sample.is_file():
+            return None
+        doc = json.loads(sample.read_text())
+        if doc.get("run") != folder.name or "label" not in doc:
+            return None
+        parts = folder.parts
+        if "records" not in parts:
+            return None
+        root = len(parts) - 1 - parts[::-1].index("records")
+        cited.append(f"{doc['label']} sample {doc['run']} ({'data:' + '/'.join(parts[root:])})")
+    return "; ".join(cited) or None
 
 
 def _at_clocks(r: dict, tables: list[dict], value: str) -> dict:

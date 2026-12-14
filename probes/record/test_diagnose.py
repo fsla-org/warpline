@@ -104,10 +104,12 @@ class Manifest(unittest.TestCase):
                 self.assertGreater(c["seconds"], 0, c["case"])
 
 
-#: A STAND-IN PROBE: its manifest four cases; `--diagnose` writes a line a case, but dies at `crash.*` and hangs at `hang.*`
+#: A STAND-IN PROBE, the program's protocol: its manifest five cases; `--diagnose` writes a `case NAME` line on its standard
+#: error at each case's start and a line a case to its file, but dies at `crash.*` and hangs at `hang.*`; it writes where its
+#: standard input is (`stdin.txt`)
 STAND_IN = textwrap.dedent('''\
     #!{python}
-    import json, sys, time
+    import json, os, sys, time
     CASES = [{{"case": "core.a", "group": 1, "tier": "core", "supported": True, "seconds": 0.1, "params": {{"x": 1}}, "about": "a"}},
              {{"case": "crash.b", "group": 1, "tier": "core", "supported": True, "seconds": 0.1, "params": {{"x": 2}}, "about": "b"}},
              {{"case": "core.c", "group": 1, "tier": "core", "supported": True, "seconds": 0.1, "params": {{"x": 3}}, "about": "c"}},
@@ -119,7 +121,9 @@ STAND_IN = textwrap.dedent('''\
     out, quick = sys.argv[2], "--quick" in sys.argv
     with open("{order}", "a") as o:
         o.write(" ".join(a for a in sys.argv[4:] if a != "--quick") + "\\n")
+    open("{order}".replace("order.txt", "stdin.txt"), "w").write(os.path.realpath("/proc/self/fd/0"))
     for case in [a for a in sys.argv[4:] if a != "--quick"]:
+        print("case " + case, file=sys.stderr, flush=True)
         c = next(x for x in CASES if x["case"] == case)
         if case.startswith("crash") and not quick:
             sys.exit(134)
@@ -218,6 +222,31 @@ class Runner(unittest.TestCase):
         #: the pass group by group: the hung process (hang.d, then core.e) the last started
         self.assertEqual((where / "order.txt").read_text().split("\n")[:3], ["core.a crash.b core.c", "hang.d core.e", ""])
 
+    def test_a_process_that_starts_no_case_starts_no_other(self):
+        """A process that has not begun its first case START_S after it started (the card held by an earlier process): its
+        case written `not started`, every case left skipped without a process, the run ended with its summary."""
+        where = Path(tempfile.mkdtemp())
+        probe = self.stand_in(where)
+        probe.write_text(probe.read_text().replace('for case in [a for a in', 'time.sleep(30)\nfor case in [a for a in'))
+        start = diagnose.START_S
+        diagnose.START_S = 1
+        try:
+            self.assertEqual(diagnose.run(probe, where / "check", "c0ffee", "check", None, 75), 0)
+        finally:
+            diagnose.START_S = start
+        summary = json.loads((where / "check" / "diagnostics.json").read_text())
+        how = {k: s.get("how", "") for k, s in summary["states"].items()}
+        self.assertTrue(how["core.a"].startswith("not started"), how)
+        for case in ("crash.b", "core.c", "hang.d", "core.e"):
+            self.assertTrue(how[case].startswith("skipped: a probe process did not start its first case"), how)
+        self.assertTrue(summary["stopped"].startswith("a probe process did not start its first case"), summary)
+        self.assertEqual((where / "order.txt").read_text().split("\n"), ["core.a crash.b core.c", ""])
+
+    def test_the_probe_reads_no_input(self):
+        where = Path(tempfile.mkdtemp())
+        diagnose.run(self.stand_in(where), where / "check", "c0ffee", "check", None, 60)
+        self.assertEqual((where / "stdin.txt").read_text(), "/dev/null")
+
     def test_the_deadline_skips_the_rest(self):
         where = Path(tempfile.mkdtemp())
         diagnose.run(self.stand_in(where), where / "full", "c0ffee", "full", None, 0)
@@ -245,7 +274,7 @@ class Runner(unittest.TestCase):
         where = Path(tempfile.mkdtemp())
         probe = self.stand_in(where)
         diagnose.run(probe, where / "b200_check", "c0ffee", "check", None, 60)
-        out = sample.build_diagnostics("@warpline//probes/record:b200_diagnostics", [where / "b200_check"], where / "sample")
+        out = sample.build_diagnostics("@warpline//probes/record:b200_check", [where / "b200_check"], where / "sample")
         doc = json.loads((out / "sample.json").read_text())
         self.assertIn("b200_check/check-g1.jsonl", doc["parts"])
         self.assertEqual(json.loads((out / "recording.json").read_text())["card"], "stand-in")
@@ -263,6 +292,8 @@ class ReaderOverRuns(unittest.TestCase):
         line = next(x for x in text.splitlines() if x.startswith("core.a:"))
         self.assertIn("core.a: valid (quick)", line)
         self.assertIn("THE FULL RUN LOST IT: skipped", line)
+        #: the directories in either order
+        self.assertEqual(diagnose.read([where / "full", where / "check"]), text)
 
 
 class Reader(unittest.TestCase):

@@ -10,18 +10,22 @@ THE PASS (`check`): every case of the manifest (`<probe> --cases`) once with its
 a process of its own (`DIR/check-isolated.jsonl`), then the rest group by group (`DIR/check-g<group>.jsonl`). THE RUN (`full`):
 the core cases of every group first, then the sweeps, then the optional refinements, each (tier, group) one process
 (`DIR/<tier>-g<group>.jsonl`), an isolated case in a process of its own; a case that killed its process in the pass
-(`--checked`: its lost lines, `how` `crashed` or `timed out`) is not run again, its line saying so. A process that dies or
-passes its timeout loses only the case it was running: its line says how (`crashed`, `timed out`), and the cases after it run
-in a new process. A process killed at its timeout that cannot be reaped (REAP_S: a CUDA process whose kernel wedged the card)
-starts no other: its case is written `timed out` and `unkillable`, every case left `skipped`, and the run ends with its summary.
-Past the deadline the cases left are written `skipped`. NOTHING IS DROPPED AND NOTHING JUDGED: the probe's lines are observations, and a case the runner
-lost is a line saying how (`how`). `DIR/diagnostics.json` sums up what the run did: the card, the commit, the lock, each case's
-file and how it was lost where it was, the cases no line names, the processes that failed after their last line
-(`process_failures`). The run always exits 0 with its summary (no manifest: a summary that says so), so the device actions
-behind it on the box (the card's locks) still run.
+(`--checked`: its lost lines, `how` `crashed` or `timed out`) is not run again, its line saying so. A probe process's standard
+input is empty and its output a file read at the runner's own offset (`child_output`). A process that dies or passes its
+timeout loses only the case it was running: its line says how (`crashed`, `timed out`), and the cases after it run in a new
+process. A process that has not begun its first case within START_S (`not started`: the card held by an earlier process), or
+one killed at its timeout that cannot be reaped (REAP_S: a CUDA process whose kernel wedged the card, `unkillable`), starts
+no other: every case left is written `skipped`, and the run ends with its summary. Past the deadline the cases left are
+written `skipped`. NOTHING IS DROPPED AND NOTHING JUDGED: the probe's lines are observations, and a case the runner lost is a
+line saying how (`how`). `DIR/diagnostics.json` sums up what the run did: the card, the commit, the lock, each case's file
+and how it was lost where it was, the cases no line names, the processes that failed after their last line
+(`process_failures`). The run exits 0 with its summary (no manifest: a summary that says so); the device action ends when
+every process of its sandbox has, so a process the driver holds still fails it at its timeout
+(docs/specs/probes/diagnostics.md#the-session).
 
-THE TABLES (`--read`), THE READER'S JUDGMENT: a case's line the full run's over the pass's, but where the full run's is a lost
-line (`how`, no series: skipped, not run, crashed) the pass's observation is kept, the full run's loss named beside it; every
+THE TABLES (`--read`, the directories in any order), THE READER'S JUDGMENT: a case's line the full run's over the pass's, but
+never a lost line (`how`, no series: skipped, not run, crashed) over an observation: the pass's kept, the full run's loss
+named beside it; every
 line judged (`judged`: valid, and its flags: a check that did not hold, the
 waits that gave up, a throttled clock, a light load, how the runner lost it); group 1's cycles a step by width, depth and
 placement with R = 2 c(halves) / c(full) at the same N and the samples' spread, M128's two chains and Full 8 columns wider
@@ -43,18 +47,27 @@ import tempfile
 import time
 from pathlib import Path
 
+import child_output
+
 TIERS = ("core", "sweep", "optional")
 #: a process's timeout: this many seconds, and a few times each of its cases' expected seconds (`seconds` in the manifest)
 PROCESS_SLACK_S = 60
 #: the seconds a process killed at its timeout is waited for before it is left unreaped (UNKILLABLE): no process starts after it
 REAP_S = 30
+#: THE SECONDS a probe process has to start its first case (its `case NAME` line): its CUDA start and its table's fill take
+#: seconds, so a process past this has not reached the card (one an earlier process wedged, in this action or one before it):
+#: it is stopped and no process is started after it
+START_S = 120
+#: how often a running process's output is read (its `case` lines) and its bounds compared
+POLL_S = 0.5
 FORMAT = "warpline-diagnostics/1"
 
 
 def manifest(probe: Path, out: Path) -> dict:
-    """The probe's case manifest (`--cases`), written into `out` and read."""
+    """The probe's case manifest (`--cases`, which reaches no card), written into `out` and read: its standard input empty, its
+    output kept, stopped past START_S."""
     path = out / "cases.json"
-    subprocess.run([str(probe), "--cases", str(path)], check=True)
+    subprocess.run([str(probe), "--cases", str(path)], check=True, stdin=subprocess.DEVNULL, capture_output=True, timeout=START_S)
     return json.loads(path.read_text())
 
 
@@ -121,39 +134,58 @@ def judged(x: dict) -> tuple[bool, list[str]]:
     return ran and not bad and not x.get("waits_gave_up") and not x.get("stopped"), flags
 
 
-class Unkillable(Exception):
-    """A probe process killed at its timeout and still alive REAP_S later: no process is started after it."""
+class Halt(Exception):
+    """A probe process after which no process is started (`why`): it did not start its first case within START_S, or it was
+    killed at its timeout and was still alive REAP_S later; `how` how it ended."""
+
+    def __init__(self, why: str, how: str):
+        super().__init__(f"{why}: {how}")
+        self.why, self.how = why, how
 
 
-def _process(args: list[str], budget: float) -> tuple[str | None, str, bool]:
-    """One probe process (its output to a file, never a pipe a dead child could hold), stopped past `budget` seconds: how it
-    ended (None: exit 0), its output's tail, and whether it was killed and could not be reaped within REAP_S."""
+def _process(args: list[str], budget: float) -> tuple[str | None, str, str | None]:
+    """One probe process, its standard input empty and its output to a file (never a pipe a dead child could hold, never the
+    action's own streams; read by `child_output.Lines`), stopped past `budget` seconds, or where it has not started its first
+    case (its `case` line) START_S after it began: how it ended (None: exit 0), its output's tail, and why no process may be
+    started after it (None: one may): it did not start, or it was killed and could not be reaped within REAP_S."""
     with tempfile.TemporaryFile("w+b") as out:
-        proc = subprocess.Popen(args, stdout=out, stderr=subprocess.STDOUT)
-        stuck = False
-        try:
-            code = proc.wait(timeout=budget)
-            how = None if code == 0 else f"crashed: the process exited {code}"
-        except subprocess.TimeoutExpired:
-            how = f"timed out: the process passed {budget:.0f} s"
+        proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        output = child_output.Lines(out, echo=None)
+        t0, started, how, halt = time.monotonic(), False, None, None
+        while True:
+            try:
+                code = proc.wait(timeout=POLL_S)
+            except subprocess.TimeoutExpired:
+                code = None
+            started = any(line.startswith("case ") for line in output.read(code is not None)) or started
+            if code is not None:
+                how = None if code == 0 else f"crashed: the process exited {code}"
+                break
+            now = time.monotonic() - t0
+            if now >= budget:
+                how = f"timed out: the process passed {budget:.0f} s"
+            elif not started and now >= START_S:
+                how = f"not started: the process began no case within {START_S} s and was stopped"
+                halt = f"a probe process did not start its first case within {START_S} s (the card held)"
+            else:
+                continue
             proc.kill()
             try:
                 proc.wait(timeout=REAP_S)
             except subprocess.TimeoutExpired:
-                stuck = True
                 how += f"; unkillable: still alive {REAP_S} s after it was killed (the card wedged)"
-        out.seek(0, os.SEEK_END)
-        size = out.tell()
-        out.seek(max(0, size - 2000))
-        return how, out.read().decode(errors="replace"), stuck
+                halt = "a probe process could not be reaped (the card wedged)"
+            break
+        return how, output.tail(), halt
 
 
 def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bool, deadline: float, log,
               failures: list[dict] | None = None) -> None:
     """THE CASES `cases` in their order, appended to `path` by the probe, a process at a time: a process that dies or passes
     its timeout costs the case it was running (written lost) and the rest run in the next; past `deadline` the rest are written
-    skipped; a process that fails after its last case's line is appended to `failures` (no case to blame). A process that cannot
-    be reaped (`_process`) costs its case, the rest are written skipped, and `Unkillable` is raised: no process starts after it."""
+    skipped; a process that fails after its last case's line is appended to `failures` (no case to blame). A process after
+    which none may start (`_process`: it did not start, or it cannot be reaped) costs its case, the rest are written skipped,
+    and `Halt` is raised."""
     failures = [] if failures is None else failures
     todo = list(cases)
     while todo:
@@ -167,7 +199,7 @@ def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bo
         before = {x["case"] for x in lines(path)}
         args = [str(probe), "--diagnose", str(path), commit, *(["--quick"] if quick else []), *(c["case"] for c in todo)]
         log(f"diagnose: {len(todo)} case(s) from {todo[0]['case']}, {budget:.0f} s")
-        how, tail, stuck = _process(args, budget)
+        how, tail, halt = _process(args, budget)
         written = {x["case"] for x in lines(path)} - before
         todo = [c for c in todo if c["case"] not in written]
         if how is None:
@@ -185,11 +217,11 @@ def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bo
             with path.open("a") as f:
                 f.write(json.dumps({**lost(todo[0], how, quick), "output": tail[-800:]}) + "\n")
             todo = todo[1:]
-        if stuck:
+        if halt:
             with path.open("a") as f:
                 for c in todo:
-                    f.write(json.dumps(lost(c, "skipped: a probe process could not be reaped (the card wedged)", quick)) + "\n")
-            raise Unkillable(how)
+                    f.write(json.dumps(lost(c, f"skipped: {halt}, so none was started after it", quick)) + "\n")
+            raise Halt(halt, how)
 
 
 def ordered(cases: list[dict], phase: str) -> list[tuple[str, list[dict]]]:
@@ -260,7 +292,7 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
     failures: list[dict] = []
     try:
         doc = manifest(probe, out)
-    except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as e:
+    except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as e:
         #: no manifest, no case: the summary says so and the run still ends (the box's next actions run behind it)
         log(f"diagnose: no case manifest from {probe}: {e}")
         (out / "diagnostics.json").write_text(json.dumps(summary(out, {}, phase, commit, failures, f"no case manifest: {e}"),
@@ -268,7 +300,7 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
         return 0
     deadline = started + deadline_s
     gone = crashed_in(checked)
-    stopped = None
+    stopped, why = None, None
     try:
         for name, cases in ordered(doc["cases"], phase):
             path = out / name
@@ -282,15 +314,14 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
                 if stopped:
                     with path.open("a") as f:
                         for c in chunk:
-                            f.write(json.dumps(lost(c, "skipped: a probe process could not be reaped (the card wedged)",
-                                                    phase == "check")) + "\n")
+                            f.write(json.dumps(lost(c, f"skipped: {why}, so none was started after it", phase == "check")) + "\n")
                     continue
                 try:
                     run_cases(probe, path, chunk, commit, phase == "check", deadline, log, failures)
-                except Unkillable as e:
-                    stopped = f"a probe process could not be reaped: {e}; no process was started after it"
+                except Halt as e:
+                    why, stopped = e.why, f"{e.why}: {e.how}; no process was started after it"
                     log(f"diagnose: {stopped}")
-    except Exception as e:  # the cases written stand; the box's next actions still run
+    except Exception as e:  # the cases written stand, and the summary is written
         stopped = f"the runner stopped: {e!r}"
         log(f"diagnose: {stopped}")
     (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit, failures, stopped), indent=1) + "\n")
@@ -417,23 +448,26 @@ def _observed(x: dict) -> bool:
     return not x.get("how") or bool(x.get("series"))
 
 
+def _kept(had: dict, x: dict) -> dict:
+    """OF TWO LINES OF ONE CASE, the one the reader keeps, whichever order they are read in: an observation over a lost line
+    (`how`, no series), a full run's loss named beside the pass's observation (`later`); else the full run's over the pass's."""
+    if _observed(had) != _observed(x):
+        seen, other = (had, x) if _observed(had) else (x, had)
+        return {**seen, "later": other["how"]} if seen.get("quick") and not other.get("quick") else seen
+    return had if not had.get("quick") and x.get("quick") else x
+
+
 def read(dirs: list[Path]) -> str:
-    """THE TABLES of the directories' case lines (the full run's over the pass's where a case has both, but a full run's lost
-    line, `how` and no series, never over the pass's observation: that is kept, the loss named beside it as `later`), every
-    line judged (`judged`), and the processes that failed after their last line (each directory's summary)."""
+    """THE TABLES of the directories' case lines, in any order (`_kept`: the full run's over the pass's where a case has both,
+    but a lost line, `how` and no series, never over an observation: the pass's is kept, the full run's loss named beside it as
+    `later`), every line judged (`judged`), and the processes that failed after their last line (each directory's summary)."""
     by: dict[str, dict] = {}
     failures = []
     for d in dirs:
         for p in sorted(d.glob("*.jsonl")):
             for x in lines(p):
                 had = by.get(x["case"])
-                if had is not None:
-                    if not had.get("quick") and x.get("quick"):
-                        continue
-                    if not _observed(x) and _observed(had):
-                        by[x["case"]] = {**had, "later": x["how"]}
-                        continue
-                by[x["case"]] = x
+                by[x["case"]] = x if had is None else _kept(had, x)
         summary_path = d / "diagnostics.json"
         if summary_path.exists():
             failures += json.loads(summary_path.read_text()).get("process_failures") or []

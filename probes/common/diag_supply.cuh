@@ -143,17 +143,21 @@ inline void red_case(Diag& x, const DiagCase& c) {
 
 enum BulkRedMode : int { kTmemRedV2 = 0, kTmemRedV4 = 1, kTmemBulk = 2, kStageOnly = 3, kSmemBulk = 4 };
 constexpr const char* kBulkRedNames[] = {"tmem.red_v2", "tmem.red_v4", "tmem.bulk", "tmem.stage", "smem.bulk"};
-//: a row's instructions in the listing's loop (`//probes:sm100a_kernels`, held by sm_100a.declarations.json): its share of the
-//: trip's one LDTM.x8 and the loop's own beside what each mode issues a row
+//: a row's instructions in the listing's loop (`//probes:sm100a_kernels`): its share of the trip's one LDTM.x8 and the loop's
+//: own beside what each mode issues a row. HELD BY THE BUILD: sm_100a.declarations.json bounds each mode's loop's instructions
+//: (the checker's count: every block of the loop, the assembler's divergence fallback among them) and the instructions it
+//: times in it exactly, so a build whose loop differs refuses and these counts are never stale
 constexpr const char* kBulkRedSass[] = {
     "a trip of 4 rows, 31 instructions: LDTM.x8, 4 REDG.E.ADD.F32x2 (a row each), their addresses and the loop's own (~8 a row)",
     "a trip of 4 rows, 23 instructions: LDTM.x8, 2 REDG.E.ADD.F32x4 (a row pair each), their addresses and the loop's own (~6 a row)",
-    "a trip of 4 rows, 119 instructions: LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S (the proxy fence), DEPBAR (the "
-    "group before last read), 4 UBLKRED.G.S.ADD.F32.RN (a row each, each in the assembler's ELECT / R2UR.BROADCAST loop over the "
-    "issuing lane: its operands made uniform) and the loop's own (~30 a row)",
-    "a trip of 4 rows, 31 instructions: LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S, and the loop's own (~8 a row)",
-    "a trip of 4 rows, 91 instructions: DEPBAR, 4 UBLKRED.G.S.ADD.F32.RN each in its ELECT / R2UR.BROADCAST loop, the addresses and "
-    "the loop's own (~23 a row)"};
+    "a trip of 4 rows, 119 instructions on the loop's path (137 with the assembler's divergence fallback for the staging, never "
+    "run by a converged warp): LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S (the proxy fence), DEPBAR (the group "
+    "before last read), 4 UBLKRED.G.S.ADD.F32.RN (a row each, each in the assembler's ELECT / R2UR.BROADCAST loop over the "
+    "issuing lane: its operands made uniform), the commit (UTMACMDFLUSH) and the loop's own (~30 a row)",
+    "a trip of 4 rows, 31 instructions on the loop's path (50 with the assembler's divergence fallback for the staging, never run "
+    "by a converged warp): LDTM.x8, 4 STS.64, MEMBAR.ALL.CTA and FENCE.VIEW.ASYNC.S, and the loop's own (~8 a row)",
+    "a trip of 4 rows, 91 instructions (100 with the pass loop's own around it): DEPBAR, 4 UBLKRED.G.S.ADD.F32.RN each in its "
+    "ELECT / R2UR.BROADCAST loop, the commit (UTMACMDFLUSH), the addresses and the loop's own (~23 a row)"};
 //: the rows a trip (one `tcgen05.ld.32x32b.x8`: 8 columns, 4 rows of 2 or 2 row pairs of 4), a warp's rows a pass
 constexpr int kBulkRedTrip = 4, kBulkRedWarpRows = kRedRows / 4;
 

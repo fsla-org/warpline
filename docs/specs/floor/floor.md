@@ -661,7 +661,7 @@ primitives:
 | `beside_kinds()` | `kinds.cuh` | `issue.beside`: a lone LOP3 warp (4 chains) beside 1, 3, 7 warps issuing LOP3 until it ends, on its sub-core or the others, it the oldest (warp 0) or youngest (warp 28) of a 32-warp CTA's sub-core: its own LOP3 a cycle |
 | `taken_branches()` | `kinds.cuh` | `branch.taken`: 4 LOP3 chains on 4 or 16 warps with a taken branch every 1, 8, 32 steps over a `nanosleep` and a LOP3 no thread runs, warp-uniform (`bra.uni`) or divergent to the assembler (`bra`, wrapped in BSSY/BSYNC), and none: every instruction it runs a cycle an SM |
 | `handoffs()` | `handoff.cuh` | `handoff`: an `mbarrier.arrive` (every lane), a `test_wait` (sm_90's `try_wait` too) succeeding at once, `fence.acq_rel.cta`, a 16-byte `cp.async` a lane (a commit group a trip, waited one trip later), a landed copy's round trip (`cp.async.mbarrier.arrive.noinc` and the wait), and on sm_90 many small bulk copies (`cp.async.bulk` of 128 bytes a lane, 32 to 256 a warp, on 1 to 16 warps): the operations a cycle an SM |
-| `bulk_gather4(row_bytes)`, `bulk_scatter4(row_bytes)` | `bulkrows.cuh` | sm_100a's `bulk.rows` MEASURES (row bytes 16, 32, 64, 128): the copy engine's four-row copies of a 2D tensor, `cp.async.bulk.tensor` `tile::gather4` into shared memory (completed on an mbarrier) and `tile::scatter4` out of it (a bulk group), alone: a table as a tensor of 32-bit words, `row_bytes / 4` a row (a gather's the scattered read's table, 20 L2s at least, so a gathered row's sector-mates were gathered by a recent launch by a chance of 1 in 20 at most; a scatter's the 1 GiB destination), its tensor map built on the host (`cuTensorMapEncodeTiled` through the runtime's driver entry point), one CTA an SM with one thread issuing 4,096 copies of four rows at rows scrambled by an odd multiplier of the copies' index (no two copies of the launch share a row), a gather's D copies a trip with two trips in flight (each its own tiles and barrier, the trip before waited after a trip issues), D 4 to 128 swept (a latency-bound engine's rate rises with its rows in flight), a scatter's 4, 8, 16 copies in flight swept; a row an (op, row size): the rows' bytes a nanosecond, every SM at once. Exact: the last trip's tiles against the table's words (a gather), the last trip's rows read back from the destination against the tiles' words (a scatter). A card of compute capability 10.x alone runs it |
+| `bulk_gather4(row_bytes)`, `bulk_scatter4(row_bytes)` | `bulkrows.cuh` | sm_100a's `bulk.rows` MEASURES (row bytes 16, 32, 64, 128): the copy engine's four-row copies of a 2D tensor, `cp.async.bulk.tensor` `tile::gather4` into shared memory (completed on an mbarrier) and `tile::scatter4` out of it (a bulk group), alone: a table as a tensor of 32-bit words, `row_bytes / 4` a row (a gather's the scattered read's table, 20 L2s at least, so a gathered row's sector-mates were gathered by a recent launch by a chance of 1 in 20 at most; a scatter's a destination of the same size of its own, so a scattered row's sector-mates were written by a recent launch by the same chance at most), its tensor map built on the host (`cuTensorMapEncodeTiled` through the runtime's driver entry point), one CTA an SM with one thread issuing 4,096 copies of four rows at rows scrambled by an odd multiplier of the copies' index (no two copies of the launch share a row), a gather's D copies a trip with two trips in flight (each its own tiles and barrier, the trip before waited after a trip issues), D 4 to 128 swept (a latency-bound engine's rate rises with its rows in flight), a scatter's 4, 8, 16 copies in flight swept; a row an (op, row size): the rows' bytes a nanosecond, every SM at once. Exact: the last trip's tiles against the table's words (a gather: the words its copies landed alone, a slot's first 4 x row bytes; below 128-byte rows the rest of a 512-byte slot is never written and holds what earlier kernels left in shared memory), the last trip's rows read back from the destination against the tiles' words (a scatter). A card of compute capability 10.x alone runs it |
 | `attribute(name)`, `compute_capability()` | `attribute.cuh` | a fact the card states of itself, a runtime attribute (`sm_count`, `l2_bytes`, and the architecture's `warp_size`, `regs_per_cta`, ...) |
 
 A PRIMITIVE AN ARCHITECTURE LACKS IS GUARDED to the ones that have it: the warpgroup MMA's kernels compile their bodies on
@@ -746,8 +746,14 @@ dies (a CUDA error, a signal), passes a fact's bound or the recording's deadline
 less its start) keeps every measure it finished, loses the MEASURE it was on, and runs the fact on from the measure after it
 (the probe's `--from-measure`), again past each measure a process ends in, then each fact after it, a process each under the
 time left, the measures and facts not finished written `lost` with how; a killed process still alive 30 seconds later (the
-card wedged) starts no other, every fact left written lost; the recording exits 0 whatever it measured, and the store takes
-every table written ([the diagnostics](../probes/diagnostics.md#the-session)).
+card wedged) starts no other, and so does a process that has not started its first fact 120 seconds after it began (the card
+held by an earlier process), every fact left written lost; A FACT'S BOUND IS ONE ACROSS EVERY PROCESS THAT RUNS IT (its first
+start carried to the processes that resume it: past it, its measures left are written lost and no process is started for
+them); the probe's standard input is empty and its output goes to a file the recording reads at an offset of its own
+(`child_output.py`), the measure a process ended in read from its table's `partial` where its output was not read to the
+end. The recording exits 0 whatever it measured, and the store takes every table written; the device action around it ends
+only when every process of its sandbox has, so a process the driver holds fails the action at its timeout, with no output
+([the session](../probes/diagnostics.md#the-session)).
 
 THE WORK A TRIP IS THE SASS'S: each primitive prices a trip at its count (`TRIP`, `ACC`, `CHAINS`, `STEPS`, a template
 parameter each) or its constants (`kFloatTrip`, `kPortTrip`, `kPortBatch`), and `//probes:sm90a_check`,
@@ -795,8 +801,11 @@ environment of fsla-devtools', `@warpline_env`, routed to the machine whose sand
 STORED sample's `h100_*` and CITES IT
 (`record_card.recording_cited`: its `about` names the label, the run and the sample's path in the store, as fsla cites a record); the 2026-12-02 recordings are
 backfilled samples of that label. `//probes/record:b200` is the B200's the same way (the probe `sm100a`, `card_b200`,
-900 to 1950 MHz, with `b200.sample` and `b200.store`), which a machine whose router serves no B200 platform refuses, with
-one difference: EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
+900 to 1950 MHz), which a machine whose router serves no B200 platform refuses, with two differences. EACH LOCK IS ITS OWN
+SAMPLE AND STORE (`stored`: `b200_<mhz>.sample` and `b200_<mhz>.store`, the lock's table at its own label
+`@warpline//probes/record:b200_<mhz>`), so a lock whose action fails costs only its own store
+([the session](../probes/diagnostics.md#the-session)); the card is written from the locks that are stored, each lock's run of
+the session (`--from <records>/warpline/probes/record/b200_*/<run>/b200_*`), and cites each sample. And EACH FACT IS VARIED ONLY ALONG WHAT MOVES IT (`once_at_highest`). The schema says, per stream, whether the SM
 clock moves its rate in its native unit (its `situated_by` names `clock`: [the rates](../facts/hardware-facts.md#the-rates)):
 HBM's and the L2's do, the SM's own streams do not (within 1% across the H100's 8 locks). Its 1950 MHz lock runs every fact; each
 lock below it runs the clocked streams' facts alone (`record_card --clocked-only`, the probe's `--facts=`), so a

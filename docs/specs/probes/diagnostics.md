@@ -115,7 +115,8 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    apart, the STAGING alone (tensor memory -> registers -> `st.shared` -> fence) and the BULK REDUCTION alone (from rows staged
    once). Each the cycles to issue and to perform a 128 useful bytes, a drain warp's cycles to issue a row, and the listing's
    instructions a row (the bulk reduction's issue is the assembler's ELECT loop around each instruction, its operands made
-   uniform); channel c adds c + 1, the sums held after the kernel's boundary, the staged words of the last trip held. The
+   uniform), every count it states held by the build (`sm_100a.declarations.json` bounds each mode's loop's instructions and
+   the instructions it times in it exactly); channel c adds c + 1, the sums held after the kernel's boundary, the staged words of the last trip held. The
    new forms (the v4 reduction, the bulk reduction) are isolated; a warmed 16 MiB table of 128- and 64-byte rows gathered by irregular row lists into 64-row slots, two in flight, by
    `tile::gather4` and by `cp.async.cg` (the same destination layout), a consumer warp reading each slot; contiguous 8 and 16 KiB
    tiles of the 1 GiB table (HBM-sourced) by tile-mode TMA at 1 and 2 stages; the producer's overlap: an M128 N128 SS
@@ -135,16 +136,19 @@ THE RUNNER (`probes/record/diagnose.py`) runs a card's cases on the card at one 
 (`probe_diagnostics`, `bazel/private/recording.bzl`): the PASS (`--phase check`: every case `--quick`, the isolated cases first,
 each a process of its own, `check-isolated.jsonl`, then the rest group by group, `check-g<g>.jsonl`), then the RUN (`--phase
 full`: the core cases of every group, then the sweeps, then the optional ones, one process a tier and group, an isolated case
-a process of its own, `<tier>-g<g>.jsonl`). A process that dies or passes its timeout costs only the case it was running:
-its line says how (`how`: `crashed`, `timed out`), and the cases after it run in a new process; a process killed at its
-timeout and still alive 30 seconds later (a CUDA process the driver holds: the card wedged) is left, no process is started
-after it, its case written `unkillable` and every case left `skipped`; a process that fails after its last case's line is
-named in the summary (`process_failures`); a case the pass lost (its line's `how`) is not run again, its line saying so;
-past the runner's deadline (the action's timeout less 300 seconds) the cases left are written `skipped`. Nothing is dropped
-and nothing judged: `diagnostics.json` sums up what the run did (each case's file and how it was lost where it was, the
-cases no line names, the failed processes), and the runner always exits 0 with it (no manifest: a summary that says so), so
-the actions behind it on the box still run. `--read DIR...` judges and prints, a case's full-run line over its pass line
-but never a full-run line that lost the case (`how`, no series) over the pass's observation (kept, the loss named beside it):
+a process of its own, `<tier>-g<g>.jsonl`). A probe process's standard input is empty and its output goes to a file of the
+runner's, read at an offset of its own (`child_output.py`), never the action's own streams. A process that dies or passes
+its timeout costs only the case it was running: its line says how (`how`: `crashed`, `timed out`), and the cases after it
+run in a new process; a process that has not begun its first case (its `case` line) 120 seconds after it started has not
+reached the card (one an earlier process wedged), and a process killed at its timeout and still alive 30 seconds later (a
+CUDA process the driver holds: the card wedged) is left: either way no process is started after it, its case written `not
+started` or `unkillable` and every case left `skipped`; a process that fails after its last case's line is named in the
+summary (`process_failures`); a case the pass lost (its line's `how`) is not run again, its line saying so; past the
+runner's deadline (the action's timeout less 300 seconds) the cases left are written `skipped`. Nothing is dropped and
+nothing judged: `diagnostics.json` sums up what the run did (each case's file and how it was lost where it was, the cases no
+line names, the failed processes), and the runner exits 0 with it (no manifest: a summary that says so). `--read DIR...`
+judges and prints, the directories in any order, a case's full-run line over its pass line but never a lost line (`how`,
+no series) over an observation (the pass's kept, the full run's loss named beside it):
 group 1's cycles a step by width and depth, a
 thread's issue and the warp's, with R = 2 c(halves) / c(full) at the same N and its spread, M128's two chains and Full 8
 columns wider beside, the issuer's floor X at the depth (the least of its one- and two-chain N8 cases) and its share of R (2 X /
@@ -152,25 +156,37 @@ c(full), R flagged ISSUE-BOUND past 0.8); then every case's series, validity, ch
 `issue-bound` (a step's cycles below 1.5 X, every case but the floor's own), `unsaturated` (a deeper commit group of the same
 shape at least 5% faster a step, or the deepest still 5% faster than the one before it) and group 5's clock.
 
-THE B200's SESSION is one box (`//probes/record:b200`, `:b200_check` and `:b200_diagnostics`, all of the box affinity
+THE B200's SESSION is one box (`//probes/record:b200`'s locks, `:b200_check` and `:b200_diagnostics`, all of the box affinity
 `b200`, [the router](https://github.com/fsla-org/fsla-devtools/blob/master/docs/specs/router/router.md#affinity)), each needing
-the card (`card_b200`: a measurement of one card names it, [GPU routing](https://github.com/fsla-org/fsla-devtools/blob/master/docs/specs/router/gpu-routing.md#gpu-routing)), THE CARD FIRST
-(Blake, 2026-12-14): the card's 8 locks behind nothing, the pass behind every lock (their directories its input: an order,
-unread), the run behind the pass (its input the pass's directory), each diagnostic at 1500 MHz, so a diagnostic that wedges
-the card costs no lock; `:b200_diagnostics.sample` and `.store` store the pass and the run together at the label
-`@warpline//probes/record:b200_diagnostics`, beside the card's own sample. RAW DATA IS NEVER BLOCKED BY JUDGING IT (Blake,
-2026-12-14): every action ends within its deadline with its raw output written and exits 0 whatever it measured (a lock's
-recording its table, its lost facts and measures named, [the probes](../floor/floor.md#the-probes); the runner its lines and
-summary), and the stores take whatever was written (`b200.sample` every lock's table, a lock whose table holds no row named
-`empty`); only the card's writer and the reader judge. Bazel runs no action whose input failed, so an action that fails
-anyway (the box lost) holds back what depends on it (the diagnostics behind a failed lock, `b200.sample` behind a failed lock);
-`--keep_going` keeps every other branch going (the card's store beside the diagnostics), and an action that passed is in the
-remote cache, so building the stores again takes it as it is. THE SESSION'S WORST CASE is its actions' timeouts: 1500
-(1950 MHz, every fact) + 7 x 900 (the lower locks, the clocked facts alone) + 900 (the pass) + 1500 (the run) = 10,200 s,
-2.83 h, about $9.4 at $3.3/h and $10.2 with the box's start.
+the card (`card_b200`: a measurement of one card names it, [GPU routing](https://github.com/fsla-org/fsla-devtools/blob/master/docs/specs/router/gpu-routing.md#gpu-routing)),
+in TWO COMMANDS IN ORDER, THE CARD FIRST (Blake, 2026-12-14): the card's 8 locks and their stores, then the pass, the run
+(behind the pass: its input the pass's directory) and their stores, each diagnostic at 1500 MHz. The second command depends on
+nothing of the first, so a diagnostic that wedges the card costs no lock and a lock that fails costs no diagnostic. ONE
+FAILED ACTION COSTS ONLY ITSELF: EACH LOCK IS ITS OWN SAMPLE AND STORE (`b200_<mhz>.sample` and `.store`, the lock's table
+stored at the lock's own label `@warpline//probes/record:b200_<mhz>`, `probe_recordings`' `stored`), so a lock that fails costs
+its own store and no other lock's, and the card's writer reads the locks that are stored ([the probes](../floor/floor.md#the-probes));
+the pass and the run each their own (`:b200_check.store`, `:b200_diagnostics.store`, at their own labels), so a run that
+fails costs only itself, and a pass that fails costs the run as well, which reads the pass's directory.
 
-    bazel build --gpu_work --keep_going //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
-    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_diagnostics/<run>/b200_*
+RAW DATA IS NEVER BLOCKED BY JUDGING IT (Blake, 2026-12-14): each lock's recording and the runner end within their deadlines
+with their raw output written and exit 0 whatever they measured (a lock's recording its table, its lost facts and measures
+named, [the probes](../floor/floor.md#the-probes); the runner its lines and summary), and the stores take whatever was
+written (a lock whose table holds no row named `empty`); only the card's writer and the reader judge. WHAT A FAILED ACTION
+LEAVES: on the box an action runs as the first process of a PID namespace of its own (its sandbox), and it ends only when
+every process in it has, so a probe process the driver holds (killed, and still alive 30 seconds later: the card wedged)
+keeps its action running to its step timeout whatever the runner writes, where the action FAILS, as one does whose box is
+lost or whose start passes its margin. A failed action leaves NO OUTPUT: Bazel returns and caches nothing of it, and nothing
+that depends on it runs (its own store; the run behind a failed pass), while `--keep_going` keeps every other action going.
+An action that passed is in the remote cache: where a command ends before its stores have run (the desk lost, an interrupt),
+building again the stores of the actions that passed, and never of one whose action failed (that would run it again on a
+box), takes each from the cache, starts no box, and stores it. THE SESSION'S WORST CASE is its actions' timeouts: 1500 (1950
+MHz, every fact) + 7 x 900 (the lower locks, the clocked facts alone) = 7,800 s, then 900 (the pass) + 1500 (the run) =
+2,400 s: 10,200 s, 2.83 h, about $9.4 at $3.3/h and $10.2 with the box's start. The second command follows the first
+whatever it ended with (`;`, never `&&`), within the box's idle hold:
+
+    bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
+    bazel build --gpu_work --keep_going //probes/record:b200_check.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_check/<run>/b200_check <records>/warpline/probes/record/b200_diagnostics/<run>/b200_diagnostics
 
 `//probes:sm100a_check` holds every diagnostic kernel to the SASS rules, its own declarations in
 `probes/common/sm_100a.declarations.json` (its stamps, the dealloc's calls, a single issuer's joins); `//probes/record:test_diagnose`
@@ -205,3 +221,8 @@ tmem": the whole path from tensor memory each way, the staging's cost apart.
 Blake (2026-12-14), "Ok" to: the card first: the session runs the card's 8 locks first, then the correctness pass and the
 diagnostics, so a diagnostic that wedges the GPU cannot cost the card. And to the card model as a need (fsla-devtools'): a
 measurement that must run on one card names it (`card_b200`), never its architecture beside it.
+
+Blake (2026-12-14), on the fourth reviews (an action on the box ends only when every process of its sandbox has, so a probe
+process the driver holds fails it whatever the runner writes): raw data is never blocked by judging it, the stores take what
+completed, and the card first, so a diagnostic cannot cost the card: one failed action costs only itself (a store a lock, the
+pass's and the run's their own) and the diagnostics depend on no lock (the session two commands in order).
