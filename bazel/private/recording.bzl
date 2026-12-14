@@ -64,6 +64,8 @@ def _probe_recording_impl(ctx):
     args.add("--commit", commit)
     if ctx.attr.clocked_only:
         args.add("--clocked-only")
+    if ctx.attr.deadline_s > 0:
+        args.add("--deadline-s", str(ctx.attr.deadline_s))
     ctx.actions.run(
         executable = ctx.executable._record,
         arguments = [args],
@@ -84,13 +86,18 @@ _probe_recording = rule(
     attrs = {
         "probe": attr.label(mandatory = True, executable = True, cfg = "target", doc = "the card's architecture's probe program"),
         "clocked_only": attr.bool(default = False, doc = "measure only the facts the SM clock moves (`record_card --clocked-only`)"),
+        "deadline_s": attr.int(default = 0, doc = "the seconds `record_card` ends its table within (`--deadline-s`: the action's timeout less its start); 0: none"),
         "after": attr.label_list(doc = "device actions this one runs after (their outputs its inputs, unread)"),
         "_record": attr.label(default = "//probes/record:card", executable = True, cfg = config.exec(DEVICE)),
     },
 )
 
+#: the seconds of a recording's action its start takes (the box's environment, the tables' fill) and `record_card` keeps for
+#: writing: its deadline is its timeout less these, so it always ends with its table before the action's timeout
+_RECORDING_START_S = 120
+
 def _probe_recording_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, tags):
-    _probe_recording(name = name, probe = probe, tags = tags, visibility = visibility, **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None))
+    _probe_recording(name = name, probe = probe, tags = tags, visibility = visibility, deadline_s = timeout_s - _RECORDING_START_S, **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None))
 
 probe_recording = macro(
     implementation = _probe_recording_macro_impl,
@@ -153,18 +160,20 @@ floor_recording = macro(
     doc = "The floor's test kernels' runs (stamped and profiled) on a card its `needs` route it to (the profiler's counters among them), its stated timeout seconds, and each kernel's `work` declaration.",
 )
 
-def _probe_recordings_impl(name, visibility, probe, clocks_mhz, needs, timeout_s, once_at_highest, after, affinity, tags):
+def _probe_recordings_impl(name, visibility, probe, clocks_mhz, needs, timeout_s, lower_timeout_s, once_at_highest, after, affinity, tags):
     names = []
     highest = max(clocks_mhz)
     for mhz in clocks_mhz:
         each = "%s_%s%d" % (name, "0" if mhz < 1000 else "", mhz)
+        timeout = lower_timeout_s if lower_timeout_s > 0 and mhz != highest else timeout_s
         _probe_recording(
             name = each,
             probe = probe,
             clocked_only = once_at_highest and mhz != highest,
+            deadline_s = timeout - _RECORDING_START_S,
             after = after,
             tags = tags,
-            **device_routing(each, needs, timeout_s, mhz, affinity = affinity or None)
+            **device_routing(each, needs, timeout, mhz, affinity = affinity or None)
         )
         names.append(":" + each)
     native.filegroup(name = name, srcs = names, tags = tags, visibility = visibility)
@@ -176,6 +185,7 @@ probe_recordings = macro(
         "clocks_mhz": attr.int_list(mandatory = True, configurable = False, doc = "the SM clock levels it is recorded at, one device action each (`<name>_<mhz>`, four digits)"),
         "needs": attr.string_list(mandatory = True, configurable = False),
         "timeout_s": attr.int(mandatory = True, configurable = False),
+        "lower_timeout_s": attr.int(default = 0, configurable = False, doc = "the timeout of every lock below the highest (0: `timeout_s`): a lock that measures the clocked facts alone (`once_at_highest`) states its own"),
         "once_at_highest": attr.bool(default = False, configurable = False, doc = "every fact at the highest clock, and below it only the facts the SM clock moves (the schema's clock-situated streams): a clock-independent row measured once"),
         "after": attr.label_list(configurable = False, doc = "device actions every lock runs after on its box (an order: their outputs are inputs, unread)"),
         "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key every lock declares (`device_routing`'s `affinity`): the actions of one key run on one box"),

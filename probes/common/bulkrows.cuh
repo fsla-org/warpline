@@ -5,8 +5,10 @@
 // words, `row_bytes / 4` words a row (a tensor map the host builds, `cuTensorMapEncodeTiled` through the runtime's driver entry
 // point, no link to the driver); a copy's box is one row of the tensor, the four rows at four row indices a copy. A CTA an SM,
 // one thread issuing (the engine's own work is the rate measured), kBulkCopies copies each (kBulkRowsPerCta rows), the row
-// indices a bijective scramble of the copies' running index (a multiplier odd modulo the table's rows), so no two copies of the
-// launch touch one row and the rows are scattered over the table far past the L2. The copies in flight (4, 8, 16: each its own
+// indices a bijective scramble of the copies' running index over the launches (a multiplier odd modulo the table's rows; the
+// launch's index a term of it), so no two copies of a launch touch one row, each launch touches rows the ones before it did
+// not (a launch's rows, 16 bytes a row, are 2.4 M rows on 148 SMs: their sectors would sit in a B200's L2 were every launch to
+// read the same ones), and the rows are scattered over the table far past the L2. The copies in flight (4, 8, 16: each its own
 // shared tile) is swept. Exact: the last trip's tiles read back against the table's words (a gather), and the rows the last trip
 // scattered read back from the destination against the tile's words (a scatter).
 #pragma once
@@ -24,9 +26,10 @@ constexpr int kBulkCopies = 4096, kBulkRowsPerCta = 4 * kBulkCopies, kBulkTileWo
 //: the scramble's odd multiplier
 constexpr uint32_t kBulkMul = 2654435761u;
 
-//: the table row copy `c` row `j` of CTA `cta` is at (`rows` a power of two, past the launch's rows): a bijection of its index
-__host__ __device__ inline uint32_t bulk_row(uint32_t cta, uint32_t c, uint32_t j, uint32_t rows) {
-  return ((cta * kBulkCopies + c) * 4 + j) * kBulkMul & (rows - 1);
+//: the table row copy `c` row `j` of CTA `cta` of `ctas` in the launch `launch` is at (`rows` a power of two, past a launch's
+//: rows): a bijection of its running index over the launches (rows wrap only after the table's rows, 27 launches at 16 bytes)
+__host__ __device__ inline uint32_t bulk_row(uint32_t launch, uint32_t ctas, uint32_t cta, uint32_t c, uint32_t j, uint32_t rows) {
+  return (((launch * ctas + cta) * kBulkCopies + c) * 4 + j) * kBulkMul & (rows - 1);
 }
 
 //: the word of tile slot `k` at `w` a scatter writes
@@ -38,7 +41,7 @@ __host__ __device__ inline uint32_t bulk_tile_word(uint32_t cta, uint32_t k, uin
 #define PROBES_BULK_SM100 1
 #endif
 
-//: a wait on a trip's barrier, bounded (`bounded_wait`: a hang is the row's failed check)
+//: a wait on a trip's barrier, bounded (`bounded_wait`: a hang is recorded and its launch ends)
 __device__ __forceinline__ void bulk_wait(uint32_t bar, uint32_t parity) {
 #ifdef PROBES_BULK_SM100
   bounded_wait(bar, parity);
@@ -48,8 +51,8 @@ __device__ __forceinline__ void bulk_wait(uint32_t bar, uint32_t parity) {
 //: GATHER4: the CTA's thread 0 issues D copies a trip, each four rows into its own tile, then waits for the trip's bytes;
 //: `trips` trips; then every thread sums the last trip's tiles' words it holds
 template <int ROW, int D>
-__global__ void __launch_bounds__(kThreads, 1) bulk_gather(const __grid_constant__ CUtensorMap map, uint32_t rows, uint32_t* sums,
-                                                          Span* s) {
+__global__ void __launch_bounds__(kThreads, 1) bulk_gather(const __grid_constant__ CUtensorMap map, uint32_t rows, uint32_t launch,
+                                                          uint32_t* sums, Span* s) {
   __shared__ __align__(128) uint32_t tiles[D * kBulkTileWords];
   __shared__ __align__(8) uint64_t bar;
   const uint32_t at = shared_address(tiles), b = shared_address(&bar);
@@ -72,8 +75,9 @@ __global__ void __launch_bounds__(kThreads, 1) bulk_gather(const __grid_constant
         const uint32_t c = t * D + k, dst = at + k * kBulkTileWords * 4;
         asm volatile(
             "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];"
-            ::"r"(dst), "l"(&map), "r"(0), "r"(bulk_row(blockIdx.x, c, 0, rows)), "r"(bulk_row(blockIdx.x, c, 1, rows)),
-              "r"(bulk_row(blockIdx.x, c, 2, rows)), "r"(bulk_row(blockIdx.x, c, 3, rows)), "r"(b) : "memory");
+            ::"r"(dst), "l"(&map), "r"(0), "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 0, rows)),
+              "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 1, rows)), "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 2, rows)),
+              "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 3, rows)), "r"(b) : "memory");
       }
 #endif
       bulk_wait(b, t & 1);
@@ -90,7 +94,8 @@ __global__ void __launch_bounds__(kThreads, 1) bulk_gather(const __grid_constant
 //: bulk group a trip, the group before the last waited for (a tile is read, never written, so the copies in flight only
 //: contend), and the last trip's rows waited for whole
 template <int ROW, int D>
-__global__ void __launch_bounds__(kThreads, 1) bulk_scatter(const __grid_constant__ CUtensorMap map, uint32_t rows, Span* s) {
+__global__ void __launch_bounds__(kThreads, 1) bulk_scatter(const __grid_constant__ CUtensorMap map, uint32_t rows, uint32_t launch,
+                                                           Span* s) {
   __shared__ __align__(128) uint32_t tiles[D * kBulkTileWords];
   constexpr uint32_t words = ROW / 4;
   for (uint32_t w = threadIdx.x; w < D * kBulkTileWords; w += kThreads)
@@ -110,8 +115,9 @@ __global__ void __launch_bounds__(kThreads, 1) bulk_scatter(const __grid_constan
         const uint32_t c = t * D + k, src = at + k * kBulkTileWords * 4;
         asm volatile(
             "cp.async.bulk.tensor.2d.global.shared::cta.tile::scatter4.bulk_group [%0, {%1, %2, %3, %4, %5}], [%6];"
-            ::"l"(&map), "r"(0), "r"(bulk_row(blockIdx.x, c, 0, rows)), "r"(bulk_row(blockIdx.x, c, 1, rows)),
-              "r"(bulk_row(blockIdx.x, c, 2, rows)), "r"(bulk_row(blockIdx.x, c, 3, rows)), "r"(src) : "memory");
+            ::"l"(&map), "r"(0), "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 0, rows)),
+              "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 1, rows)), "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 2, rows)),
+              "r"(bulk_row(launch, gridDim.x, blockIdx.x, c, 3, rows)), "r"(src) : "memory");
       }
       asm volatile("cp.async.bulk.commit_group;" ::: "memory");
       asm volatile("cp.async.bulk.wait_group.read 1;" ::: "memory");
@@ -154,7 +160,7 @@ inline CUtensorMap bulk_map(void* base, uint32_t row_bytes, uint32_t rows) {
 
 //: the gather's last trip's tiles against the table: each thread's sum of the words it holds
 template <int D>
-std::string bulk_gather_check(const Device& d, int row, int ctas, uint32_t rows) {
+std::string bulk_gather_check(const Device& d, int row, int ctas, uint32_t rows, uint32_t launch) {
   std::vector<uint32_t> got(static_cast<size_t>(ctas) * kThreads);
   CK(cudaMemcpy(got.data(), d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
   const uint32_t words = row / 4;
@@ -163,7 +169,7 @@ std::string bulk_gather_check(const Device& d, int row, int ctas, uint32_t rows)
     std::vector<uint32_t> tile(D * kBulkTileWords, 0);
     for (int k = 0; k < D; ++k)
       for (uint32_t j = 0; j < 4; ++j) {
-        const uint64_t at = static_cast<uint64_t>(bulk_row(cta, kBulkCopies - D + k, j, rows)) * words;
+        const uint64_t at = static_cast<uint64_t>(bulk_row(launch, ctas, cta, kBulkCopies - D + k, j, rows)) * words;
         for (uint32_t c = 0; c < words; ++c) tile[k * kBulkTileWords + j * words + c] = word_of(at + c);
       }
     for (uint32_t t = 0; t < kThreads; ++t) {
@@ -177,14 +183,14 @@ std::string bulk_gather_check(const Device& d, int row, int ctas, uint32_t rows)
 
 //: the scatter's last trip's rows read back from the destination against the tile's words
 template <int D>
-std::string bulk_scatter_check(const Device& d, int row, int ctas, uint32_t rows) {
+std::string bulk_scatter_check(const Device& d, int row, int ctas, uint32_t rows, uint32_t launch) {
   const uint32_t words = row / 4;
   std::vector<uint32_t> got(words);
   long long wrong = 0, checked = 0;
   for (int cta = 0; cta < ctas; ++cta)
     for (int k = 0; k < D; ++k)
       for (uint32_t j = 0; j < 4; ++j, ++checked) {
-        const uint64_t at = static_cast<uint64_t>(bulk_row(cta, kBulkCopies - D + k, j, rows)) * words;
+        const uint64_t at = static_cast<uint64_t>(bulk_row(launch, ctas, cta, kBulkCopies - D + k, j, rows)) * words;
         CK(cudaMemcpy(got.data(), reinterpret_cast<const uint32_t*>(d.dst) + at, words * 4, cudaMemcpyDeviceToHost));
         bool same = true;
         for (uint32_t c = 0; c < words; ++c) same &= got[c] == bulk_tile_word(cta, k, j * words + c);
@@ -203,6 +209,8 @@ void bulk_rows_of(Device& d, std::string_view fact, bool scatter) {
   const int S = d.sms;
   const uint32_t rows = static_cast<uint32_t>((1ull << 30) / ROW);
   const CUtensorMap from = bulk_map(d.src, ROW, rows), to = bulk_map(d.dst, ROW, rows);
+  //: every launch's index, the scramble's term (each launch new rows); the check reads the last's
+  uint32_t launches = 0;
   std::optional<Row> row = sweep<4, 8, 16>([&](auto n) -> std::optional<Row> {
     constexpr int D = decltype(n)::value;
     return measure(
@@ -213,10 +221,17 @@ void bulk_rows_of(Device& d, std::string_view fact, bool scatter) {
              " in flight, one thread issuing: the rows' bytes a nanosecond, every SM at once",
          ""},
         [&] {
-          if (scatter) bulk_scatter<ROW, D><<<S, kThreads>>>(to, rows, d.spans);
-          else bulk_gather<ROW, D><<<S, kThreads>>>(from, rows, d.sums, d.spans);
+          ++launches;
+          if (scatter) bulk_scatter<ROW, D><<<S, kThreads>>>(to, rows, launches, d.spans);
+          else bulk_gather<ROW, D><<<S, kThreads>>>(from, rows, launches, d.sums, d.spans);
         },
-        [&] { return with_waits(scatter ? bulk_scatter_check<D>(d, ROW, S, rows) : bulk_gather_check<D>(d, ROW, S, rows)); });
+        [&] {
+          //: the table against the L2: a launch's rows come back to the L2 only after the table's every row
+          counted(static_cast<uint64_t>(rows) * ROW < 4ull * static_cast<uint64_t>(d.l2), 1,
+                  "the table's bytes at least 4 x the L2's (" + std::to_string(static_cast<uint64_t>(rows) * ROW) + " against " +
+                      std::to_string(d.l2) + ")");
+          return scatter ? bulk_scatter_check<D>(d, ROW, S, rows, launches) : bulk_gather_check<D>(d, ROW, S, rows, launches);
+        });
   });
   if (row) d.measures.push_back(*row);
 }

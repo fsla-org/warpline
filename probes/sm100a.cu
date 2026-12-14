@@ -131,20 +131,48 @@ std::vector<DiagCase> sm100a_cases() {
                                   " (whether the step's cost moves with N)",
                               0.5));
     }
+  // M128 TWO CHAINS (Columns at M128: D0 [0, N) and D1 [128, 128 + N), every lane, alternating): R's denominator against two
+  // independent accumulators, so a Full slowed by one chain's accumulate latency is seen
+  for (int depth : {8, 32})
+    for (int n : {40, 64, 72}) {
+      v.push_back(diag_case("g1.m128.columns.n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case,
+                            {kColumns, 128, n, depth, 1, kF16}, bf16_params(128, n, depth, "columns", "tmem"),
+                            "m128n" + num(n) + "k16 kind::f16, A in tensor memory, two D tiles alternating (Full's two-chain "
+                            "control)" + (n % 16 ? restricted : std::string()),
+                            0.5));
+      isolate(n % 16 != 0);
+    }
   // THE ISSUER'S FLOOR: M64 N8 (a step of 2 to 4 pipe cycles), so its cycles a step are the single issuer's own: a row whose
-  // cycles a step are near it is issue-bound, not the tensor pipe's
+  // cycles a step are near it is issue-bound, not the tensor pipe's; Halves at N8 beside Fixed (two chains), so the floor is the
+  // issue's and not one chain's accumulate latency (the reader takes the least of the two)
   for (int depth : {8, 4, 16, 32})
     v.push_back(diag_case("g1.m64.fixed.n8.d" + num(depth), 1, Tier::core, seq_case, {kFixed, 64, 8, depth, 1, kF16},
                           bf16_params(64, 8, depth, "fixed", "tmem"),
                           "m64n8k16 kind::f16, A in tensor memory, one A and D: the issuer's floor (the pipe's time a step far below it)",
                           0.5));
+  for (int depth : {8, 32})
+    v.push_back(diag_case("g1.m64.halves.n8.d" + num(depth), 1, Tier::core, seq_case, {kHalves, 64, 8, depth, 1, kF16},
+                          bf16_params(64, 8, depth, "halves", "tmem"),
+                          "m64n8k16 kind::f16, A in tensor memory, halves: the issuer's floor at two chains", 0.5));
   // THE WARP'S ISSUE: the same steps from warp 0 whole, one lane elected once before the loop, no loop over the warp's lanes
-  // around a step (the floor, the placements and M128 at N40, N64, N72)
-  for (int depth : {8, 16}) {
+  // around a step (the floor, the placements, M128 Full and its two-chain control at N40, N64, N72), to depth 32: the
+  // wrapper-free form, whose saturation decides R
+  for (int depth : {8, 16, 32}) {
     v.push_back(diag_case("g1.warp.m64.fixed.n8.d" + num(depth), 1, tier_of(depth), seq_case, {kFixed, 64, 8, depth, 1, kF16, 0, 1},
                           bf16_params(64, 8, depth, "fixed", "tmem") + ", \"issue\": \"warp\"",
                           "m64n8k16 issued by warp 0, elect.sync once: the warp's issue floor", 0.5));
+    v.push_back(diag_case("g1.warp.m64.halves.n8.d" + num(depth), 1, tier_of(depth), seq_case, {kHalves, 64, 8, depth, 1, kF16, 0, 1},
+                          bf16_params(64, 8, depth, "halves", "tmem") + ", \"issue\": \"warp\"",
+                          "m64n8k16, halves, issued by warp 0, elect.sync once: the warp's issue floor at two chains", 0.5));
     for (int n : {40, 64, 72}) {
+      if (depth != 16) {
+        v.push_back(diag_case("g1.warp.m128.columns.n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case,
+                              {kColumns, 128, n, depth, 1, kF16, 0, 1}, bf16_params(128, n, depth, "columns", "tmem") + ", \"issue\": \"warp\"",
+                              "m128n" + num(n) + "k16, two D tiles alternating, issued by warp 0, elect.sync once" +
+                                  (n % 16 ? restricted : std::string()),
+                              0.5));
+        isolate(n % 16 != 0);
+      }
       for (int mode : {kFixed, kColumns, kHalves})
         v.push_back(diag_case("g1.warp.m64." + std::string(modes[mode]) + ".n" + num(n) + ".d" + num(depth), 1, tier_of(depth), seq_case,
                               {mode, 64, n, depth, 1, kF16, 0, 1}, bf16_params(64, n, depth, modes[mode], "tmem") + ", \"issue\": \"warp\"",

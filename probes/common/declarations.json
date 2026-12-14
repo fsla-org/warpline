@@ -1,4 +1,6 @@
 {"declarations": [
+  {"kernel": "probes::", "rule": "clock_read", "at": "global timer", "allow": 8,
+   "reason": "a probe reads the global timer at its span's two edges, and each bounded wait (core.cuh's `bounded`) once a try past its first: the wait's give-up bound, read only by a wait that did not complete at once"},
   {"kernel": "probes::", "rule": "clock_read", "allow": 4,
    "reason": "a probe times its own span: it reads the cycle counter and the global timer at the span's two edges"},
   {"kernel": "^void probes::hbm_read<\\(int\\)2>\\(", "check": "bound", "figure": "loops/(stream\\.cuh/1|loop 1)/class/global", "exactly": 2,
@@ -422,5 +424,7 @@
   {"kernel": "^void probes::kind_loop<", "rule": "expansion_wide_integer", "allow": 1,
    "reason": "a thread's words' place in the output, once after the loop: its index times the words a thread (a 64-bit offset where the assembler widens it), outside the trip the rate is priced at"},
   {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)32, \\(int\\)32>\\(", "check": "bound", "figure": "loops/(atomic\\.cuh/1|loop 1)/class/global", "exactly": 32,
-   "reason": "TRIP 32: 32 independent atom.global.add.u32 a warp a trip, all lanes: the count the sweep extends to where it is still rising at 16"}
+   "reason": "TRIP 32: 32 independent atom.global.add.u32 a warp a trip, all lanes: the count the sweep extends to where it is still rising at 16"},
+  {"kernel": "probes::", "rule": "load_in_trip", "allow": 4,
+   "reason": "a bounded wait (core.cuh's `bounded`) that has waited 20 us reads the card's count of waits that gave up (its give-up sticky), and the assembler may compare it in the try that loaded it: a read no timed operation waits for (a wait past 20 us is a hang's, or a CTA pair's whole launch), one a wait in a loop (the dependent hand-off's three a transaction, the most)"}
 ]}

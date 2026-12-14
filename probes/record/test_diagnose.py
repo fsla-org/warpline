@@ -3,7 +3,9 @@ case once, each dispatch once, every group's core cases, the hand-off's widths r
 neighbour beside), the issuer's floor, and every omitted item listed with its reason; the runner, rehearsed on a stand-in
 probe, runs the pass (its isolated cases first, each a process) and the run in their order, keeps a line for every case (a
 crash, a timeout and the deadline each written, the cases after a crash run in a new process) and sums them up; the reader
-turns a result's lines (`fixtures/diagnostics.jsonl`) into its tables, R at the same N, every flag kept and its own added.
+turns a result's lines (`fixtures/diagnostics.jsonl`: lines of observations, and lines before them that state their own
+verdicts, read as they are) into its tables, R at the same N beside M128's two chains, every line judged (a failed check, a
+wait that gave up, a throttled clock, a light load) and its own flags added.
 
 Arguments: the sm_100a program (`//probes:sm100a`), the reader's fixture."""
 import json
@@ -52,16 +54,22 @@ class Manifest(unittest.TestCase):
 
     def test_the_comparison_is_whole_at_the_same_width(self):
         """Group 1: every width, depth and placement of M64 has its M128 reference at the same N, a thread's issue and (at
-        depths 8 and 16) the warp's, and the issuer's floor at every depth."""
+        depths 8, 16 and 32) the warp's, M128's two-chain control (Columns at M128) at depths 8 and 32 for both issues, and the
+        issuer's floor at every depth, one chain and (at depths 8 and 32; the warp's at 8, 16, 32) two."""
         for n in (40, 64, 72):
             for depth in (4, 8, 16, 32):
                 for mode in ("fixed", "columns", "halves"):
                     self.assertIn(f"g1.m64.{mode}.n{n}.d{depth}", self.ids)
                 self.assertIn(f"g1.m128.full.n{n}.d{depth}", self.ids)
                 self.assertIn(f"g1.m64.fixed.n8.d{depth}", self.ids)
-            for depth in (8, 16):
+            for depth in (8, 16, 32):
                 for head in ("m64.fixed", "m64.columns", "m64.halves", "m128.full"):
                     self.assertIn(f"g1.warp.{head}.n{n}.d{depth}", self.ids)
+                self.assertIn(f"g1.warp.m64.halves.n8.d{depth}", self.ids)
+            for depth in (8, 32):
+                self.assertIn(f"g1.m128.columns.n{n}.d{depth}", self.ids)
+                self.assertIn(f"g1.warp.m128.columns.n{n}.d{depth}", self.ids)
+                self.assertIn(f"g1.m64.halves.n8.d{depth}", self.ids)
 
     def test_the_widths_cutlass_refuses_run_isolated_with_their_neighbour(self):
         """M128 kind::f16 at N not a multiple of 16 (PTX-legal: N 8 to 256 in steps of 8): each such case runs, isolated,
@@ -108,7 +116,8 @@ STAND_IN = textwrap.dedent('''\
             time.sleep(600)
         with open(out, "a") as f:
             f.write(json.dumps({{"case": case, "group": c["group"], "tier": c["tier"], "device": "stand-in", "params": c["params"],
-                                 "quick": quick, "valid": True, "checks": ["exact: 1 word"], "flags": [], "series": {{}},
+                                 "quick": quick, "checks": [{{"what": "word", "checked": 1, "wrong": 0}}], "waits_gave_up": 0,
+                                 "stopped": False, "series": {{}},
                                  "clock": {{"card_mhz": 1500.0, "counter_ghz": [1.5], "locked_mhz": 1500}}}}) + "\\n")
     ''')
 
@@ -145,10 +154,12 @@ class Runner(unittest.TestCase):
         summary = json.loads((full / "diagnostics.json").read_text())
         self.assertEqual(summary["written"], 5)
         self.assertEqual(summary["missing"], [])
-        flags = {f["case"]: f["flags"][0] for f in summary["flagged"]}
-        self.assertTrue(flags["crash.b"].startswith("crashed"), flags)
-        self.assertTrue(flags["hang.d"].startswith("timed out"), flags)
-        self.assertEqual(summary["valid"], 3)
+        how = {k: s["how"] for k, s in summary["states"].items() if "how" in s}
+        self.assertTrue(how["crash.b"].startswith("crashed"), how)
+        self.assertTrue(how["hang.d"].startswith("timed out"), how)
+        self.assertNotIn("valid", summary)   # the runner judges nothing: the reader does
+        judged = [diagnose.judged(x)[0] for p in full.glob("*.jsonl") for x in diagnose.lines(p)]
+        self.assertEqual(sum(judged), 3)
         order = (where / "order.txt").read_text().split("\n")
         #: the pass group by group; the run's core cases of every group before any sweep; after the crash, a new process
         self.assertEqual(order[:2], ["core.a crash.b core.c", "hang.d core.e"])
@@ -165,14 +176,30 @@ class Runner(unittest.TestCase):
         diagnose.run(probe, full, "c0ffee", "full", check, 75)
         lines = [x for p in full.glob("*.jsonl") for x in diagnose.lines(p) if x["case"] == "crash.b"]
         self.assertEqual(len(lines), 1)
-        self.assertTrue(lines[0]["flags"][0].startswith("not run: the correctness pass lost it"))
+        self.assertTrue(lines[0]["how"].startswith("not run: the correctness pass lost it"))
 
     def test_the_deadline_skips_the_rest(self):
         where = Path(tempfile.mkdtemp())
         diagnose.run(self.stand_in(where), where / "full", "c0ffee", "full", None, 0)
         summary = json.loads((where / "full" / "diagnostics.json").read_text())
         self.assertEqual(summary["written"], 5)
-        self.assertTrue(all(f["flags"][0].startswith("skipped") for f in summary["flagged"]))
+        self.assertTrue(all(s["how"].startswith("skipped") for s in summary["states"].values()))
+
+    def test_no_manifest_still_ends_with_a_summary(self):
+        where = Path(tempfile.mkdtemp())
+        self.assertEqual(diagnose.run(where / "no-probe", where / "full", "c0ffee", "full", None, 60), 0)
+        summary = json.loads((where / "full" / "diagnostics.json").read_text())
+        self.assertTrue(summary["stopped"].startswith("no case manifest"))
+
+    def test_a_process_that_fails_after_its_last_line_is_named(self):
+        where = Path(tempfile.mkdtemp())
+        probe = self.stand_in(where)
+        text = probe.read_text() + "sys.exit(3)\n"
+        probe.write_text(text)
+        diagnose.run(probe, where / "check", "c0ffee", "check", None, 60)
+        summary = json.loads((where / "check" / "diagnostics.json").read_text())
+        self.assertTrue(summary["process_failures"])
+        self.assertIn("exited 3", summary["process_failures"][0]["how"])
 
     def test_the_store_lays_out_the_directories(self):
         where = Path(tempfile.mkdtemp())
@@ -195,9 +222,10 @@ class Reader(unittest.TestCase):
         row = next(line for line in self.text.splitlines() if line.split()[:2] == ["72", "8"])
         cells = row.split()
         self.assertEqual(cells[5], "66")                 # Full at N72 itself
-        self.assertEqual(cells[6], "70")                 # Full 8 columns wider, beside
-        self.assertAlmostEqual(float(cells[7]), 1.0, 2)  # R = 2 x 33 / 66, at the same N
-        self.assertEqual(cells[9], "12")                 # the issuer's floor at the depth
+        self.assertEqual(cells[6], "60")                 # M128's two chains (Columns at M128), beside
+        self.assertEqual(cells[7], "70")                 # Full 8 columns wider, beside
+        self.assertAlmostEqual(float(cells[8]), 1.0, 2)  # R = 2 x 33 / 66, at the same N
+        self.assertEqual(cells[10], "11")                # the issuer's floor at the depth: the least of one chain (12) and two (11)
         self.assertNotIn("ISSUE-BOUND", row)
 
     def test_every_flag_is_kept(self):
@@ -205,12 +233,23 @@ class Reader(unittest.TestCase):
             self.assertIn(flag, self.text)
         self.assertIn("g5.tile.16k.s2: INVALID", self.text)
 
+    def test_a_line_of_observations_is_judged_by_the_reader(self):
+        lines = {line.split(":")[0]: line for line in self.text.splitlines() if line.startswith("g")}
+        ld = lines["g2.ld.16x256b.w4.b8"]
+        self.assertIn(": INVALID", ld)
+        for flag in ("check failed: 2 of 10 words loaded", "1 waits gave up; its launches stopped", "throttled: the card ran at 1380",
+                     "light load"):
+            self.assertIn(flag, ld)
+        self.assertIn("g1.m128.columns.n72.d8: valid", self.text)
+
     def test_the_readers_flags(self):
         lines = {line.split(":")[0]: line for line in self.text.splitlines() if line.startswith("g")}
         self.assertIn("READER: issue-bound", lines["g1.m128.ts.n16.d8"])         # 15 < 1.5 x 12
         self.assertIn("unsaturated: depth 16 is 9% faster", lines["g1.m64.halves.n72.d8"])
         self.assertIn("unsaturated: still 9% faster than depth 8 at the deepest", lines["g1.m64.halves.n72.d16"])
         self.assertNotIn("READER", lines["g1.m64.fixed.n8.d8"])
+        self.assertNotIn("READER", lines["g1.m64.halves.n8.d8"])                  # the floor's own: exempt
+        self.assertIn("READER: issue-bound", lines["g1.m128.ts.n8.d8"])           # N8 but no floor: 11.5 < 1.5 x 11
 
 
 if __name__ == "__main__":

@@ -3,8 +3,10 @@
 // 32, 64, 128 bytes), a row (`hbm.scatter`) a read size and a grain: the read bytes a nanosecond every SM at once. A read of 16
 // bytes is one `ld.global.cg` a lane; of 32 and 64, 2 and 4 adjacent 16-byte loads a lane (sm_90 has no wider load), the lane's
 // reads 32 and 64 bytes apart across a warp, so a warp's instruction touches 32 sectors and no two lanes share one. A CTA an
-// SM, 512 threads, each thread kScatterReads reads at addresses of a hash of (its index, the read's), aligned to the read, over
-// the whole 1 GiB table (20 L2s of the H100's: a read hits the L2 only by the chance of 1 in 20 of an earlier one's sector).
+// SM, 512 threads, each thread kScatterReads reads at addresses of a hash of (the launch's index, its index, the read's), aligned
+// to the read, over a table of kScatterL2s of the card's L2s at least (`scatter_table`: the 1 GiB table on an H100, 20 of its
+// L2s; 4 GiB of its own on a B200), so a read hits the L2 only by the chance of 1 in 20 of an earlier one's sector, on any card,
+// and each launch reads addresses the ones before it did not.
 // The work in flight a thread (loads, 4, 8, 16) is swept. The exact check is each thread's sum of the words it read.
 //
 // What a row decides: whether a grain below the default moves fewer DRAM bytes a read and so more reads a nanosecond
@@ -24,17 +26,46 @@ namespace probes {
 constexpr int kScatterReads = 1024;
 constexpr int kScatterGrains[] = {32, 64, 128};
 
-//: the 16-byte unit read `r` of thread `g` starts at, aligned to `units` units (a read's): the top 26 bits of a 64-bit hash
-__host__ __device__ inline uint64_t scatter_unit(uint32_t g, uint32_t r, uint32_t units) {
-  uint64_t x = (static_cast<uint64_t>(g) * kScatterReads + r + 1) * 0x9E3779B97F4A7C15ull;
+//: the L2s a scattered read's table holds at least
+constexpr uint64_t kScatterL2s = 20;
+
+//: the 16-byte unit read `r` of thread `g` of the launch `launch` starts at, aligned to `units` units (a read's), in a table of
+//: `table` units (a power of two): the top bits of a 64-bit hash
+__host__ __device__ inline uint64_t scatter_unit(uint32_t launch, uint32_t g, uint32_t r, uint32_t units, uint64_t table) {
+  uint64_t x = ((static_cast<uint64_t>(launch) << 40) + static_cast<uint64_t>(g) * kScatterReads + r + 1) * 0x9E3779B97F4A7C15ull;
   x ^= x >> 29;
   x *= 0xBF58476D1CE4E5B9ull;
-  return (x >> 38) & ~static_cast<uint64_t>(units - 1);
+  x ^= x >> 32;
+  return x & (table - 1) & ~static_cast<uint64_t>(units - 1);
+}
+
+//: THE SCATTER'S TABLE: the 1 GiB source where it is kScatterL2s of the card's L2s, else a table of its own (the power of two of
+//: 16-byte units at least that), made and filled once a program; its units
+struct ScatterTable {
+  const uint4* src = nullptr;
+  uint64_t units = 0;
+};
+inline ScatterTable scatter_table(const Device& d) {
+  static ScatterTable t;
+  if (t.src) return t;
+  uint64_t units = kUnits;
+  while (units * 16 < kScatterL2s * static_cast<uint64_t>(d.l2)) units *= 2;
+  if (units == kUnits) {
+    t = {d.src, units};
+  } else {
+    uint4* own = nullptr;
+    CK(cudaMalloc(&own, units * 16));
+    fill<<<d.sms * 4, 256>>>(own, units);
+    CK(cudaDeviceSynchronize());
+    t = {own, units};
+  }
+  return t;
 }
 
 //: SCATTERED READS: every thread kScatterReads reads of READ bytes (READ / 16 loads), LOADS loads a trip in flight
 template <int READ, int LOADS>
-__global__ void __launch_bounds__(kThreads, 1) scatter_read(const uint4* src, uint32_t* sums, Span* s) {
+__global__ void __launch_bounds__(kThreads, 1) scatter_read(const uint4* src, uint64_t table, uint32_t launch, uint32_t* sums,
+                                                           Span* s) {
   constexpr int U = READ / 16, TRIP = LOADS / U;
   const uint32_t g = blockIdx.x * kThreads + threadIdx.x;
   span_begin(s);
@@ -44,7 +75,7 @@ __global__ void __launch_bounds__(kThreads, 1) scatter_read(const uint4* src, ui
     uint4 v[LOADS];
 #pragma unroll
     for (int k = 0; k < TRIP; ++k) {
-      const uint4* at = src + scatter_unit(g, r + k, U);
+      const uint4* at = src + scatter_unit(launch, g, r + k, U, table);
 #pragma unroll
       for (int u = 0; u < U; ++u) v[k * U + u] = __ldcg(at + u);
     }
@@ -56,7 +87,8 @@ __global__ void __launch_bounds__(kThreads, 1) scatter_read(const uint4* src, ui
 }
 
 //: each thread's sum of the words its reads read, against the host's
-inline std::string scatter_check(const Device& d, int read, int ctas) {
+inline std::string scatter_check(const Device& d, int read, int ctas, uint32_t launch) {
+  const uint64_t table = scatter_table(d).units;
   std::vector<uint32_t> got(static_cast<size_t>(ctas) * kThreads);
   CK(cudaMemcpy(got.data(), d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
   const uint32_t units = read / 16;
@@ -64,7 +96,7 @@ inline std::string scatter_check(const Device& d, int read, int ctas) {
   for (uint32_t g = 0; g < got.size(); ++g) {
     uint32_t want = 0;
     for (uint32_t r = 0; r < kScatterReads; ++r) {
-      const uint64_t at = scatter_unit(g, r, units);
+      const uint64_t at = scatter_unit(launch, g, r, units, table);
       for (uint32_t u = 0; u < units; ++u) want += fold(at + u);
     }
     wrong += got[g] != want;
@@ -92,8 +124,9 @@ inline int set_grain(int g) {
 
 //: one launch a count: the scatter over the table, a CTA an SM; the rows' writer's launch
 template <int READ, int LOADS>
-void scatter_launch(Device& d) {
-  scatter_read<READ, LOADS><<<d.sms, kThreads>>>(d.src, d.sums, d.spans);
+void scatter_launch(Device& d, uint32_t launch) {
+  const ScatterTable t = scatter_table(d);
+  scatter_read<READ, LOADS><<<d.sms, kThreads>>>(t.src, t.units, launch, d.sums, d.spans);
 }
 
 template <int READ>
@@ -102,6 +135,8 @@ void scatter_reads_of(Device& d, std::string_view fact) {
   size_t original = 0;
   CK(cudaDeviceGetLimit(&original, cudaLimitMaxL2FetchGranularity));
   int index = 0;
+  //: every launch's index, the hash's term (each launch new addresses); the check reads the last's
+  uint32_t launches = 0;
   for (int grain : kScatterGrains) {
     const int read_back = set_grain(grain);
     if (!read_back) {
@@ -110,7 +145,7 @@ void scatter_reads_of(Device& d, std::string_view fact) {
       continue;
     }
     if (counters_mode()) {
-      scatter_launch<READ, 8>(d);
+      scatter_launch<READ, 8>(d, ++launches);
       CK(cudaDeviceSynchronize());
       CK(cudaGetLastError());
       std::printf("scatter-launch %d read_bytes %d grain %d reads %lld\n", index++, READ, grain,
@@ -124,15 +159,16 @@ void scatter_reads_of(Device& d, std::string_view fact) {
              ", \"read_bytes\": " + std::to_string(READ) + ", \"grain\": " + std::to_string(grain) +
                  ", \"grain_read_back\": " + std::to_string(read_back),
              "every thread " + std::to_string(kScatterReads) + " independent " + std::to_string(READ) +
-                 "-byte reads at hashed addresses of a 1 GiB table (ld.global.cg, " + std::to_string(L) +
+                 "-byte reads at hashed addresses of a table of " + std::to_string(scatter_table(d).units * 16 >> 20) +
+                 " MiB, new each launch (ld.global.cg, " + std::to_string(L) +
                  " loads a thread in flight a trip), L2 fetch granularity " + std::to_string(grain) +
                  ": the read bytes a nanosecond, every SM at once",
              ""},
-            [&] { scatter_launch<READ, L>(d); }, [&] { return scatter_check(d, READ, S); });
-        if (read_back != grain) {
-          r.ok = false;
-          r.check = "the L2 fetch granularity reads back " + std::to_string(read_back) + ", not " + std::to_string(grain);
-        }
+            [&] { scatter_launch<READ, L>(d, ++launches); },
+            [&] {
+              compared("the L2 fetch granularity read back", read_back, grain);
+              return scatter_check(d, READ, S, launches);
+            });
         return r;
       });
       if (row) d.measures.push_back(*row);

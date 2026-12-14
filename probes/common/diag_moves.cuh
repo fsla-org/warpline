@@ -126,10 +126,13 @@ __global__ void __launch_bounds__(kThreads, 1) matmove(int iters, uint32_t* out,
 }
 
 //: the label `ldmatrix.m16n16.x1.trans.b8` puts in thread t's register i, byte j, the tile's row a at the address thread a gives
-//: (row a, column c labelled 16 a + c): row 4 (t % 4) + 2 i + j % 2, column t / 4 + 8 (j / 2) (CUTLASS's `SM100_U8x8_LDSM_T`,
-//: its destination layout over its source layout: the PTX ISA's figure for the shape, read through the copy atom that issues it)
+//: (row a, column c labelled 16 a + c), per the PTX ISA (9.7.16.5.15, Figure 108; `.trans` mandatory at m16n16: the matrix read
+//: column-major, so each address starts a column of the fragment): the fragment's row t / 4 + 8 i, its columns 4 (t % 4) to + 3,
+//: so byte j of register i is the tile's row (an address) 4 (t % 4) + j at its byte column t / 4 + 8 i: four consecutive
+//: addresses at one column a register. The bijection check and warp 0's observed layout stand beside it, so a reading the
+//: hardware does not follow is seen and settled from the recording
 __host__ __device__ constexpr uint32_t ldm16t_label(int t, int i, int j) {
-  return static_cast<uint32_t>(16 * (4 * (t % 4) + 2 * i + j % 2) + t / 4 + 8 * (j / 2));
+  return static_cast<uint32_t>(16 * (4 * (t % 4) + j) + t / 4 + 8 * i);
 }
 
 //: A MATRIX-MOVE CASE: p = {op}. A load's last registers are held to the tile: `ldmatrix.m8n8.x2.b16` to its layout (thread t's

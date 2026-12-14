@@ -165,9 +165,10 @@ inline std::string walk_check(const Device& d, uint64_t slice, int own, int reps
 
 //: L2 OWN: a CTA its own slice, 8 MB a CTA in all: 128 KB, or the largest power of two whose slices, every SM's, fit the
 //: device's L2 (64 KB at least). L2 SHARED: every CTA one table of the footprint, from its own offset, 8 MB a CTA in all; a
-//: footprint the device's L2 does not hold is no L2 row. Swept over 2, 4, 8, 16 and 24 loads a thread a trip (the most
-//: its registers hold: 16 left the smallest footprint's rate still rising), a trip that spans more than the footprint
-//: reading it more than once (`walk_check`)
+//: footprint the device's L2 does not hold is no L2 row. Swept TO THE REGISTERS' LIMIT (`sweep_to_limit`) over 2, 4, 8, 16 and
+//: 24 loads a thread a trip (24 the most a thread's registers hold at 512 threads: REG 108 on sm_100a, and 32 would pass the
+//: 128 a thread allows; 16 left the smallest footprint's rate still rising), a row still rising at 24 the most a kernel that
+//: keeps 24 in flight does; a trip that spans more than the footprint reading it more than once (`walk_check`)
 inline void l2_stream_run(Device& d, std::string_view fact, const Measure& m) {
   const int S = d.sms;
   const std::string stream(fact);
@@ -181,7 +182,7 @@ inline void l2_stream_run(Device& d, std::string_view fact, const Measure& m) {
   }
   const uint64_t slice = bytes / 16;
   const int reps = static_cast<int>(std::max<uint64_t>(1, (8ull << 20) / bytes));
-  std::optional<Row> row = sweep<2, 4, 8, 16, 24>([&](auto n) -> std::optional<Row> {
+  std::optional<Row> row = sweep_to_limit<2, 4, 8, 16, 24>([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const uint64_t walked = walk_units(slice, T) * kThreads * 16;
     const std::string flight = ", " + std::to_string(T) + " loads a thread in flight a trip, " + std::to_string(walked) +

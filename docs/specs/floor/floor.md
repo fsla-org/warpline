@@ -672,8 +672,9 @@ their bodies on sm_100a alone (`__CUDA_ARCH_FEAT_SM100_ALL`).
 
     bazel run @warpline//probes:sm90a -- rates.json COMMIT      # on an H100; COMMIT, the warpline pin's
 
-writes the card's table, its source the card and the commit given, and the facts the card states of itself (`facts`, each
-`measured_by` the descriptor at the commit). The programs are PUBLIC and built by the building workspace's own CUDA
+writes the card's observations (`warpline-observations/1`), its source the card and the commit given, and the facts the card
+states of itself (`facts`, each `measured_by` the descriptor at the commit); the card's writer (`probes/record/record_card.py`,
+`judged`) judges them into the card's rates table. The programs are PUBLIC and built by the building workspace's own CUDA
 toolchain (`defs.bzl`'s `warpline_rates_probe`): a workspace that depends on warpline registers a `warpline_cuda_toolchain`
 (its nvcc and the toolkit's files) for `@warpline//probes:cuda_toolchain_type`, and nvcc's host compiler is its own C++
 toolchain:
@@ -687,10 +688,11 @@ warpline's own build registers its pinned toolkit (`//toolchain:cuda_probe_toolc
 
 A CTA an SM, 512 threads; each launch records a CTA's nanosecond timer and cycle counter at its start and end, the span the
 last end less the first start, the clock the CTAs' mean cycles over nanoseconds, and a launch's rate its work over SMs x
-span x clock, a cycle an SM; a row is written in its stream's canonical unit, an SM's own stream's a cycle an SM, the
-device's a nanosecond (that rate x the clock x the SMs), and the table states no clock: each count's clock is its
-evidence in the sweep (`clock_ghz`, and its rate a cycle an SM there, `per_cycle`). THE TIMED LAUNCH (`probes/common/core.cuh`'s `measure`) is five launches after a warm-up, its rate the best of
-them, every run's written beside it. THE PROBES REACH THE HARDWARE'S PEAK: a row's primitive is compiled at each of several
+span x clock, a cycle an SM; a run is written in its stream's canonical unit, an SM's own stream's a cycle an SM at the
+cycle counter's clock, the device's a nanosecond (that rate x the clock x the SMs), each run's counter clock beside it
+(`run_clocks`), and the card's writer settles from them each count's clock, its evidence in the sweep (`clock_ghz`, and its
+rate a cycle an SM there, `per_cycle`); a card's table states no clock of its own. THE TIMED LAUNCH
+(`probes/common/core.cuh`'s `measure`) is five launches after a warm-up, every run written. THE PROBES REACH THE HARDWARE'S PEAK: a row's primitive is compiled at each of several
 counts of the work a thread or a warp keeps in flight (the loads or stores a trip, the independent accumulators, the chains,
 the steps a commit group: each count a kernel of its own, held by the SASS check), each count the timed launch, and THE
 SWEEP (`core.cuh`'s `sweep`) takes the best count's: the row is the best of its counts' best of five, the best IN TIME (an
@@ -698,34 +700,47 @@ SM's own stream's rate a cycle x the clock its launch ran at, which is the work 
 out of it. The counter does not hold as a clock where the load is light -- the H100's `mma.sync` with 2 accumulators read
 0.84 a cycle at 0.53 to 0.56 of its lock at every one of 8 locks, a rate a cycle above the plateau of 4, 8 and 16 (0.647 to
 0.6645) that the pipe cannot do, and the slowest in time; the same launch's work a nanosecond is sound, its clock reading
-is not, so the SM cycle counter undercounts there, as the card's own NVML clock confirmed at every lock of the 2026-12-02 recordings (0.56 of NVML's, NVML's at the lock: [the clocks](../probes/clocks.md#light-load)), and `measure` takes such a launch's clock from NVML: its rate a cycle the work a nanosecond over NVML's clock, the counter's own reading beside it as `counter_ghz`), and writes the count it took
-(`in_flight`) and every count's rate and runs (`sweep`). The row reached its PLATEAU (`plateau`) where the best count
-is below the sweep's largest, or the largest count's worst run is within 1% of the best run of ANY smaller count (a gain
-the runs' own noise holds is no rise, and a flat curve's noise is no ordered one); an SM's own sweep whose counts ran at clocks
-differing by a throttle, within 10% (a power throttle: the heavy tensor rows ran 1.71 to 1.80 GHz at one lock) is judged in its rate a cycle as
-well, which the clock cannot move; a row that did not is still rising at the sweep's largest count, the hardware's peak
-above it. THE MARGINAL POINT IS JUDGED WHILE THE CARD IS UP (Blake, 2026-12-08, "ok"; `core.cuh`'s `sweep_with`), THE TEST
-UNCHANGED (the 1% stands): a sweep still rising at its last count is EXTENDED by one more count where its primitive allows one
-within its registers and memory (`sweep_extending`: the 32-lane atomic's to 32 a trip, its 256 atomics a warp 8 trips, no
-resource capping it at 16; a sweep whose largest count is a resource's limit is not extended but labelled, `limit`, as above),
-and a sweep that missed its plateau is measured again, whole, up to twice (`kRetries`), the first that reaches it kept. A
-sweep its runs' noise failed passes again (the H100's 2026-12-08 sample missed 2 of about 2,400 sweeps so, at one lock and at
-none of the other seven: m64n40k16's 4 count 1% low, the 32-lane atomic still rising 1% a step at 16); one the hardware still
-lifts fails every time and stays refused; a failed check is never retried. The recording writes what was done (`retried`,
-the times measured again; `extended`, the count added) beside the row's sweep, where a card's row is traced to it. A recording states per row and per cost whether it is VALID (`valid`: its exact check held and, swept, its sweep
-reached its plateau or, where its sweep ends at a resource's limit, was still rising there (`limit`); `invalid` says which did not), and a card's writer refuses an invalid one, naming it (widen the
-sweep and record again), and writes the card from the rest, a row refused at one lock refused at every lock. The recording keeps
-its table where a check failed (the probe exits 1, the row written invalid), and a probe that dies before its table (a CUDA error,
-exit 2) is run again a fact a process, the fact whose process died written `lost` (`probe_table`, `probes/record/record_card.py`).
-A wait of a rate's kernel on an mbarrier is BOUNDED (2^26 tries, `bounded_wait` in `probes/common/core.cuh`: `tcgen05.cuh`'s and
-`bulkrows.cuh`'s): a hang is its row's failed check, never a lost recording. So a row is the most the hardware did over
-the work in flight and the repeats, and a kernel that does more refutes it. A cost is the least of five measurements; a cost
-of a rate (`global.reduce`) is swept as a row is, its least count taken. Every launch's result is checked EXACTLY against
-the host (each thread's sum of the words it read, every word written, every accumulator, every chain, every float reduced),
-and a row or a cost any of whose counts' checks fails is written `valid: false`, its check its reason.
+is not, so the SM cycle counter undercounts there, as the card's own NVML clock confirmed at every lock of the 2026-12-02 recordings (0.56 of NVML's, NVML's at the lock: [the clocks](../probes/clocks.md#light-load)), and such a count's clock is the card's: its rate a cycle the work a nanosecond over NVML's clock, the counter's own reading beside it as `counter_ghz`).
+THE PROBE RECORDS OBSERVATIONS AND THE CARD'S WRITER JUDGES THEM (Blake, 2026-12-14): the probe's table
+(`warpline-observations/1`, `probes/common/program.cuh`) holds each result's every count (`sweep`: its `in_flight`, every run
+in its stream's canonical unit at the cycle counter's own clock, the clock each run's counter read, `run_clocks`, and NVML's
+clock while the count's launches ran, `nvml_sm_ghz`), each check's comparison (`checks`: what it compared, how many, how many
+differed), the waits that gave up (`waits_gave_up`), and what the probe's own control did (`stopped`, `retried`, `extended`,
+the sweeps measured before the last, `earlier`; `limit`, the resource a sweep's largest count is the limit of; `one_count`, a
+result of one count by design), and no verdict. The card's writer (`judged`, `probes/record/record_card.py`) judges them:
+it settles each count's clock (a count whose counter's mean reads under 0.8 of NVML's takes NVML's,
+[the clocks](../probes/clocks.md#light-load)), takes the count that did the most work in time (`in_flight`, the row's `rate`
+and `runs`), judges its PLATEAU: the best count is below the sweep's largest, or the largest count's worst run is within 1%
+of the best run of ANY smaller count (a gain the runs' own noise holds is no rise, and a flat curve's noise is no ordered
+one); an SM's own sweep whose counts ran at clocks within 10% of each other (a power throttle: the heavy tensor rows ran 1.71
+to 1.80 GHz at one lock) is judged in its rate a cycle as well, which the clock cannot move; a row that did not is still
+rising at the sweep's largest count, the hardware's peak above it. A result is VALID (`valid`) where every check compared
+something and nothing differed, no wait gave up, every cost run is above zero, and it reached its plateau or, where its sweep
+ends at a resource's limit, was still rising there (`limit`); `invalid` says which did not. A policy (the 1%, the 0.8) is so
+changed by running the writer again on the stored recording, never the card. A recording of a probe before observations
+(the H100's) states its verdicts itself, and the writer reads them as they are. THE PROBE'S OWN CONTROL, judged while the
+card is up (Blake, 2026-12-08, "ok"; `core.cuh`'s `sweep_with`), THE TEST THE SAME (the 1%): a sweep still rising at its last
+count is EXTENDED by one more count where its primitive allows one within its registers and memory (`sweep_extending`: the
+32-lane atomic's to 32 a trip, its 256 atomics a warp 8 trips, no resource capping it at 16; a sweep whose largest count is
+a resource's limit is not extended but named, `limit`), and a sweep that missed its plateau is measured again, whole, up to
+twice (`kRetries`), the last measured written and the ones before it kept (`earlier`). A sweep its runs' noise failed passes
+again (the H100's 2026-12-08 sample missed 2 of about 2,400 sweeps so, at one lock and at none of the other seven:
+m64n40k16's 4 count 1% low, the 32-lane atomic still rising 1% a step at 16); one the hardware still lifts fails every time
+and the writer refuses it; a count whose check differed is never measured again. A card's writer refuses an invalid result,
+naming it (widen the sweep and record again), and writes the card from the rest, a row refused at one lock refused at every
+lock. A cost is the least of five measurements; a cost of a rate (`global.reduce`) is swept as a row is, its least count
+taken. Every launch's result is compared EXACTLY against the host (each thread's sum of the words it read, every word
+written, every accumulator, every chain, every float reduced), and the comparison written.
 
-THE CLOCK READING OF A LIGHT LOAD: each count writes the card's own reported SM clock beside the probe's; a launch whose cycle
-counter reads under 0.8 of it is settled to the card's clock (`settle_clock`, [the clocks](../probes/clocks.md#light-load)).
+A HANG NEVER COSTS A LOCK. A wait on an mbarrier is BOUNDED by the global timer (`bounded` in `probes/common/core.cuh`:
+100 ms, every wait of the card's probes and the diagnostics' `dwait`), and its give-up is STICKY: a wait that has waited
+20 us gives up at once where any wait of the card gave up since the host last read their count, so a hung kernel ends in
+bounded time; the timed launches stop at the first launch after which a wait gave up (`measure`), and a sweep at that count
+(`stopped`). A RECORDING ALWAYS ENDS WITH ITS TABLE (`probe_table`, `record_card.py`): the program writes its table after
+each fact (`measured`, the facts it finished); a run that dies (a CUDA error, a signal) or passes the recording's deadline
+(`--deadline-s`: the device action's timeout less its start) keeps the facts it finished, and each fact after them runs
+again in a process of its own under the time left, the facts not finished written `lost` with how; the recording exits 0
+whatever it measured, and the store takes every table written ([the diagnostics](../probes/diagnostics.md#the-session)).
 
 THE WORK A TRIP IS THE SASS'S: each primitive prices a trip at its count (`TRIP`, `ACC`, `CHAINS`, `STEPS`, a template
 parameter each) or its constants (`kFloatTrip`, `kPortTrip`, `kPortBatch`), and `//probes:sm90a_check`,

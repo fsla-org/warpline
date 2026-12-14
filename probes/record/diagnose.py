@@ -12,16 +12,19 @@ the core cases of every group first, then the sweeps, then the optional refineme
 (`DIR/<tier>-g<group>.jsonl`), an isolated case in a process of its own; a case that killed its process in the pass
 (`--checked`) is not run again, its line saying so. A process that dies or passes its timeout loses only the case it was
 running: its line says how (`crashed`, `timed out`), and the cases after it run in a new process. Past the deadline the cases
-left are written `skipped`. NOTHING IS DROPPED: an omitted item, a failed check, a throttled clock, a crash and a skip are
-each a line with its flag. `DIR/diagnostics.json` sums the run up: the card, the commit, the lock, each case's file
-and state, and the flagged cases. The run always exits 0 once the manifest is read, so the device actions behind it on the
-box (the card's locks) still run; 2 where there is no manifest.
+left are written `skipped`. NOTHING IS DROPPED AND NOTHING JUDGED: the probe's lines are observations, and a case the runner
+lost is a line saying how (`how`). `DIR/diagnostics.json` sums up what the run did: the card, the commit, the lock, each case's
+file and how it was lost where it was, the cases no line names, the processes that failed after their last line
+(`process_failures`). The run always exits 0 with its summary (no manifest: a summary that says so), so the device actions
+behind it on the box (the card's locks) still run.
 
-THE TABLES (`--read`): group 1's cycles a step by width, depth and placement with R = 2 c(halves) / c(full) at the same N and
-the samples' spread, Full 8 columns wider beside it, and the issuer's floor X (the M64 N8 steps' cycles a step at the depth: the
-issue's own cost), a thread's issue and then the warp's; then every case's series (its median, spread and unit), its validity,
-checks and flags, and THE READER'S FLAGS: `issue-bound` (a step's cycles below 1.5 X; R where 2 X / c(full) passes 0.8: the
-ratio is the issuer's, not the tensor pipe's), `unsaturated` (a deeper commit group of the same shape at least 5% faster per
+THE TABLES (`--read`), THE READER'S JUDGMENT: every line judged (`judged`: valid, and its flags: a check that did not hold, the
+waits that gave up, a throttled clock, a light load, how the runner lost it); group 1's cycles a step by width, depth and
+placement with R = 2 c(halves) / c(full) at the same N and the samples' spread, M128's two chains and Full 8 columns wider
+beside it, and the issuer's floor X (the least of the M64 N8 one- and two-chain steps' cycles a step at the depth: the issue's
+own cost), a thread's issue and then the warp's; then every case's series (its median, spread and unit), its validity,
+checks and flags, and THE READER'S FLAGS: `issue-bound` (a step's cycles below 1.5 X, the floor's own cases exempt; R where
+2 X / c(full) passes 0.8: the ratio is the issuer's, not the tensor pipe's), `unsaturated` (a deeper commit group of the same shape at least 5% faster per
 step, or the deepest still 5% faster than the one before it) and group 5's clock (L2 and HBM work counted in SM cycles at the
 lock)."""
 from __future__ import annotations
@@ -61,15 +64,62 @@ def lines(path: Path) -> list[dict]:
 
 
 def lost(case: dict, how: str, quick: bool) -> dict:
-    """The line of a case that did not write its own: how it was lost."""
+    """The line of a case that did not write its own: how it was lost (`how`, what the runner saw)."""
     return {"case": case["case"], "group": case["group"], "tier": case["tier"], "params": case.get("params", {}), "quick": quick,
-            "valid": False, "checks": [], "flags": [how], "series": {}}
+            "how": how, "checks": [], "series": {}}
 
 
-def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bool, deadline: float, log) -> None:
+#: THE READER'S JUDGMENTS of a line (the probe writes observations alone): a case's clock THROTTLED below this fraction of the
+#: lock its process ran under; a launch's cycle counter a LIGHT LOAD below this fraction of the card's clock
+#: (docs/specs/probes/clocks.md#light-load)
+THROTTLE, UNDERCOUNT = 0.97, 0.8
+
+
+def _check_held(c) -> bool:
+    """A check's observation held: it compared something and nothing differed (a line before observations: its words begin
+    `exact`)."""
+    if isinstance(c, str):
+        return c.startswith("exact")
+    return c.get("checked", 0) > 0 and c.get("wrong", 1) == 0
+
+
+def _check_words(c) -> str:
+    if isinstance(c, str):
+        return c
+    return f"{c.get('wrong')} of {c.get('checked')} {c.get('what')} differ"
+
+
+def judged(x: dict) -> tuple[bool, list[str]]:
+    """A LINE'S VALIDITY AND FLAGS, the reader's: valid where it was run (no `how`, not omitted), every check held, no wait gave
+    up and its launches did not stop; flagged with how it was lost, each check that did not hold, the waits that gave up, a
+    throttled clock and a light load. A line written before observations states its own `valid` and `flags`, read as they are."""
+    if "valid" in x:
+        return bool(x["valid"]), list(x.get("flags", []))
+    flags = []
+    if x.get("how"):
+        flags.append(x["how"])
+    if "omitted" in x:
+        flags.append("omitted")
+    bad = [c for c in x.get("checks", []) if not _check_held(c)]
+    flags += [f"check failed: {_check_words(c)}" for c in bad]
+    if x.get("waits_gave_up"):
+        flags.append(f"{x['waits_gave_up']} waits gave up" + ("; its launches stopped" if x.get("stopped") else ""))
+    clock = x.get("clock") or {}
+    card, lock = clock.get("card_mhz") or 0, clock.get("locked_mhz") or 0
+    if lock and card and card < THROTTLE * lock:
+        flags.append(f"throttled: the card ran at {card:.0f} MHz under a lock of {lock}")
+    if card and any(g and g < UNDERCOUNT * card / 1000 for g in clock.get("counter_ghz") or []):
+        flags.append(f"light load: the cycle counter read below {UNDERCOUNT} of the card's clock (its cycles are the card's)")
+    ran = not x.get("how") and "omitted" not in x and bool(x.get("checks"))
+    return ran and not bad and not x.get("waits_gave_up") and not x.get("stopped"), flags
+
+
+def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bool, deadline: float, log,
+              failures: list[dict] | None = None) -> None:
     """THE CASES `cases` in their order, appended to `path` by the probe, a process at a time: a process that dies or passes
     its timeout costs the case it was running (written lost) and the rest run in the next; past `deadline` the rest are written
-    skipped."""
+    skipped; a process that fails after its last case's line is appended to `failures` (no case to blame)."""
+    failures = [] if failures is None else failures
     todo = list(cases)
     while todo:
         left = deadline - time.monotonic()
@@ -96,6 +146,11 @@ def run_cases(probe: Path, path: Path, cases: list[dict], commit: str, quick: bo
                 how = "crashed: the process ended without its line"
             else:
                 return
+        elif not todo:
+            #: every line written, then the process failed (an error at its context's end): no case to blame, the run's own
+            failures.append({"cases": [c["case"] for c in cases], "how": how, "output": tail[-800:]})
+            log(f"diagnose: {how} after its last line\n{tail}")
+            return
         log(f"diagnose: {how}\n{tail}")
         if todo:
             with path.open("a") as f:
@@ -139,21 +194,21 @@ def crashed_in(checked: Path | None) -> dict[str, str]:
     return out
 
 
-def summary(out: Path, doc: dict, phase: str, commit: str) -> dict:
-    """THE SUMMARY of a directory's case files: every case's state (valid, flagged and how) and file."""
-    states, flagged, card, lock = {}, [], None, None
+def summary(out: Path, doc: dict, phase: str, commit: str, failures: list[dict], stopped: str | None = None) -> dict:
+    """THE SUMMARY of a directory's case files, what the run did: every case's file and how it was lost where it was (`how`, the
+    runner's), the cases no line names (`missing`), the processes that failed after their last line (`process_failures`) and
+    why the runner stopped where it did (`stopped`); the lines' validity is the reader's (`judged`)."""
+    states, card, lock = {}, None, None
     for p in sorted(out.glob("*.jsonl")):
         for x in lines(p):
-            states[x["case"]] = {"file": p.name, "valid": bool(x.get("valid")), "flags": x.get("flags", [])}
-            if x.get("flags"):
-                flagged.append({"case": x["case"], "flags": x["flags"]})
+            states[x["case"]] = {"file": p.name, **({"how": x["how"]} if x.get("how") else {})}
             lock = (x.get("clock") or {}).get("locked_mhz", lock)
             card = x.get("device", card)
-    missing = [c["case"] for c in doc["cases"] if c["case"] not in states]
-    valid = sum(s["valid"] for s in states.values())
+    missing = [c["case"] for c in doc.get("cases", []) if c["case"] not in states]
     return {"format": FORMAT, "phase": phase, "program": doc.get("program"), "commit": commit, "card": card,
-            "locked_mhz": int(os.environ.get("FSLA_GPU_CLOCK_MHZ", "0") or 0) or lock, "cases": len(doc["cases"]),
-            "written": len(states), "valid": valid, "missing": missing, "flagged": flagged, "states": states}
+            "locked_mhz": int(os.environ.get("FSLA_GPU_CLOCK_MHZ", "0") or 0) or lock, "cases": len(doc.get("cases", [])),
+            "written": len(states), "missing": missing, "process_failures": failures,
+            **({"stopped": stopped} if stopped else {}), "states": states}
 
 
 def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, deadline_s: float) -> int:
@@ -166,13 +221,18 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
             f.write(text.rstrip() + "\n")
         print(text, flush=True)
 
+    failures: list[dict] = []
     try:
         doc = manifest(probe, out)
     except (subprocess.CalledProcessError, OSError, json.JSONDecodeError) as e:
+        #: no manifest, no case: the summary says so and the run still ends (the box's next actions run behind it)
         log(f"diagnose: no case manifest from {probe}: {e}")
-        return 2
+        (out / "diagnostics.json").write_text(json.dumps(summary(out, {}, phase, commit, failures, f"no case manifest: {e}"),
+                                                         indent=1) + "\n")
+        return 0
     deadline = started + deadline_s
     gone = crashed_in(checked)
+    stopped = None
     try:
         for name, cases in ordered(doc["cases"], phase):
             path = out / name
@@ -183,10 +243,11 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
                             f.write(json.dumps(lost(c, f"not run: the correctness pass lost it ({gone[c['case']]})", False)) + "\n")
                 cases = [c for c in cases if c["case"] not in gone]
             for chunk in processes(cases):
-                run_cases(probe, path, chunk, commit, phase == "check", deadline, log)
+                run_cases(probe, path, chunk, commit, phase == "check", deadline, log, failures)
     except Exception as e:  # the cases written stand; the box's next actions still run
-        log(f"diagnose: the runner stopped: {e!r}")
-    (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit), indent=1) + "\n")
+        stopped = f"the runner stopped: {e!r}"
+        log(f"diagnose: {stopped}")
+    (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit, failures, stopped), indent=1) + "\n")
     log(f"diagnose: {phase} done in {time.monotonic() - started:.0f} s")
     return 0
 
@@ -224,15 +285,30 @@ def _depthless(case: str) -> tuple[str, int] | None:
     return (head, int(tail)) if head and tail.isdigit() else None
 
 
+#: the issuer's floor cases at a depth (M64 N8, one chain and two): a row's own floor is never flagged against itself
+FLOORS = {"thread": ("g1.m64.fixed.n8.d", "g1.m64.halves.n8.d"), "warp": ("g1.warp.m64.fixed.n8.d", "g1.warp.m64.halves.n8.d")}
+
+
+def floors_of(by: dict[str, dict]) -> dict[tuple[str, int], float]:
+    """THE ISSUER'S FLOOR X of each issue and depth: the least median cycles a step of its M64 N8 cases (Fixed, one chain, and
+    Halves, two: the issue's own cost, not one chain's accumulate latency)."""
+    floors: dict[tuple[str, int], float] = {}
+    for issue, prefixes in FLOORS.items():
+        for prefix in prefixes:
+            for k, x in by.items():
+                tail = k[len(prefix):]
+                if k.startswith(prefix) and tail.isdigit() and _median(_cycles(x)):
+                    key = (issue, int(tail))
+                    floors[key] = min(floors.get(key, float("inf")), _median(_cycles(x)))
+    return floors
+
+
 def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
-    """THE READER'S FLAGS of every case: issue-bound (near its issue's floor at its depth), unsaturated (a deeper commit group
-    of the same shape faster a step, or the deepest still falling), group 5's clock."""
+    """THE READER'S FLAGS of every case: issue-bound (near its issue's floor at its depth; the floor's own cases exempt),
+    unsaturated (a deeper commit group of the same shape faster a step, or the deepest still falling), group 5's clock."""
     out: dict[str, list[str]] = {k: [] for k in by}
-    floors = {}
-    for issue, prefix in (("thread", "g1.m64.fixed.n8.d"), ("warp", "g1.warp.m64.fixed.n8.d")):
-        for k, x in by.items():
-            if k.startswith(prefix) and _median(_cycles(x)):
-                floors[(issue, int(k[len(prefix):]))] = _median(_cycles(x))
+    floors = floors_of(by)
+    exempt = tuple(p for ps in FLOORS.values() for p in ps)
     shapes: dict[str, dict[int, float]] = {}
     for k, x in by.items():
         c = _median(_cycles(x))
@@ -241,7 +317,7 @@ def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
             continue
         shapes.setdefault(dl[0], {})[dl[1]] = c
         floor = floors.get(("warp" if k.startswith("g1.warp.") else "thread", dl[1]))
-        if floor and ".n8." not in k and c < ISSUE_NEAR * floor:
+        if floor and not k.startswith(exempt) and c < ISSUE_NEAR * floor:
             out[k].append(f"issue-bound: {c:.4g} cycles a step, below {ISSUE_NEAR} x the issuer's floor {floor:.4g} at depth {dl[1]}")
     for head, by_depth in shapes.items():
         depths = sorted(by_depth)
@@ -261,10 +337,12 @@ def flags_of(by: dict[str, dict]) -> dict[str, list[str]]:
 
 
 def _table(by: dict[str, dict], prefix: str, issue: str) -> list[str]:
-    """Group 1's comparison of one issue (`prefix` its cases' head): per N and depth the placements, Full at the same N and 8
-    columns wider, R at the same N and its spread, the issuer's floor X and its share of R (2 X / c(full))."""
-    out = [f"{'N':>4} {'depth':>5} {'fixed':>9} {'columns':>9} {'halves':>9} {'full':>9} {'full N+8':>9} {'R':>6} {'R spread':>8} "
-           f"{'X':>7} {'2X/full':>7} {'clock MHz':>9}"]
+    """Group 1's comparison of one issue (`prefix` its cases' head): per N and depth the placements, Full at the same N, M128's
+    two chains (Columns at M128) and Full 8 columns wider, R at the same N and its spread, the issuer's floor X (the least of its
+    M64 N8 one- and two-chain cases) and its share of R (2 X / c(full))."""
+    out = [f"{'N':>4} {'depth':>5} {'fixed':>9} {'columns':>9} {'halves':>9} {'full':>9} {'full 2ch':>9} {'full N+8':>9} {'R':>6} "
+           f"{'R spread':>8} {'X':>7} {'2X/full':>7} {'clock MHz':>9}"]
+    floors = floors_of(by)
     rows = sorted({(x["params"].get("n"), x["params"].get("depth")) for k, x in by.items()
                    if k.startswith(prefix + "m64.") and x.get("params", {}).get("n") not in (None, 8)})
     for n, depth in rows:
@@ -275,42 +353,54 @@ def _table(by: dict[str, dict], prefix: str, issue: str) -> list[str]:
         cols, _ = c("columns")
         halves, hx = c("halves")
         full, _ = c("full", 128)
+        two, _ = c("columns", 128)
         wider, _ = c("full", 128, n + 8)
-        floor = _median(_cycles(by.get(f"{prefix}m64.fixed.n8.d{depth}")))
+        floor = floors.get((issue, depth))
         r = [2 * h / f for h, f in zip(halves, full) if isinstance(h, (int, float)) and isinstance(f, (int, float)) and f]
         share = 2 * floor / _median(full) if floor and _median(full) else None
         clock = (hx or {}).get("clock", {}).get("card_mhz")
         out.append(f"{n:>4} {depth:>5} {_fmt(_median(fixed)):>9} {_fmt(_median(cols)):>9} {_fmt(_median(halves)):>9} "
-                   f"{_fmt(_median(full)):>9} {_fmt(_median(wider)):>9} {_fmt(_median(r), 3):>6} {_fmt(_spread(r), 2):>8} "
-                   f"{_fmt(floor):>7} {_fmt(share, 2):>7} {_fmt(clock, 5):>9}"
+                   f"{_fmt(_median(full)):>9} {_fmt(_median(two)):>9} {_fmt(_median(wider)):>9} {_fmt(_median(r), 3):>6} "
+                   f"{_fmt(_spread(r), 2):>8} {_fmt(floor):>7} {_fmt(share, 2):>7} {_fmt(clock, 5):>9}"
                    + (f"  R ISSUE-BOUND ({issue}'s floor share {share:.2f} > {R_ISSUE})" if share and share > R_ISSUE else ""))
     return out
 
 
 def read(dirs: list[Path]) -> str:
-    """THE TABLES of the directories' case lines (the full run's over the pass's where a case has both)."""
+    """THE TABLES of the directories' case lines (the full run's over the pass's where a case has both), every line judged
+    (`judged`), and the processes that failed after their last line (each directory's summary)."""
     by: dict[str, dict] = {}
+    failures = []
     for d in dirs:
         for p in sorted(d.glob("*.jsonl")):
             for x in lines(p):
                 if x["case"] in by and not by[x["case"]].get("quick") and x.get("quick"):
                     continue
                 by[x["case"]] = x
+        summary_path = d / "diagnostics.json"
+        if summary_path.exists():
+            failures += json.loads(summary_path.read_text()).get("process_failures") or []
     out = ["GROUP 1: cycles a step (median of the samples, spread = (max - min) / median); R = 2 c(halves) / c(full), both at N;",
-           "X the issuer's floor (M64 N8 at the depth); 2X/full its share of R", "", "ONE THREAD'S ISSUE"]
-    out += _table(by, "g1.", "a thread")
+           "full 2ch: M128 two D tiles alternating (Full's two-chain control); X the issuer's floor (the least of M64 N8 fixed and",
+           "halves at the depth); 2X/full its share of R", "", "ONE THREAD'S ISSUE"]
+    out += _table(by, "g1.", "thread")
     if any(k.startswith("g1.warp.") for k in by):
-        out += ["", "THE WARP'S ISSUE (warp 0 whole, elect.sync once)"] + _table(by, "g1.warp.", "the warp")
+        out += ["", "THE WARP'S ISSUE (warp 0 whole, elect.sync once)"] + _table(by, "g1.warp.", "warp")
     reader = flags_of(by)
     out += ["", "EVERY CASE: series median (spread) unit; valid; checks; flags; READER: the reader's flags", ""]
     for name in sorted(by, key=lambda k: (by[k].get("group", 9), k)):
         x = by[name]
+        ok, flags = judged(x)
         series = "; ".join(f"{k} {_fmt(_median(s.get('samples', [])))} ({_fmt(_spread(s.get('samples', [])), 2)}) {s.get('unit', '')}"
                            for k, s in x.get("series", {}).items())
-        out.append(f"{name}: {'valid' if x.get('valid') else 'INVALID'}{' (quick)' if x.get('quick') else ''}"
-                   f"{'; ' + series if series else ''}{'; checks: ' + ' | '.join(x.get('checks', [])) if x.get('checks') else ''}"
-                   f"{'; FLAGS: ' + ' | '.join(x.get('flags', [])) if x.get('flags') else ''}"
+        checks = [_check_words(c) for c in x.get("checks", [])]
+        out.append(f"{name}: {'valid' if ok else 'INVALID'}{' (quick)' if x.get('quick') else ''}"
+                   f"{'; ' + series if series else ''}{'; checks: ' + ' | '.join(checks) if checks else ''}"
+                   f"{'; FLAGS: ' + ' | '.join(flags) if flags else ''}"
                    f"{'; READER: ' + ' | '.join(reader[name]) if reader.get(name) else ''}")
+    for f in failures:
+        out.append(f"PROCESS FAILED after its last line ({', '.join(f.get('cases', [])[:3])}{', ...' if len(f.get('cases', [])) > 3 else ''}): "
+                   f"{f.get('how')}")
     return "\n".join(out)
 
 

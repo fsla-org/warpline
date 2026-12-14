@@ -31,10 +31,6 @@ namespace probes {
 //: the launches a case's timing takes after its warm-up; the per-CTA stamp words; the general device buffer's words
 constexpr int kDiagRepeats = 7, kStampWords = 16;
 constexpr size_t kScratchWords = size_t{1} << 24;
-//: a bounded wait's tries: past them the wait gives up and flags its CTA (a hang becomes a failed check)
-constexpr uint32_t kDiagSpins = 1u << 26;
-//: the clock a case is flagged THROTTLED below, a fraction of the lock its process ran under
-constexpr double kDiagThrottle = 0.97;
 //: dynamic shared memory every diagnostic launch asks beside its own: more than half an SM's, so one CTA an SM
 constexpr int kDiagOccupy = 120 * 1024;
 
@@ -92,19 +88,17 @@ struct Series {
   std::vector<double> samples;
 };
 
-//: A CASE'S RESULT: its series (each a name, a unit and every sample), its checks (each exact or not), its flags (throttled,
-//: a wait that timed out, a check that failed), its own JSON members (`extra`), and the clocks its launches ran at
+//: A CASE'S RESULT: its series (each a name, a unit and every sample), its checks' observations (`check`: the ledger's since
+//: the last, `counted`'s; words with no comparison behind them, a check that compared nothing), its own JSON members (`extra`)
 struct Result {
   const DiagCase* c = nullptr;
   std::vector<Series> series;
-  std::vector<std::string> checks, flags;
-  bool ok = true;
+  std::vector<Checked> checks;
   std::string extra;
-  std::vector<double> counter_ghz;
-  double nvml_mhz = 0;
-  void check(const std::string& what) {
-    checks.push_back(what);
-    if (what.rfind("exact", 0) != 0) ok = false;
+  void check(const std::string& words) {
+    std::vector<Checked> made = take_checks();
+    if (made.empty()) made.push_back({words, 0, 0});
+    for (Checked& m : made) checks.push_back(std::move(m));
   }
   void add(const std::string& name, const std::string& unit, std::vector<double> samples) {
     series.push_back({name, unit, std::move(samples)});
@@ -127,24 +121,19 @@ struct Diag {
   //: the card's clock (NVML) of the case's last timed launches, and the counter's
   double nvml_mhz = 0;
   std::vector<double> counter_ghz;
+  //: whether a case's timed launches stopped at one whose wait gave up (fewer samples than asked)
+  bool stopped = false;
 };
 
 // ---- device helpers every diagnostic kernel shares
 
 __device__ __forceinline__ uint32_t smem_of(const void* p) { return static_cast<uint32_t>(__cvta_generic_to_shared(p)); }
 
-//: a BOUNDED WAIT on an mbarrier's phase: past kDiagSpins tries it gives up, flagging its CTA in `err` (a try suspends the thread
-//: for a time of the hardware's, so the bound is far past any wait a case makes and short of a hang's cost)
+//: a BOUNDED WAIT on an mbarrier's phase (core.cuh's `bounded_wait`: kWaitNs of the global timer, give-up sticky), flagging its
+//: CTA in `err` where it gave up
 __device__ __forceinline__ void dwait(uint32_t bar, uint32_t parity, uint32_t* err) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
-#pragma unroll 1
-  for (uint32_t spins = 0; spins < kDiagSpins; ++spins) {
-    uint32_t done;
-    asm volatile("{.reg .pred p; mbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2; selp.b32 %0, 1, 0, p;}"
-                 : "=r"(done) : "r"(bar), "r"(parity) : "memory");
-    if (done) return;
-  }
-  atomicOr(err + blockIdx.x, 1u);
+  if (!bounded_wait(bar, parity)) atomicOr(err + blockIdx.x, 1u);
 #endif
 }
 
@@ -275,22 +264,27 @@ void occupy(K kernel, int own_dynamic = 0) {
 }
 
 //: THE TIMED LAUNCHES of a case: a warm-up, then kDiagRepeats launches (the correctness pass: one, no warm-up), each a sample;
-//: the card's clock sampled across them (`x.nvml_mhz`), each launch's counter clock (`x.counter_ghz`)
+//: the card's clock sampled across them (`x.nvml_mhz`), each launch's counter clock (`x.counter_ghz`). They STOP at the first
+//: launch after which a wait had given up (`poll_waits`; `x.stopped`)
 template <class Launch>
 std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagRepeats) {
   const int n = x.quick ? 1 : repeats;
+  std::vector<Sample> out;
+  x.counter_ghz.clear();
   if (!x.quick) {
     launch();
     CK(cudaDeviceSynchronize());
     CK(cudaGetLastError());
+    if (poll_waits() > 0) {
+      x.stopped = true;
+      return out;
+    }
   }
   cudaEvent_t e0, e1;
   CK(cudaEventCreate(&e0));
   CK(cudaEventCreate(&e1));
   NvmlClock& card = nvml_clock();
   card.start();
-  std::vector<Sample> out;
-  x.counter_ghz.clear();
   for (int i = 0; i < n; ++i) {
     CK(cudaMemset(x.stamps, 0, static_cast<size_t>(ctas) * kStampWords * 8));
     CK(cudaEventRecord(e0));
@@ -325,6 +319,10 @@ std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagR
     for (int w = 0; w < kStampWords; ++w) a.stamps[w] = count[w] > 0 ? words[w] / count[w] : std::nan("");
     x.counter_ghz.push_back(a.ns > 0 ? a.counter / a.ns : 0);
     out.push_back(a);
+    if (poll_waits() > 0) {
+      x.stopped = true;
+      break;
+    }
   }
   x.nvml_mhz = card.stop();
   CK(cudaEventDestroy(e0));
@@ -361,7 +359,7 @@ inline std::vector<double> per_cycle(const Diag& x, const std::vector<Sample>& s
   return out;
 }
 
-//: the launches' CTA flags of a bounded wait that gave up (zeroed for the next case)
+//: the launches' CTA flags of a bounded wait that gave up (zeroed for the next case): the CTAs whose every wait completed
 inline std::string waits_check(Diag& x, int ctas) {
   std::vector<uint32_t> gave_up(ctas);
   CK(cudaMemcpy(gave_up.data(), x.err, ctas * 4, cudaMemcpyDeviceToHost));
@@ -390,33 +388,27 @@ inline std::string json_list(const std::vector<double>& v) {
   return out + "]";
 }
 
-//: a case's line: its identity, whether it is valid (every check exact, no wait gave up), its checks and flags, the clocks its
-//: launches ran at and the lock, its series (every sample), its own members
+//: a case's line: its identity, its checks' observations, the waits that gave up (the card's count since the case began) and
+//: whether its launches stopped at one, the clocks its launches ran at (NVML's and each launch's counter's) and the lock, its
+//: series (every sample), its own members; no verdict (the reader judges)
 inline void write_result(Diag& x, Result& r) {
-  std::vector<std::string> flags = r.flags;
-  const double ghz = card_ghz(x);
-  if (x.locked_mhz > 0 && x.nvml_mhz > 0 && x.nvml_mhz < kDiagThrottle * x.locked_mhz)
-    flags.push_back("throttled: the card ran at " + std::to_string(static_cast<int>(x.nvml_mhz)) + " MHz under a lock of " +
-                    std::to_string(x.locked_mhz));
-  for (double g : x.counter_ghz)
-    if (ghz > 0 && g < kUndercount * ghz) {
-      flags.push_back("light load: the cycle counter read below 0.8 of the card's clock (its cycles are the card's)");
-      break;
-    }
-  if (!r.ok) flags.push_back("check failed");
-  std::string checks, fl, series;
-  for (const std::string& c : r.checks) checks += (checks.empty() ? "" : ", ") + json_text(c);
-  for (const std::string& f : flags) fl += (fl.empty() ? "" : ", ") + json_text(f);
+  r.check("");
+  std::string checks, series;
+  for (const Checked& c : r.checks)
+    if (!(c.what.empty() && c.checked == 0))
+      checks += (checks.empty() ? "" : ", ") + std::string("{\"what\": ") + json_text(c.what) + ", \"checked\": " +
+                std::to_string(c.checked) + ", \"wrong\": " + std::to_string(c.wrong) + "}";
   for (const Series& s : r.series)
     series += (series.empty() ? "" : ", ") + json_text(s.name) + ": {\"unit\": " + json_text(s.unit) +
               ", \"samples\": " + json_list(s.samples) + "}";
   const DiagCase& c = *r.c;
   std::fprintf(x.out,
-               "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s, \"valid\": %s, \"checks\": [%s], "
-               "\"flags\": [%s], \"clock\": {\"card_mhz\": %.1f, \"counter_ghz\": %s, \"locked_mhz\": %d}, \"series\": {%s}%s%s}\n",
+               "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s, \"checks\": [%s], "
+               "\"waits_gave_up\": %llu, \"stopped\": %s, \"clock\": {\"card_mhz\": %.1f, \"counter_ghz\": %s, \"locked_mhz\": %d}, "
+               "\"series\": {%s}%s%s}\n",
                json_text(c.id).c_str(), c.group, tier_name(c.tier), json_text(x.d.name).c_str(), c.params.c_str(),
-               x.quick ? "true" : "false", r.ok ? "true" : "false", checks.c_str(), fl.c_str(), x.nvml_mhz, json_list(x.counter_ghz).c_str(), x.locked_mhz,
-               series.c_str(), r.extra.empty() ? "" : ", ", r.extra.c_str());
+               x.quick ? "true" : "false", checks.c_str(), take_waits(), x.stopped ? "true" : "false", x.nvml_mhz,
+               json_list(x.counter_ghz).c_str(), x.locked_mhz, series.c_str(), r.extra.empty() ? "" : ", ", r.extra.c_str());
   std::fflush(x.out);
 }
 
@@ -518,9 +510,15 @@ inline int diagnose(int argc, char** argv, const std::vector<DiagCase>& cases, c
   for (const DiagCase* c : todo) {
     std::fprintf(stderr, "case %s\n", c->id.c_str());
     std::fflush(stderr);
+    take_checks();
+    take_waits();
+    CK(cudaMemset(x.err, 0, S * 4));
+    x.stopped = false;
+    x.nvml_mhz = 0;
+    x.counter_ghz.clear();
     if (!c->supported) {
       std::fprintf(x.out, "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s, "
-                          "\"valid\": false, \"omitted\": %s, \"checks\": [], \"flags\": [\"omitted\"], \"series\": {}}\n",
+                          "\"omitted\": %s, \"checks\": [], \"series\": {}}\n",
                    json_text(c->id).c_str(), c->group, tier_name(c->tier), json_text(x.d.name).c_str(), c->params.c_str(),
                    x.quick ? "true" : "false", json_text(c->about).c_str());
       std::fflush(x.out);

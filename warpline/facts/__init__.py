@@ -10,7 +10,8 @@ its runner read it as any other consumer does (`@warpline//:facts`, or the files
   compute capability's facts, whatever card has it; `sm_90a` names `sm_90` (a feature suffix is a build's, not hardware).
 - A CARD (`cards/<slug>.json`, `card`): `{"format", "card": <the device's name>, "architecture", "facts": {...}, "rates":
   {...}}`, a product's own facts (its SMs, its L2) and, where measured, its RATES: a `warpline-rates/2` table (`RATES_FORMAT`,
-  `load_rates`), the probes' output (an architecture's descriptor, probes/sm90a.cu), the one form a user's own measured table
+  `load_rates`), the card's writer's judgment of an architecture's probe program's recordings (probes/record/record_card.py,
+  probes/sm90a.cu, probes/sm100a.cu), the one form a user's own measured table
   takes too. A table holds ROWS (a stream's rate, `Rate`) and COSTS (one operation's measured cycles, `Cost`), every one the
   probe run's; the probe's own `facts` beside them (the card's runtime attributes) are written into the card's facts, not
   its rates (probes/record/record_card.py). A rate is in its stream's NATIVE UNIT: an SM's own stream's work a cycle an SM,
@@ -37,7 +38,7 @@ from pathlib import Path
 #: the facts' version: every file's `format` and the schema's
 VERSION = 1
 FORMAT = f"warpline-facts/{VERSION}"
-#: a rates table's format: the probes' output, and a card's `rates`
+#: a rates table's format: a card's `rates`, the card's writer's judgment of the probes' recordings
 RATES_FORMAT = "warpline-rates/2"
 #: the rates' first format, read as its `/2` equal (`_from_v1`): every rate a cycle an SM, at a clock
 RATES_V1 = "warpline-rates/1"
@@ -118,11 +119,13 @@ class SituationSpec:
 @dataclass(frozen=True)
 class CostSpec:
     """A cost a rates table may state: one operation's cycles of the SM's clock (`unit`), what tells two of its costs apart
-    (`keyed_by`, each a text) and what it is."""
+    (`keyed_by`, each a text) and what it is; `clocked` where the SM clock moves its cycles (the schema's `situated_by` names
+    `clock`: an L2-bound operation's cycles), so a card states it as points, each at the SM clock its launches ran at."""
     name: str
     unit: str
     keyed_by: tuple[str, ...]
     doc: str
+    clocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,6 +138,16 @@ class MeasureSpec:
     keyed_by: tuple[tuple[str, str], ...]
     values: tuple[str, ...]
     doc: str
+    #: whether the SM CLOCK moves its rate in its unit (the schema's `situated_by` names `clock`), and where only some of its keys'
+    #: values are (`clocked_where`: a key's name and the values the clock moves, `(name, (value, ...))` pairs): a card states
+    #: such a measure as points, each at the SM clock its launches ran at
+    clocked: bool = False
+    clocked_where: tuple[tuple[str, tuple], ...] = ()
+
+    def clocked_at(self, m: dict) -> bool:
+        """Whether the SM clock moves the measure `m` (a table's entry): the measure is clocked, at a key value the schema
+        names where it names some."""
+        return self.clocked and all(m.get(k) in values for k, values in self.clocked_where)
 
 
 @dataclass(frozen=True)
@@ -178,9 +191,16 @@ def load_schema(text: str) -> Schema:
     _need(all(s.scope in SCOPES for s in streams.values()), "schema: a stream's scope is sm or device")
     _need(all(k in situations for s in streams.values() for k in s.situated_by), "schema: a stream is situated by the "
                                                                                  "schema's situations")
-    costs = {c["name"]: CostSpec(c["name"], c["unit"], tuple(c["keyed_by"]), c["doc"]) for c in rates.get("costs", [])}
-    measures = {m["name"]: MeasureSpec(m["name"], m["unit"], tuple(m["keyed_by"].items()), tuple(m.get("values", ())), m["doc"])
+    _need(all(set(x.get("situated_by", ())) <= {CLOCK} for x in rates.get("costs", []) + rates.get("measures", [])),
+          "schema: a cost or a measure is situated by the SM clock alone")
+    costs = {c["name"]: CostSpec(c["name"], c["unit"], tuple(c["keyed_by"]), c["doc"], CLOCK in c.get("situated_by", ()))
+             for c in rates.get("costs", [])}
+    measures = {m["name"]: MeasureSpec(m["name"], m["unit"], tuple(m["keyed_by"].items()), tuple(m.get("values", ())), m["doc"],
+                                       CLOCK in m.get("situated_by", ()),
+                                       tuple((k, tuple(v)) for k, v in m.get("clocked_where", {}).items()))
                 for m in rates.get("measures", [])}
+    _need(all(k in dict(m.keyed_by) for m in measures.values() for k, _ in m.clocked_where),
+          "schema: a measure's `clocked_where` names its keys")
     _need(all(t in ("count", "text") for m in measures.values() for _, t in m.keyed_by), "schema: a measure's key is a count or a text")
     return Schema(tuple(doc["provenance"]), specs("architecture"), specs("card"), streams,
                   {k: tuple(v) for k, v in rates["sources"].items()}, costs, situations, measures)
@@ -324,15 +344,20 @@ class Cost:
     cycles: float
     probe: str = ""
     check: str = ""
+    #: a CLOCKED cost's (`CostSpec.clocked`) points: `(clock_ghz, cycles)`, each its cycles at the SM clock its launches ran at,
+    #: in the order of their clocks; `cycles` the least of them. None: one value at every clock
+    points: tuple[tuple[float, float], ...] = ()
 
     @property
     def label(self) -> str:
         return " ".join((self.name, *self.key))
 
     def row(self, sms: int) -> Rate:
-        """This cost as the row the pricing primitive prices: the stream named for the cost, its key the cost's, its one rate
-        the bytes a cycle an SM (`COST_BYTES` over its cycles), measured on every SM of the table (`sms`)."""
-        return Rate(self.name, COST_BYTES / self.cycles, sms, self.key, self.probe, self.check)
+        """This cost as the row the pricing primitive prices: the stream named for the cost, its key the cost's, its rate the
+        bytes a cycle an SM (`COST_BYTES` over its cycles), measured on every SM of the table (`sms`); a clocked cost's a point
+        at each of its clocks."""
+        return Rate(self.name, COST_BYTES / self.cycles, sms, self.key, self.probe, self.check,
+                    tuple(Point(COST_BYTES / c, clock) for clock, c in self.points))
 
 
 @dataclass(frozen=True)
@@ -347,6 +372,9 @@ class Measure:
     values: tuple[tuple[str, float], ...] = ()
     probe: str = ""
     check: str = ""
+    #: a CLOCKED measure's (`MeasureSpec.clocked_at`) points: `(clock_ghz, rate)`, each its rate at the SM clock its launches ran
+    #: at, in the order of their clocks; `rate` the most of them. None: one rate at every clock
+    points: tuple[tuple[float, float], ...] = ()
 
     @property
     def label(self) -> str:
@@ -541,8 +569,26 @@ def _measures(node, sms: int) -> tuple[Measure, ...]:
         _need((spec.name, tuple(key), on) not in named, f"rates: {where} states {spec.name} {' '.join(map(str, key))} on {on} SMs a second time")
         named.add((spec.name, tuple(key), on))
         values = tuple((v, _positive(m[v], f"{where}'s {v}")) for v in spec.values if v in m)
-        out.append(Measure(spec.name, tuple(key), on, _positive(m.get("rate"), f"{where}'s rate"), values, str(m.get("probe", "")),
-                           str(m.get("check", ""))))
+        points = _clock_points(m, "rate", spec.clocked_at(m), where)
+        rate = max(v for _, v in points) if points else _positive(m.get("rate"), f"{where}'s rate")
+        out.append(Measure(spec.name, tuple(key), on, rate, values, str(m.get("probe", "")), str(m.get("check", "")), points))
+    return tuple(out)
+
+
+def _clock_points(r: dict, value: str, clocked: bool, where: str) -> tuple[tuple[float, float], ...]:
+    """A cost's or a measure's POINTS AT THE SM CLOCK (`points`: each `{"clock_ghz", value}`, at distinct clocks, in their
+    order), stated only where the schema says the clock moves it (`clocked`) and then in place of its one `value`; () where it
+    states its one value."""
+    if "points" not in r:
+        return ()
+    _need(clocked, f"rates: {where} states points at the SM clock, and the schema says the clock does not move it")
+    _need(value not in r, f"rates: {where} states its {value} and points: one, or the other")
+    given = r["points"]
+    _need(isinstance(given, list) and given and all(isinstance(p, dict) for p in given),
+          f"rates: {where}: points is a list of {{\"clock_ghz\", \"{value}\"}}, one at least")
+    out = sorted((_positive(p.get("clock_ghz"), f"{where}'s point's clock_ghz"), _positive(p.get(value), f"{where}'s point's {value}"))
+                 for p in given)
+    _need(len({c for c, _ in out}) == len(out), f"rates: {where} states two points at one clock")
     return tuple(out)
 
 
@@ -597,8 +643,9 @@ def rates_from(doc) -> Rates:
         key = tuple(c[k] for k in spec.keyed_by)
         _need((spec.name, key) not in named, f"rates: {where} states {spec.name} {' '.join(key)} a second time")
         named.add((spec.name, key))
-        costs.append(Cost(spec.name, key, _positive(c.get("cycles"), f"{where}'s cycles"), str(c.get("probe", "")),
-                          str(c.get("check", ""))))
+        points = _clock_points(c, "cycles", spec.clocked, where)
+        cycles = min(v for _, v in points) if points else _positive(c.get("cycles"), f"{where}'s cycles")
+        costs.append(Cost(spec.name, key, cycles, str(c.get("probe", "")), str(c.get("check", "")), points))
     return Rates(str(doc.get("device", "")), sms, tuple(rows), source, tuple(costs), _measures(doc.get("measures"), sms))
 
 

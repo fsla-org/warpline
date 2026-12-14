@@ -1,6 +1,9 @@
 // probes/common/tcgen05.cuh -- BLACKWELL'S TENSOR STEP AND TENSOR MEMORY (docs/specs/floor/floor.md#the-probes), sm_100a's alone
 // (`__CUDA_ARCH_FEAT_SM100_ALL`; the host code refuses a card of another compute capability):
 //
+// ONE CTA AN SM (`one_cta`: kOneCtaSmem of dynamic shared memory each launch, the occupancy calculator's count checked), a CTA
+// pair's launch the clusters that fit at once (`cudaOccupancyMaxActiveClusters`): no SM holds two CTAs, no TPC two pairs.
+//
 // `tcgen05_rate(N, a_tmem)`: the `tensor` rows of `tcgen05.mma.cta_group::1.kind::f16`, m128nNk16 bf16.f32, B a shared tile of
 // ones and A a shared tile (`a_tmem` false) or a block of tensor memory (`a_tmem` true), one thread of a CTA an SM issuing STEPS
 // steps into one accumulator (the K loop of a tile: `chain` true) and committing them to a barrier, each group's wait for the one
@@ -10,9 +13,12 @@
 // products of ones), read back by `tcgen05.ld`.
 //
 // `tmem_access(op)`: the `tmem.access` measures, tensor memory's stores (`tcgen05.st.32x32b.xC`) or loads (`tcgen05.ld`) alone,
-// C 8, 16, 32 columns a lane an instruction, on 4 and 16 warps of a CTA an SM (a warp its quarter of the lanes, warp % 4), 8
-// instructions a warp a trip and their wait (`tcgen05.wait::st`, `::ld`): the bytes a cycle an SM. Exact: the stores' last trip
-// read back, the loads' sums of the words stored.
+// C 8, 16, 32 columns a lane an instruction, on 4 and 16 warps of a CTA an SM (a warp its quarter of the lanes, warp % 4): the
+// stores 8 instructions a warp a trip and one wait (`tcgen05.wait::st`), the bytes a cycle an SM in flight at once; the LOADS
+// ONE AT A TIME a warp, each load waited (`tcgen05.wait::ld`) and its address reading the sum of the one before: a dependent
+// round trip a load, the bytes a cycle an SM of the warps' round trips (a latency's rate, not the stores' bandwidth; the
+// diagnostics' independent-load burst is the bandwidth). Exact: the stores' last trip read back, the loads' sums of the words
+// stored.
 #pragma once
 #include <string>
 #include <string_view>
@@ -266,10 +272,30 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_loop(int iters, int warps, u
 //: the `tensor` row of one form: N, A's source, a CTA pair's or a CTA's, swept over the steps a group
 template <int N, bool ATMEM, bool PAIR>
 void tc_row(Device& d) {
-  const int S = PAIR ? d.sms / 2 * 2 : d.sms;
   std::optional<Row> row = sweep<4, 8, 16>([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const int groups = kTcSteps / T;
+    const auto kernel = tc_steps<N, ATMEM, PAIR, T>;
+    const int per_sm = one_cta(kernel);
+    cudaLaunchConfig_t config{};
+    config.blockDim = dim3(kThreads);
+    config.dynamicSmemBytes = kOneCtaSmem;
+    cudaLaunchAttribute cluster{};
+    cluster.id = cudaLaunchAttributeClusterDimension;
+    cluster.val.clusterDim.x = PAIR ? 2 : 1;
+    cluster.val.clusterDim.y = 1;
+    cluster.val.clusterDim.z = 1;
+    config.attrs = &cluster;
+    config.numAttrs = 1;
+    //: a pair's CTAs: the clusters of 2 the card holds at once (an SM of a GPC left without a partner idles), at most every SM's
+    int S = d.sms;
+    if (PAIR) {
+      config.gridDim = dim3(d.sms / 2 * 2);
+      int clusters = 0;
+      CK(cudaOccupancyMaxActiveClusters(&clusters, kernel, &config));
+      S = 2 * std::min(d.sms / 2, clusters);
+    }
+    config.gridDim = dim3(S);
     const std::string key = ", \"shape\": \"m" + std::to_string(PAIR ? 256 : 128) + "n" + std::to_string(N) +
                             "k16\", \"dtype\": \"bf16.f32\", \"chain\": true, \"a_registers\": false, \"a_tmem\": " +
                             (ATMEM ? "true" : "false");
@@ -278,25 +304,14 @@ void tc_row(Device& d) {
                               (PAIR ? "of a CTA pair" : "a CTA an SM") + " issuing " + std::to_string(T) +
                               " steps a commit group into one accumulator, the group before it waited for";
     return measure(d, S, static_cast<double>(kTcSteps) * (PAIR ? S / 2 : S), {"tensor", key, words, ""},
-                   [&] {
-                     cudaLaunchConfig_t config{};
-                     config.gridDim = dim3(S);
-                     config.blockDim = dim3(kThreads);
-                     cudaLaunchAttribute cluster{};
-                     cluster.id = cudaLaunchAttributeClusterDimension;
-                     cluster.val.clusterDim.x = PAIR ? 2 : 1;
-                     cluster.val.clusterDim.y = 1;
-                     cluster.val.clusterDim.z = 1;
-                     config.attrs = &cluster;
-                     config.numAttrs = 1;
-                     CK(cudaLaunchKernelEx(&config, tc_steps<N, ATMEM, PAIR, T>, groups, d.sums, d.spans));
-                   },
+                   [&] { CK(cudaLaunchKernelEx(&config, kernel, groups, d.sums, d.spans)); },
                    [&] {
                      std::vector<uint32_t> got(static_cast<size_t>(S) * kThreads);
                      CK(cudaMemcpy(got.data(), d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
                      long long wrong = 0;
                      for (uint32_t w : got) wrong += w;
-                     return with_waits(counted(wrong, static_cast<long long>(S) * 128 * N, "accumulator cells (16 x the steps)"));
+                     compared("CTAs an SM holds (one CTA an SM)", per_sm, 1);
+                     return counted(wrong, static_cast<long long>(S) * 128 * N, "accumulator cells (16 x the steps)");
                    });
   });
   if (row) d.rows.push_back(*row);
@@ -328,16 +343,19 @@ template <bool STORE, int C>
 void tmem_one(Device& d, int warps) {
   const int S = d.sms;
   const double bytes = 128.0 * C * kTmemBatch * kTmemIters * warps * S;   // 32 lanes x C x 4 bytes an instruction
+  const int per_sm = one_cta(tmem_loop<STORE, C>);
   std::optional<Row> r = single(measure(
       d, S, bytes,
       {"tmem.access",
        std::string(", \"op\": \"") + (STORE ? "tcgen05.st" : "tcgen05.ld") + "\", \"shape\": \"32x32b\", \"columns\": " +
            std::to_string(C) + ", \"warps\": " + std::to_string(warps),
        std::string(STORE ? "tcgen05.st" : "tcgen05.ld") + ".32x32b.x" + std::to_string(C) + ", " +
-           std::to_string(kTmemBatch) + " a warp a trip and their wait, " + std::to_string(warps) +
-           " warps a CTA an SM: the bytes a cycle an SM",
+           (STORE ? std::to_string(kTmemBatch) + " a warp a trip and one wait, "
+                  : std::string("one at a time a warp, each waited and its address reading the sum of the one before (a "
+                                "dependent round trip, a latency's rate), ")) +
+           std::to_string(warps) + " warps a CTA an SM: the bytes a cycle an SM",
        ""},
-      [&] { tmem_loop<STORE, C><<<S, kThreads>>>(kTmemIters, warps, d.sums, d.spans); },
+      [&] { tmem_loop<STORE, C><<<S, kThreads, kOneCtaSmem>>>(kTmemIters, warps, d.sums, d.spans); },
       [&] {
         std::vector<uint32_t> got(static_cast<size_t>(S) * kThreads);
         CK(cudaMemcpy(got.data(), d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
@@ -349,6 +367,7 @@ void tmem_one(Device& d, int warps) {
             if (!STORE) want *= static_cast<uint32_t>(kTmemIters) * kTmemBatch;
             wrong += got[static_cast<size_t>(c) * kThreads + t] != want;
           }
+        compared("CTAs an SM holds (one CTA an SM)", per_sm, 1);
         return counted(wrong, checked, STORE ? "lanes' last trip read back" : "lanes' sums of the words loaded");
       }), kTmemBatch);
   if (r) d.measures.push_back(*r);

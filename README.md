@@ -44,7 +44,8 @@ the cell in, a `warpline-work/1` object out) or that object's file. The rates ar
 module of its own (`warpline/facts/`, `@warpline//:facts`, [the facts](docs/specs/facts/hardware-facts.md)): the standard facts of architectures
 and cards, versioned, with a schema, which warpline's floor and checker read as any consumer does; it ships the measured
 tables of well-known cards (each card's `rates`, by name: `--rates h100-80gb-hbm3`), and a user keeps their own: the probes
-measure the card they run on, every row checked exactly, built by the consuming workspace's own CUDA toolchain
+measure the card they run on, every result compared exactly against the host and written as observations the card's writer
+judges into a rates table, built by the consuming workspace's own CUDA toolchain
 (`bazel run @warpline//probes:sm90a -- rates.json COMMIT`): generic primitives (`probes/common/`) and, an architecture each,
 a descriptor that maps every fact of the facts list to the primitives that measure it or says why it cannot
 ([the probes](docs/specs/floor/floor.md#the-probes)); a table hand-written from a spec sheet says so (`source`) and is a looser lower

@@ -1,27 +1,25 @@
 // probes/common/core.cuh -- WHAT EVERY PRIMITIVE SHARES (docs/specs/floor/floor.md#the-probes): the card a program runs on and the
 // buffers its primitives share (`Device`), a launch's span on the nanosecond timer and the SM's cycle counter, the TIMED
-// LAUNCH (`measure`: the best of kRepeats launches after a warm-up, its exact check after the last), the table's words a
-// check folds, the checks' wording, and the rows, costs and facts a run writes.
+// LAUNCH (`measure`: kRepeats launches after a warm-up, its check after the last), the bounded waits, the table's words a
+// check folds, the checks' observations, and the rows, costs and facts a run writes.
+//
+// THE PROBE RECORDS OBSERVATIONS; THE CARD'S WRITER JUDGES THEM (probes/record/record_card.py). A result is written with every
+// run, the clock each run's cycle counter read and the card's own reported clock (NVML's) while they ran, every count of its
+// sweep, its checks' observations (`Checked`: what was compared, how many, how many differed), the waits that gave up, and what
+// the probe's own control did (a sweep stopped, measured again, extended); never a verdict (valid, a plateau, a settled clock).
 //
 // METHOD. A CTA an SM, 512 threads (16 warps). Each launch records, a CTA, the nanosecond timer and the SM's cycle counter at
 // its start and end (after a barrier): the launch's SPAN is the last end less the first start on the timer, its CLOCK the
-// CTAs' mean cycles over nanoseconds, and a launch's RATE its work over (SMs x span x clock), a cycle an SM; a row's rate is
-// in its stream's CANONICAL UNIT (`device_scope`): an SM's own stream's a cycle an SM, the device's a nanosecond (that rate x
-// the clock x the SMs), and the table states no clock (the floor reconciles the units at the SM clock it is asked at). THE
-// TIMED LAUNCH (`measure`) is kRepeats launches after a warm-up, its rate the best of them, its other runs written beside
-// it; the clock each count's taken launch ran at is written in the sweep, its evidence.
-// THE SWEEP (`sweep`): a throughput row's primitive is compiled at each of several counts of the work a thread or a warp
-// keeps in flight (its loads a trip, its accumulators, its chains: each count a kernel the SASS check holds), each count the
-// timed launch; the row is the best count's (`in_flight`, every count's best rate and runs written beside it as `sweep`),
-// the best in time (an SM's own stream's rate a cycle x the clock its launch ran at: a count whose warps idle reads a cycle
-// counter that undercounts, a clock below the lock, so its rate a cycle alone flatters it).
-// It reached its PLATEAU (`plateau`) where the best count is below the sweep's largest, or the largest's worst run is
-// within kPlateau of the best run of any smaller count (an SM's own sweep whose counts' clocks differ by a throttle, in the
-// rate a cycle too, `clocks_agree`); a card's recording refuses a row that did not (the hardware's
-// peak is above it). A row is so the most the hardware did over the work in flight and the repeats: a kernel that reaches
-// more refutes it. A COST is in cycles of the SM's own counter, the least of kRepeats measurements after a warm-up (what the operation takes at
-// least); a cost of a rate (`global.reduce`) is swept as a row is, its least count taken. Every launch's result is checked
-// exactly against the host, and a row or a cost any of whose launches' checks fails is not written.
+// CTAs' mean cycles over nanoseconds, and a launch's RATE its work over (SMs x span x clock), a cycle an SM; a run is in its
+// stream's CANONICAL UNIT (`device_scope`): an SM's own stream's a cycle an SM (at the counter's clock), the device's a
+// nanosecond (that rate x the clock x the SMs). THE TIMED LAUNCH (`measure`) is kRepeats launches after a warm-up, every run
+// written with its counter's clock. THE SWEEP (`sweep`): a throughput row's primitive is compiled at each of several counts of
+// the work a thread or a warp keeps in flight (its loads a trip, its accumulators, its chains: each count a kernel the SASS
+// check holds), each count the timed launch, every count written. The probe's own control judges a sweep's PLATEAU in time (an
+// SM's own stream's rate a cycle x its counter's clock, the work a nanosecond) to measure a sweep that missed it again or extend
+// it one count (`sweep_with`); the writer judges it again from what is written. A COST is in cycles of the SM's own counter,
+// kRepeats measurements after a warm-up; a cost of a rate (`global.reduce`) is swept as a row is. Every launch's result is
+// compared exactly against the host after the last, and the comparison written.
 #pragma once
 #include <cuda_runtime.h>
 
@@ -49,12 +47,6 @@ constexpr int kOutFloats = 240;
 //: THE PLATEAU: a sweep's largest count of the work in flight gained no more than this over the count before it (its worst
 //: run over the other's best run)
 constexpr double kPlateau = 0.01;
-//: THE LIGHT LOAD'S CLOCK: a launch whose cycle counter reads below this fraction of the card's own reported SM clock (NVML's,
-//: sampled while it ran) is one the counter undercounts (the H100's `mma.sync` at 2 accumulators read 0.56 of the clock it ran
-//: at, at every lock, the same launches' work a nanosecond sound), and its clock is the card's: its rate a cycle the work a
-//: nanosecond over NVML's clock (docs/specs/probes/clocks.md#light-load). A heavy launch under a power cap reads within a few
-//: percent of the card's, and keeps its own reading
-constexpr double kUndercount = 0.8;
 //: the counts of a sweep whose clocks are within this of the fastest's ran at one clock but for a throttle (`clocks_agree`)
 constexpr double kThrottle = 0.9;
 //: the tables: 1 GiB each (2^26 units of 16 bytes)
@@ -96,40 +88,116 @@ __device__ __forceinline__ void span_end(Span* s) {
   }
 }
 
-//: A BOUNDED WAIT of a rate's kernel on an mbarrier's phase (sm_90 and later): past kWaitTries tries (a try suspends the
-//: thread for a time of the hardware's, so the bound is far past any wait a rate makes and short of a hang's cost) it gives up
-//: and counts itself in `g_waits_gave_up`, which the rate's check reads (`waits_given_up`): a hang is a failed check, its row
-//: written invalid, never a lost recording
-constexpr uint32_t kWaitTries = 1u << 26;
+//: A BOUNDED WAIT of a kernel on an mbarrier's phase (`bounded`, sm_90 and later; `bounded_test` any): it gives up past kWaitNs
+//: nanoseconds of the global timer (far past any wait a measurement makes: the longest, a CTA pair's odd CTA waiting for its
+//: whole launch, is milliseconds), counting itself in `g_waits_gave_up`. GIVE-UP IS STICKY: a wait that has waited kStickyNs
+//: reads that count and gives up at once where any wait of the card has given up since the host last read it, so a hung
+//: kernel's every later wait costs kStickyNs, not kWaitNs, and the launch ends in bounded time. The host reads the count after
+//: every launch (`poll_waits`): a timed launch stops at the first that gave up (`measure`), a sweep at that count
+//: (`sweep_with`), and the result records it (`waits_gave_up`), its check's observation; the card's writer judges it
+//: (probes/record/record_card.py). A wait that gives up lets its kernel run on to its end; what the kernel does then (a load of
+//: an accumulator still being written, a free of tensor memory still in use) may fault or hang outside any wait, which the
+//: recording's deadline bounds (record_card's `--deadline-s`)
+constexpr unsigned long long kWaitNs = 100ull * 1000 * 1000, kStickyNs = 20ull * 1000;
 static __device__ unsigned int g_waits_gave_up;
 
-__device__ __forceinline__ void bounded_wait(uint32_t bar, uint32_t parity) {
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+//: whether `done()` held before the bound (a try first, the timer read only past it: a wait that completes at once costs no
+//: more than its try); false where it gave up
+template <class Done>
+__device__ __forceinline__ bool bounded(Done done) {
+  if (done()) return true;
+  const unsigned long long t0 = timer();
+  //: the card's count of waits that gave up, read once this wait has waited kStickyNs (a load a try, its value read the try
+  //: after: no try waits for it)
+  unsigned int seen = 0;
 #pragma unroll 1
-  for (uint32_t tries = 0; tries < kWaitTries; ++tries) {
+  for (;;) {
+    if (done()) return true;
+    const unsigned long long waited = timer() - t0;
+    if (waited > kWaitNs || seen != 0) break;
+    if (waited > kStickyNs) seen = *static_cast<volatile unsigned int*>(&g_waits_gave_up);
+  }
+  atomicAdd(&g_waits_gave_up, 1u);
+  return false;
+}
+
+//: a bounded `mbarrier.try_wait.parity` (sm_90 and later: below it a no-op that reports done)
+__device__ __forceinline__ bool bounded_wait(uint32_t bar, uint32_t parity) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
+  return bounded([&] {
     uint32_t done;
     asm volatile("{.reg .pred p; mbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2; selp.b32 %0, 1, 0, p;}"
                  : "=r"(done) : "r"(bar), "r"(parity) : "memory");
-    if (done) return;
-  }
-  atomicAdd(&g_waits_gave_up, 1u);
+    return done != 0;
+  });
+#else
+  return true;
 #endif
 }
 
-//: the bounded waits that gave up since the last reading (zeroed by it)
-inline unsigned int waits_given_up() {
-  unsigned int n = 0;
-  CK(cudaMemcpyFromSymbol(&n, g_waits_gave_up, sizeof n));
-  const unsigned int zero = 0;
-  CK(cudaMemcpyToSymbol(g_waits_gave_up, &zero, sizeof zero));
+//: a bounded `mbarrier.test_wait.parity` (sm_80 and later)
+__device__ __forceinline__ bool bounded_test(uint32_t bar, uint32_t parity) {
+  return bounded([&] {
+    uint32_t done;
+    asm volatile("{.reg .pred p; mbarrier.test_wait.parity.shared.b64 p, [%1], %2; selp.u32 %0, 1, 0, p;}"
+                 : "=r"(done) : "r"(bar), "r"(parity) : "memory");
+    return done != 0;
+  });
+}
+
+//: the waits that gave up, read from the card since the result being measured began (`take_waits` ends it)
+inline unsigned long long& waits_seen() {
+  static unsigned long long n = 0;
   return n;
 }
 
-//: a check's words with the bounded waits that gave up: not exact where any did
-inline std::string with_waits(std::string check) {
-  const unsigned int n = waits_given_up();
-  return n ? std::to_string(n) + " bounded waits gave up (a hang, stopped at " + std::to_string(kWaitTries) + " tries); " + check
-           : check;
+//: the card's count of waits that gave up added to the result's (and zeroed on the card): the result's count so far
+inline unsigned long long poll_waits() {
+  unsigned int n = 0;
+  CK(cudaMemcpyFromSymbol(&n, g_waits_gave_up, sizeof n));
+  if (n) {
+    const unsigned int zero = 0;
+    CK(cudaMemcpyToSymbol(g_waits_gave_up, &zero, sizeof zero));
+    waits_seen() += n;
+  }
+  return waits_seen();
+}
+
+//: the result's count of waits that gave up, taken (the next result's starts at 0)
+inline unsigned long long take_waits() {
+  const unsigned long long n = poll_waits();
+  waits_seen() = 0;
+  return n;
+}
+
+//: A CHECK'S OBSERVATION: what it compared (`what`), how many it compared (`checked`) and how many differed from the host's
+//: expected value (`wrong`); a scalar's expected and observed values in `what`. The probe writes observations; the card's
+//: writer and the diagnostics' reader judge them (a check holds where it compared something and nothing differed)
+struct Checked {
+  std::string what;
+  long long checked = 0, wrong = 0;
+};
+
+//: the observations the checks have made since the result being measured began (`take_checks` ends it)
+inline std::vector<Checked>& check_ledger() {
+  static std::vector<Checked> v;
+  return v;
+}
+
+inline std::vector<Checked> take_checks() {
+  std::vector<Checked> v;
+  v.swap(check_ledger());
+  return v;
+}
+
+//: THE PROBE'S OWN CONTROL (never written: the writer judges): whether a result's observations hold, every check comparing
+//: something and nothing differing, and no wait giving up; a result that does not is measured no further (no retry, no
+//: further count)
+inline bool held(const std::vector<Checked>& checks, unsigned long long gave_up, size_t from = 0) {
+  if (gave_up || checks.size() <= from) return false;
+  for (size_t i = from; i < checks.size(); ++i)
+    if (checks[i].checked <= 0 || checks[i].wrong != 0) return false;
+  return true;
 }
 
 //: the table's 32-bit word at index `w`
@@ -149,69 +217,77 @@ __global__ void fill(uint4* table, uint64_t count) {
     table[i] = make_uint4(word_of(4 * i), word_of(4 * i + 1), word_of(4 * i + 2), word_of(4 * i + 3));
 }
 
-//: a count of the work in flight a sweep measured at: its value (a rate in its canonical unit, or a cost's cycles), its
-//: launch's clock, the SMs it ran on, every run's
-//: and the SM clock NVML reported while its launches ran (`nvml_mhz`, MHz; 0: none)
+//: a count of the work in flight a sweep measured at: its runs (each a rate in its canonical unit at the cycle counter's own
+//: clock, or a cost's cycles), the clock each run's cycle counter read (`run_clocks`, GHz), the SMs it ran on, and the SM clock
+//: NVML reported while its launches ran (`nvml_mhz`, MHz; 0: none). `value` and `clock` are the probe's own control (its best
+//: run and that run's clock), never written: the card's writer reads the runs
 struct Point {
   int in_flight = 0;
   double value = 0, clock = 0;
   std::vector<double> runs;
   int sms = 0;
   double nvml_mhz = 0;
-  //: the cycle counter's own clock (GHz) where it undercounted and the count's `clock` is the card's (`settle_clock`); 0: not
-  double counter_ghz = 0;
+  std::vector<double> run_clocks;
 };
 
-//: whether a stream is the DEVICE's (HBM's and the L2's, the facts' schema's scopes): its
-//: rate a nanosecond, every SM at once; else an SM's own, its rate a cycle an SM (the facts' schema's scopes)
-inline bool device_scope(const std::string& stream) { return stream.rfind("hbm", 0) == 0 || stream.rfind("l2", 0) == 0; }
+//: whether a stream is the DEVICE's (HBM's and the L2's, the facts' schema's scopes; the copy engine's rows from HBM,
+//: `bulk.rows`, a measure in bytes a nanosecond): its rate a nanosecond, every SM at once; else an SM's own, its rate a cycle
+//: an SM (the facts' schema's scopes)
+inline bool device_scope(const std::string& stream) {
+  return stream.rfind("hbm", 0) == 0 || stream.rfind("l2", 0) == 0 || stream.rfind("bulk.", 0) == 0;
+}
+
+//: A RESULT'S OBSERVATIONS, a row's and a cost's alike: its checks' observations (`checks`), the waits that gave up in its
+//: launches (`waits_gave_up`), and what the probe's own control did: a sweep stopped at a count whose wait gave up
+//: (`stopped`), measured again after missing its plateau (`retried`), extended by one more count (`extended`); a sweep to a
+//: resource's limit names it (`limit`: its largest count is the most the resource holds); a result of ONE COUNT by design (a
+//: chain, an unswept measure: `one_count`). `ok` is the probe's own control (`held`), never written
+struct Observed {
+  std::vector<Checked> checks;
+  //: the sweeps measured before the last (`retried`): each its every count, kept as measured
+  std::vector<std::vector<Point>> earlier;
+  unsigned long long waits_gave_up = 0;
+  bool ok = false, stopped = false, one_count = false;
+  int retried = 0, extended = 0;
+  std::string limit;
+};
 
 //: a row: a stream's rate in its scope's canonical unit (`device_scope`: work a nanosecond, every SM at once; else work a
-//: cycle an SM) (its `extra` the key it is priced by), every run's, the clock its taken launch ran at (the measurement's,
-//: written in its sweep, never as the row's), its check; a swept row's count taken (`in_flight`), its sweep's every count,
-//: and whether the sweep reached its plateau
-struct Row {
-  std::string stream, extra, probe, check;
+//: cycle an SM at the cycle counter's clock) (its `extra` the key it is priced by), every run's and the clock each run's counter
+//: read, NVML's clock while they ran; a swept row's every count (`sweep`). `rate`, `clock`, `in_flight` and `plateau` are the
+//: probe's own control (the best run and count, judged in time: the rate a cycle x the counter's clock is the work a
+//: nanosecond, whichever clock a reader settles on), never written: the card's writer judges from the runs
+struct Row : Observed {
+  std::string stream, extra, probe;
   int sms = 0;
   double rate = 0, clock = 0;
-  //: the card's own reported SM clock (NVML's, the mean of its readings, MHz) while the timed launches ran, beside the probe's
-  //: `clock` (docs/specs/probes/clocks.md#light-load); 0 where NVML gave none
   double nvml_mhz = 0;
-  //: the cycle counter's own reading of the clock (GHz) where it undercounted and `clock` is the card's (`settle_clock`); 0: not
-  double counter_ghz = 0;
-  std::vector<double> runs;
-  bool ok = false;
+  std::vector<double> runs, run_clocks;
   int in_flight = 0;
   bool plateau = false;
-  //: the resource whose limit the sweep's largest count is (`sweep_to_limit`), where the sweep was still rising there
-  std::string limit;
   std::vector<Point> sweep;
-  //: THE MARGINAL POINT (`sweep_with`): how many times the sweep was measured again after missing its plateau (0 to
-  //: kRetries), and the count it was extended by where it was still rising at its last (0: none)
-  int retried = 0, extended = 0;
+  Row() = default;
+  Row(std::string s, std::string e, std::string p, std::string = "") : stream(std::move(s)), extra(std::move(e)), probe(std::move(p)) {}
+  const std::string& label() const { return stream; }
   double clock_of() const { return clock; }
-  int sms_of() const { return sms; }
-  double nvml_of() const { return nvml_mhz; }
-  double counter_of() const { return counter_ghz; }
 };
 
-//: a cost: one operation's cycles, the least of kRepeats measurements (what the operation takes at least), every one's
-//: beside it, its check; a swept cost's as a row's
-struct Cost {
-  std::string name, extra, probe, check;
+//: a cost: one operation's cycles (the probe's control: the least run), every run's and the clock each run's counter read
+//: (none where its cycles are no launch's counter's: 0), NVML's clock while they ran; a swept cost's every count
+struct Cost : Observed {
+  std::string name, extra, probe;
   double cycles = 0;
-  std::vector<double> runs;
-  bool ok = false;
+  double nvml_mhz = 0;
+  std::vector<double> runs, run_clocks;
   int in_flight = 0;
   bool plateau = false;
-  std::string limit;
   std::vector<Point> sweep;
-  int retried = 0, extended = 0;
-  //: a cost's cycles are its SM's own: no clock is written beside it
+  int sms = 0;
+  Cost() = default;
+  Cost(std::string n, std::string e, std::string p, std::string = "") : name(std::move(n)), extra(std::move(e)), probe(std::move(p)) {}
+  const std::string& label() const { return name; }
+  //: a cost's runs are compared as they are (cycles: fewer is better), whatever clock they ran at
   double clock_of() const { return 0; }
-  int sms_of() const { return 0; }
-  double nvml_of() const { return 0; }
-  double counter_of() const { return 0; }
 };
 
 //: a fact the card states of itself (a runtime attribute): its value and what read it
@@ -238,6 +314,21 @@ struct Device {
   std::vector<Fact> facts;
 };
 
+//: ONE CTA AN SM by its shared memory: the dynamic shared memory a launch asks beside its own static, more than half an SM's
+//: (228 KiB on sm_90 and sm_100), so no SM holds two of its CTAs whatever their registers allow (a tensor-memory kernel's two
+//: CTAs on one SM would serialize on its 512-column allocation, and two CTA pairs on one TPC share its tensor pipes)
+constexpr int kOneCtaSmem = 120 * 1024;
+
+//: a kernel opted in to kOneCtaSmem and the CTAs an SM holds of it at kThreads threads, read back by the occupancy calculator
+//: (the check's observation: `compared` with 1)
+template <class K>
+int one_cta(K kernel) {
+  CK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, kOneCtaSmem));
+  int n = 0;
+  CK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&n, kernel, kThreads, kOneCtaSmem));
+  return n;
+}
+
 //: a launch's rate: `work` over (CTAs x span x clock), and its clock, from the spans of `ctas` CTAs
 inline std::pair<double, double> rate_of(const Device& d, int ctas, double work) {
   std::vector<Span> s(ctas);
@@ -258,73 +349,64 @@ inline NvmlClock& nvml_clock() {
   return card;
 }
 
-//: THE TIMED LAUNCH: kRepeats launches after a warm-up: the best rate in the stream's canonical unit (a device's stream's
-//: work a nanosecond, the launch's CTAs at once: its rate a cycle an SM x its clock x its CTAs), every run's, the clock of
-//: the best; `check()` after the last
-//: THE CLOCK OF A LAUNCH'S RUNS, settled against the card's own: `per_cycle[i]` and `clocks[i]` (GHz) are run i's rate a cycle
-//: and the clock its cycle counter read; `card_mhz` NVML's mean clock while they ran (0: none). Where the counter's mean is
-//: below `kUndercount` of the card's it undercounted: each run's rate a cycle is its work a nanosecond over the card's clock
-//: (the rate a cycle x the counter's clock, over the card's) and the clock the card's. Returns the clock written beside the
-//: row, and the counter's own (0 where it is the clock written); `per_cycle` is rewritten
-inline std::pair<double, double> settle_clock(std::vector<double>& per_cycle, const std::vector<double>& clocks, double card_mhz) {
-  double mean = 0;
-  for (double c : clocks) mean += c / static_cast<double>(clocks.size());
-  const double card = card_mhz / 1000.0;
-  if (card <= 0 || mean >= kUndercount * card) return {mean, 0.0};
-  for (size_t i = 0; i < per_cycle.size(); ++i) per_cycle[i] *= clocks[i] / card;
-  return {card, mean};
+//: a result's check made and its observations taken: `check()`'s (`counted`'s) and the waits that gave up; `ok` the probe's
+//: own control. The words of a check that did not hold go to the log
+template <class R, class Check>
+void observe(R& r, Check check) {
+  const std::string words = check();
+  r.checks = take_checks();
+  r.waits_gave_up = take_waits();
+  r.ok = held(r.checks, r.waits_gave_up);
+  if (!r.ok)
+    std::fprintf(stderr, "%s%s: %s%s\n", r.label().c_str(), r.extra.c_str(), words.c_str(),
+                 r.waits_gave_up ? (", " + std::to_string(r.waits_gave_up) + " waits gave up").c_str() : "");
 }
 
-//: THE TIMED LAUNCH: kRepeats launches after a warm-up: the best rate in the stream's canonical unit (a device's stream's
-//: work a nanosecond, the launch's CTAs at once: its rate a cycle an SM x its clock x its CTAs), every run's, the clock of
-//: the best (`settle_clock`: the card's where the cycle counter undercounted); `check()` after the last
+//: THE TIMED LAUNCH: kRepeats launches after a warm-up, each run's rate in the stream's canonical unit (a device's stream's
+//: work a nanosecond, the launch's CTAs at once: its rate a cycle an SM x its counter's clock x its CTAs; an SM's own its rate
+//: a cycle at its counter's clock) and the clock its counter read, NVML's clock while they ran; `check()` after the last. The
+//: launches STOP at the first after which a wait had given up (`poll_waits`: a hung kernel is measured once, its runs fewer
+//: than kRepeats). The probe's own best (`rate`, `clock`) is the run that did the most work a nanosecond
 template <class Launch, class Check>
 Row measure(const Device& d, int ctas, double work, Row row, Launch launch, Check check) {
   const bool device = device_scope(row.stream);
+  take_checks();
+  take_waits();
   launch();
   CK(cudaDeviceSynchronize());
+  CK(cudaGetLastError());
+  bool hung = poll_waits() > 0;
   NvmlClock& card = nvml_clock();
   card.start();
-  std::vector<double> per_cycle, clocks;
-  for (int i = 0; i < kRepeats; ++i) {
+  for (int i = 0; i < kRepeats && !hung; ++i) {
     launch();
     CK(cudaDeviceSynchronize());
     CK(cudaGetLastError());
     auto [rate, clock] = rate_of(d, ctas, work);
-    per_cycle.push_back(rate);
-    clocks.push_back(clock);
+    const double value = device ? rate * clock * ctas : rate;
+    row.runs.push_back(value);
+    row.run_clocks.push_back(clock);
+    if (value * (device ? 1.0 : clock) > row.rate * (device ? 1.0 : row.clock)) {
+      row.rate = value;
+      row.clock = clock;
+    }
+    hung = poll_waits() > 0;
   }
   row.nvml_mhz = card.stop();
-  //: a device's stream's rate is the work a nanosecond, which the clock cancels out of; an SM's own is settled
-  const std::vector<double> raw = per_cycle;
-  const auto [clock, counter] = settle_clock(per_cycle, clocks, row.nvml_mhz);
-  row.counter_ghz = counter;
-  for (int i = 0; i < kRepeats; ++i) {
-    const double rate = device ? raw[i] * clocks[i] * ctas : per_cycle[i];
-    row.runs.push_back(rate);
-    if (rate > row.rate) {
-      row.rate = rate;
-      row.clock = counter > 0 ? clock : clocks[i];
-    }
-  }
   row.sms = ctas;
-  row.check = check();
-  row.ok = row.check.rfind("exact", 0) == 0;
-  if (!row.ok) std::fprintf(stderr, "%s: %s\n", row.stream.c_str(), row.check.c_str());
+  observe(row, check);
   return row;
 }
 
-//: THE PLATEAU of a sweep's points (in the order of their counts, rising): the best (`higher`: the largest value, else the
-//: least) is below the largest count, or the largest count's worst run is within kPlateau of the best run of any smaller
-//: count (a gain the runs' own noise holds is no rise)
+//: THE PLATEAU of a sweep's points (in the order of their counts, rising), the probe's own control (when to measure again or
+//: extend; the card's writer judges the plateau itself): the best (`higher`: the largest value, else the least) is below the
+//: largest count, or the largest count's worst run is within kPlateau of the best run of any smaller count
 inline bool plateau_of(const std::vector<Point>& p, bool higher) {
-  if (p.size() < 2) return false;
+  if (p.size() < 2 || p.back().runs.empty()) return false;
   size_t best = 0;
   for (size_t i = 1; i < p.size(); ++i)
     if (higher ? p[i].value > p[best].value : p[i].value < p[best].value) best = i;
   if (best + 1 < p.size()) return true;
-  //: the best run of ANY smaller count (a flat curve's noise is no ordered rise: the count before the largest may sit below
-  //: its neighbours)
   const std::vector<double>& last = p.back().runs;
   double before = higher ? 0 : 1e300;
   for (size_t i = 0; i + 1 < p.size(); ++i)
@@ -344,36 +426,39 @@ inline bool clocks_agree(const std::vector<Point>& p) {
   return hi > 0 && lo >= kThrottle * hi;
 }
 
-//: a swept result's every count, which it takes and whether it plateaued; a count whose check failed fails the result,
-//: its check the first failure's
+//: a swept result's every count, the probe's best (judged in time for an SM's own stream: the work a nanosecond) and whether it
+//: plateaued (its own control); a count whose observations did not hold fails the result (no retry), its observations the
+//: result's, every count's checks kept
 template <class R>
 void swept(R& out, std::vector<std::optional<R>>& each, double R::*value, bool higher, bool in_time = false) {
-  //: IN TIME: an SM's own stream's counts compared at their work a nanosecond (the rate a cycle x the clock the launch
-  //: ran at): the cycle counter of an SM whose warps idle undercounts (a count that keeps too little in flight reads a
-  //: clock below the lock the others run at, and a rate a cycle above theirs), so its rate a cycle alone is no measure
   std::vector<Point> points, timed;
   const R* best = nullptr;
   const R* failed = nullptr;
   const auto score = [&](const R& r) { return (r.*value) * (in_time ? r.clock_of() : 1.0); };
+  std::vector<Checked> checks;
+  unsigned long long gave_up = 0;
   for (const auto& r : each) {
     if (!r) continue;
-    points.push_back({r->in_flight, (*r).*value, r->clock_of(), r->runs, r->sms_of(), r->nvml_of(), r->counter_of()});
+    points.push_back({r->in_flight, (*r).*value, r->clock_of(), r->runs, r->sms, r->nvml_mhz, r->run_clocks});
     std::vector<double> runs;
-    for (double x : r->runs) runs.push_back(x * (in_time ? r->clock_of() : 1.0));
-    timed.push_back({r->in_flight, score(*r), r->clock_of(), runs, r->sms_of(), r->nvml_of(), r->counter_of()});
+    for (size_t i = 0; i < r->runs.size(); ++i)
+      runs.push_back(r->runs[i] * (!in_time ? 1.0 : i < r->run_clocks.size() ? r->run_clocks[i] : r->clock_of()));
+    timed.push_back({r->in_flight, score(*r), r->clock_of(), runs, r->sms, r->nvml_mhz, r->run_clocks});
+    for (Checked c : r->checks) {
+      c.what = "at " + std::to_string(r->in_flight) + " in flight: " + c.what;
+      checks.push_back(std::move(c));
+    }
+    gave_up += r->waits_gave_up;
     if (!r->ok && !failed) failed = &*r;
     if (!best || (higher ? score(*r) > score(*best) : score(*r) < score(*best))) best = &*r;
   }
   if (!best) return;
   out = *best;
   out.sweep = points;
-  //: an SM's own stream's plateau is judged in time (the work a nanosecond); where its counts' clocks differ by a throttle the
-  //: rate a cycle, which the clock cannot move, judges it as well (a rate a cycle that no count raises is the pipe's)
+  out.checks = checks;
+  out.waits_gave_up = gave_up;
   out.plateau = plateau_of(timed, higher) || (in_time && clocks_agree(points) && plateau_of(points, higher));
-  if (failed) {
-    out.ok = false;
-    out.check = failed->check;
-  }
+  out.ok = !failed;
 }
 
 //: THE MARGINAL POINT: a sweep that misses its plateau is measured again at once, the whole sweep, up to this many times more
@@ -383,26 +468,32 @@ void swept(R& out, std::vector<std::optional<R>>& each, double R::*value, bool h
 constexpr int kRetries = 2;
 
 //: THE SWEEP of a row: `each(std::integral_constant<int, N>{})` the timed launch (`measure`) of the primitive compiled at N
-//: of the work in flight, for each N of `Counts` (rising), or no row where N does not fit the card; the row the N that did
-//: the most work in time (`swept`'s IN TIME: an SM's own stream's rate a cycle x its launch's clock),
-//: every N's beside it (`sweep`), and whether it reached its plateau. THE MARGINAL POINT, judged while the card is still the
-//: program's: a sweep still rising at its last count is EXTENDED by one more count where its primitive allows one (`EXTRA`, 0:
-//: none; `extended`), and a sweep that missed its plateau is measured again, whole, up to kRetries times (`retried`), the first
-//: that reaches it kept. A row at a resource's LIMIT (`LIMIT`, `sweep_to_limit`) still rising there is valid as it is. A row
-//: that never did is written, said, and refused by a card's recording
+//: of the work in flight, for each N of `Counts` (rising), or no row where N does not fit the card; every N's written
+//: (`sweep`). THE PROBE'S OWN CONTROL, judged while the card is still the program's: a sweep still rising at its last count is
+//: EXTENDED by one more count where its primitive allows one (`EXTRA`, 0: none; `extended`), a sweep that missed its plateau is
+//: measured again, whole, up to kRetries times (`retried`), the last measured kept; a sweep STOPS at a count whose wait gave
+//: up (`stopped`: the counts after it are not measured), and a count whose check did not hold is not measured again. A sweep
+//: to a resource's LIMIT (`LIMIT`, `sweep_to_limit`) names it (`limit`) and is not measured again for rising there. The card's
+//: writer judges the plateau from the counts written
 template <const char* LIMIT, int EXTRA, int... Counts, class Each>
 std::optional<Row> sweep_with(Each each) {
-  const auto counted = [&](auto n) {
+  bool stop = false;
+  const auto count_of = [&](auto n) -> std::optional<Row> {
+    if (stop) return std::nullopt;
     std::optional<Row> r = each(n);
-    if (r) r->in_flight = decltype(n)::value;
+    if (r) {
+      r->in_flight = decltype(n)::value;
+      stop = r->waits_gave_up > 0;
+    }
     return r;
   };
   bool extend = false;
+  std::vector<std::vector<Point>> earlier;
   const auto measured = [&] {
     std::vector<std::optional<Row>> rows;
-    (rows.push_back(counted(std::integral_constant<int, Counts>{})), ...);
+    (rows.push_back(count_of(std::integral_constant<int, Counts>{})), ...);
     if constexpr (EXTRA > 0)
-      if (extend) rows.push_back(counted(std::integral_constant<int, EXTRA>{}));
+      if (extend) rows.push_back(count_of(std::integral_constant<int, EXTRA>{}));
     return rows;
   };
   const auto judged = [&](std::vector<std::optional<Row>>& rows) {
@@ -416,13 +507,13 @@ std::optional<Row> sweep_with(Each each) {
   if (out.sweep.empty()) return std::nullopt;
   const auto rising = [&] { return !out.plateau && out.in_flight == out.sweep.back().in_flight; };
   int retried = 0;
-  //: a failed check is the probe's bug, never noise: no retry; a row at its resource's limit is valid rising
   while (!out.plateau && out.ok && !(LIMIT != nullptr && rising())) {
     if (EXTRA > 0 && !extend && rising()) {
       extend = true;
-      if constexpr (EXTRA > 0) rows.push_back(counted(std::integral_constant<int, EXTRA>{}));
+      if constexpr (EXTRA > 0) rows.push_back(count_of(std::integral_constant<int, EXTRA>{}));
     } else if (retried < kRetries) {
       ++retried;
+      earlier.push_back(out.sweep);
       rows = measured();
     } else {
       break;
@@ -430,16 +521,10 @@ std::optional<Row> sweep_with(Each each) {
     out = judged(rows);
   }
   out.retried = retried;
+  out.earlier = earlier;
   out.extended = extend ? EXTRA : 0;
-  if (!out.plateau && LIMIT != nullptr && rising()) {
-    out.limit = LIMIT;
-    return out;
-  }
-  if (!out.plateau)
-    std::fprintf(stderr, "%s%s: the sweep of the work in flight did not reach its plateau (best at %d of the largest %d, "
-                 "measured %d times%s)\n",
-                 out.stream.c_str(), out.extra.c_str(), out.in_flight, out.sweep.back().in_flight, 1 + retried,
-                 extend ? ", extended" : "");
+  out.stopped = stop;
+  if (LIMIT != nullptr) out.limit = LIMIT;
   return out;
 }
 
@@ -456,57 +541,71 @@ std::optional<Row> sweep_extending(Each each) {
 }
 
 //: THE SWEEP TO A RESOURCE'S LIMIT: as `sweep`, the largest count the most the resource holds (a warpgroup's registers: no
-//: larger count compiles without spilling): a row still rising there is at its LIMIT (`limit`, written beside it), valid:
-//: the most a kernel that keeps that many in flight does, which a larger count of the work in flight cannot raise
+//: larger count compiles without spilling), named (`limit`): a row still rising there is the most a kernel that keeps that
+//: many in flight does, which a larger count of the work in flight cannot raise (the card's writer judges it so)
 inline constexpr char kRegisters[] = "registers";
 template <int... Counts, class Each>
 std::optional<Row> sweep_to_limit(Each each) {
   return sweep_with<kRegisters, 0, Counts...>(each);
 }
 
-//: A CHAIN'S ROW: `each(std::integral_constant<int, 1>{})` the timed launch of a primitive whose steps form one dependent
-//: chain a warp (a warpgroup): one step in flight, nothing to sweep, so its one count is its plateau; the count written as
-//: its sweep, the clock its launch ran at its evidence
-template <class Each>
-std::optional<Row> chained(Each each) {
-  std::optional<Row> r = each(std::integral_constant<int, 1>{});
-  if (!r) return std::nullopt;
-  r->in_flight = 1;
-  r->sweep = {Point{1, r->rate, r->clock, r->runs, r->sms, r->nvml_mhz, r->counter_ghz}};
+//: A RESULT OF ONE COUNT (`count`: a chain's 1, an unswept measure's chains or batch): its one count written as its sweep,
+//: `one_count` (nothing to sweep: the writer takes the count as its plateau)
+template <class R>
+std::optional<R> one_count(std::optional<R> r, int count) {
+  if (!r) return r;
+  r->in_flight = count;
+  r->sweep = {Point{count, r->rate, r->clock, r->runs, r->sms, r->nvml_mhz, r->run_clocks}};
   r->plateau = true;
+  r->one_count = true;
   return r;
 }
 
-//: THE SWEEP of a cost of a rate: as a row's, the least N's cycles taken
+//: A CHAIN'S ROW: `each(std::integral_constant<int, 1>{})` the timed launch of a primitive whose steps form one dependent
+//: chain a warp (a warpgroup): one step in flight, nothing to sweep (`one_count`)
+template <class Each>
+std::optional<Row> chained(Each each) {
+  return one_count(each(std::integral_constant<int, 1>{}), 1);
+}
+
+//: THE SWEEP of a cost of a rate: as a row's, the least N's cycles the probe's best; a count whose wait gave up stops it
 template <int... Counts, class Each>
 std::optional<Cost> sweep_cost(Each each) {
   std::vector<std::optional<Cost>> costs;
-  (costs.push_back([&] {
+  bool stop = false;
+  (costs.push_back([&]() -> std::optional<Cost> {
+     if (stop) return std::nullopt;
      std::optional<Cost> c = each(std::integral_constant<int, Counts>{});
-     if (c) c->in_flight = Counts;
+     if (c) {
+       c->in_flight = Counts;
+       stop = c->waits_gave_up > 0;
+     }
      return c;
    }()),
    ...);
   Cost out;
   swept(out, costs, &Cost::cycles, false);
   if (out.sweep.empty()) return std::nullopt;
-  if (!out.plateau)
-    std::fprintf(stderr, "%s%s: the sweep of the work in flight did not reach its plateau (least at %d of the largest %d)\n",
-                 out.name.c_str(), out.extra.c_str(), out.in_flight, out.sweep.back().in_flight);
+  out.stopped = stop;
   return out;
 }
 
-//: a cost with its check: written where the check is exact
-inline Cost finish(Cost c, std::string check) {
-  c.check = std::move(check);
-  c.ok = c.check.rfind("exact", 0) == 0;
-  if (!c.ok) std::fprintf(stderr, "%s%s: %s\n", c.name.c_str(), c.extra.c_str(), c.check.c_str());
+//: a cost's check made (`words`, its `counted`'s: the observations already in the ledger) and its observations taken
+inline Cost finish(Cost c, const std::string& words) {
+  observe(c, [&] { return words; });
   return c;
 }
 
-inline std::string counted(long long wrong, long long checked, const char* what) {
-  return wrong ? std::to_string(wrong) + " of " + std::to_string(checked) + " " + what + " differ"
-               : "exact: " + std::to_string(checked) + " " + what;
+//: A CHECK'S OBSERVATION (`Checked`) made: `wrong` of `checked` differed (`what` they are); its words returned, for the log
+inline std::string counted(long long wrong, long long checked, const std::string& what) {
+  check_ledger().push_back({what, checked, wrong});
+  return std::to_string(wrong) + " of " + std::to_string(checked) + " " + what + " differ";
+}
+
+//: a scalar check's observation: the value observed against the value expected, both in `what`
+inline std::string compared(const std::string& what, long long observed, long long expected) {
+  return counted(observed != expected ? 1 : 0, 1,
+                 what + ": observed " + std::to_string(observed) + ", expected " + std::to_string(expected));
 }
 
 inline std::string json_text(const std::string& s) {

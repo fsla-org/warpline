@@ -10,8 +10,8 @@
 // lane t / 4, columns 2 (t % 4) and + 1; words 2, 3 at lane t / 4 + 8), by every word's own tag read back through `.32x32b`
 // (thread t lane t, register j column j): the layout each case observed is written beside the check.
 //
-// `overlap`: ROLES of one CTA an SM run at once from one start to one end, each its own stream: the issuer (warp 0's first lane)
-// a tcgen05 MMA sequence; four store warps (4-7) `.16x256b` stores; four load warps (8-11) `.16x256b` independent loads of a
+// `overlap`: ROLES of one CTA an SM run at once from one start to one end, each its own stream: the issuer (warp 0 whole, one
+// lane elected once: no per-step election on the sub-core warps 4, 8 and 12 share) a tcgen05 MMA sequence; four store warps (4-7) `.16x256b` stores; four load warps (8-11) `.16x256b` independent loads of a
 // prefilled region; four math warps (12-15) f32 multiply-adds, a warp reduction and reciprocal and root steps; the other warps
 // parked at the end's barrier. No role waits for another inside the span; each stamps its own end. `handoff_chain<STAGES>`: a
 // TRUE DEPENDENT HAND-OFF: four producer warps store A (their quarter's 16 lanes x 8 columns each, `.16x256b`), the issuer
@@ -283,21 +283,25 @@ __global__ void __launch_bounds__(kThreads, 1) overlap(Roles q, uint32_t* dump, 
   const int w = __shfl_sync(0xFFFFFFFFu, static_cast<int>(threadIdx.x / 32), 0), t = threadIdx.x % 32;
   uint32_t sum = 0;
   if (w == 0 && (q.on & 1)) {
-    if (t == 0) {
-      const uint64_t ad = tc_desc(smem_of(a_tile)), bd = tc_desc(smem_of(b_tile));
-      const uint32_t b0 = smem_of(&bars[0]), b1 = smem_of(&bars[1]);
-      const uint32_t none[4] = {0, 0, 0, 0};
-      const int groups = q.steps / 8;
+    //: THE WARP'S ISSUE (tc_seq's ISSUE 1): warp 0 whole, one lane elected once, each step the warp's own instruction, no
+    //: per-step election and branch on the sub-core the other roles' warps 4, 8 and 12 share
+    const uint32_t wbase = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
+    const uint64_t ad = tc_desc(smem_of(a_tile)), bd = tc_desc(smem_of(b_tile));
+    const uint32_t b0 = smem_of(&bars[0]), b1 = smem_of(&bars[1]);
+    const int groups = q.steps / 8;
 #pragma unroll 1
-      for (int g = 0; g < groups; ++g) {
+    for (int g = 0; g < groups; ++g) {
 #pragma unroll
-        for (int k = 0; k < 8; ++k) dmma<kF16, ATMEM, false>(base, base + 256, ad, bd, q.idesc, static_cast<uint32_t>(g != 0 || k != 0), none);
-        tc_commit((g & 1) ? b1 : b0);
-        if (g >= 1) dwait((g & 1) ? b0 : b1, ((g - 1) >> 1) & 1, err);
+      for (int k = 0; k < 8; ++k) {
+        const uint32_t acc = static_cast<uint32_t>(g != 0 || k != 0);
+        if constexpr (ATMEM) dmma_warp(wbase, wbase + 256, bd, q.idesc, acc, one);
+        else dmma_warp_ss(wbase, ad, bd, q.idesc, acc, one);
       }
-      dwait(((groups - 1) & 1) ? b1 : b0, ((groups - 1) >> 1) & 1, err);
-      stamp(st, 0);
+      tc_commit_warp((g & 1) ? b1 : b0, one);
+      if (g >= 1) dwait((g & 1) ? b0 : b1, ((g - 1) >> 1) & 1, err);
     }
+    dwait(((groups - 1) & 1) ? b1 : b0, ((groups - 1) >> 1) & 1, err);
+    if (t == 0) stamp(st, 0);
   } else if (w >= 4 && w < 8 && (q.on & 2)) {
 #pragma unroll 1
     for (int it = 0; it < q.st_iters; ++it) {

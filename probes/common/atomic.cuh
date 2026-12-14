@@ -101,14 +101,13 @@ void atomic_placement(Device& d, std::string_view fact, int ctas, uint32_t count
           long long wrong = 0;
           for (uint32_t c = 0; c < counters; ++c) wrong += got[c * 32] != landed[c];
           std::string out = counted(wrong, counters, "counters' final values");
-          if (!RED && wrong == 0) {
+          if (!RED) {
             std::vector<unsigned long long> back(static_cast<size_t>(ctas) * kThreads);
             CK(cudaMemcpy(back.data(), sums, back.size() * 8, cudaMemcpyDeviceToHost));
             unsigned long long have = 0, want = 0;
             for (unsigned long long x : back) have += x;
             for (uint32_t c = 0; c < counters; ++c) want += static_cast<unsigned long long>(landed[c]) * (landed[c] - 1ull) / 2;
-            if (have != want) out = "the returned old values sum to " + std::to_string(have) + ", not " + std::to_string(want);
-            else out += ", the returns' sum exact";
+            out += "; " + compared("the returned old values' sum", static_cast<long long>(have), static_cast<long long>(want));
           }
           return out;
         });

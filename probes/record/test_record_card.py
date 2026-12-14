@@ -1,9 +1,11 @@
-"""A RECORDING SAYS WHETHER EACH OUTPUT IS VALID, AND A CARD HOLDS FACTS ONLY (docs/specs/floor/floor.md#the-probes): the table a probe
-writes (`table_test.bin`, the probes' own writer over made-up sweeps) reads as a rates table, each row and cost stating
-`valid` (its exact check held and, swept, its sweep reached its plateau) and, invalid, why; the card's writer refuses each
-invalid output (at one lock: at every lock), naming it, and writes the rest; a recording keeps its table where a row failed,
-and a probe that dies is run again a fact a process, its lost fact named; a card is written with each row its rate or its points (`clock_ghz`, `rate`),
-no more (the runs, sweep, count, lock, probe's words and check stay in the recordings). No GPU: the tables are made up.
+"""THE PROBE RECORDS, THE WRITER JUDGES, AND A CARD HOLDS FACTS ONLY (docs/specs/floor/floor.md#the-probes): the table a probe writes
+(`table_test.bin`, the probes' own writer over made-up sweeps) holds observations alone (runs, their clocks, checks'
+comparisons, waits that gave up), and the card's writer judges it (`judged`) into a rates table, each row and cost `valid`
+(every check held, no wait gave up, its sweep reached its plateau) or, invalid, why; the writer refuses each invalid output
+(at one lock: at every lock), naming it, and writes the rest; a recording always ends with its table within its deadline,
+a probe that dies or passes it run again a fact a process, its lost facts named; a card is written with each row its rate
+or its points (`clock_ghz`, `rate`), a clocked cost or measure its points, no more (the runs, sweep, count, lock, probe's
+words and check stay in the recordings). No GPU: the tables are made up.
 
 Argument: the table writer's test program (`:table_test.bin`)."""
 import copy
@@ -11,6 +13,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -38,10 +41,25 @@ class Written(unittest.TestCase):
     def setUpClass(cls):
         out = Path(tempfile.mkdtemp()) / "rates.json"
         cls.run_ = subprocess.run([str(WRITER), str(out)], capture_output=True, text=True)
-        cls.table = json.loads(out.read_text())
+        cls.raw = json.loads(out.read_text())
+        cls.table = record_card.judged(cls.raw)
 
-    def test_a_failed_count_fails_its_row_and_the_run_and_is_written_invalid(self):
-        self.assertEqual(self.run_.returncode, 1, self.run_.stderr)
+    def test_the_probe_writes_observations_and_no_verdict(self):
+        """THE PROBE RECORDS: every result its checks' comparisons, its waits that gave up, every count's runs with the clock each
+        run's counter read and NVML's; no `valid`, `plateau`, taken rate or settled clock. The program exits 0 whatever it saw."""
+        self.assertEqual((self.run_.returncode, self.raw["format"]), (0, "warpline-observations/1"), self.run_.stderr)
+        for kind in ("rows", "costs", "measures"):
+            for r in self.raw[kind]:
+                self.assertFalse({"valid", "invalid", "plateau", "rate", "cycles", "in_flight", "runs"} & set(r), r)
+                self.assertIn("checks", r)
+                self.assertEqual(r["waits_gave_up"], 0)
+        read = first(self.raw["rows"])["shared.read"]
+        self.assertEqual([(c["checked"], c["wrong"]) for c in read["checks"]], [(1, 0), (1, 0), (1, 1), (1, 0)])
+        light = {p["in_flight"]: p for p in first(self.raw["rows"])["issue.float"]["sweep"]}
+        self.assertEqual((light[2]["run_clocks"], light[2]["nvml_sm_ghz"]), ([1.064, 1.064], 1.9))
+        self.assertEqual(len(first(self.raw["rows"])["tensor"].get("earlier", [])), 2)
+
+    def test_a_failed_count_fails_its_row_and_is_judged_invalid(self):
         by = first(self.table["rows"])
         self.assertIs(by["shared.read"]["valid"], False)
         self.assertIn("its check failed", by["shared.read"]["invalid"])
@@ -225,7 +243,7 @@ class Refused(unittest.TestCase):
     def test_an_invalid_output_is_refused_naming_it_and_the_rest_kept(self):
         out = Path(tempfile.mkdtemp())
         subprocess.run([str(WRITER), str(out / "rates.json")], capture_output=True, text=True)
-        table = json.loads((out / "rates.json").read_text())
+        table = record_card.judged(json.loads((out / "rates.json").read_text()))
         (kept,), why = record_card.refused([table])
         self.assertTrue(any("tensor m16n8k16 f16.f32" in w for w in why), why)
         self.assertEqual(record_card.invalid(kept), [])
@@ -251,19 +269,26 @@ class Refused(unittest.TestCase):
         self.assertIn("1980 MHz: tensor: lost (the probe exited 2 with no table)", why)
 
 
-#: A STAND-IN PROBE: writes its table and exits 1 (a row's check failed), or dies at `--facts=` naming `tensor` or with no
-#: `--facts=` at all (a CUDA error ending the whole run), writing a table of one row a fact otherwise
+#: A STAND-IN PROBE: writes its table (observations) after each fact, as the program does; a row's check differs (`fails`, exit
+#: 0: the program judges nothing), or it dies (`dies`) or hangs (`hangs`) at the fact `tensor`, its table of the facts before it
+#: written
 STAND_IN = """#!{python}
-import json, sys
-out, facts = sys.argv[1], (sys.argv[3][len("--facts="):].split(",") if len(sys.argv) > 3 else None)
-mode = "{mode}"
-if mode == "dies" and (facts is None or "tensor" in facts):
-    sys.exit(2)
-rows = [{{"stream": "hbm.read", "valid": mode != "fails", "rate": 3300.0, "sms": 148, "check": "x"}}] if facts is None or "hbm.read" in facts else []
-json.dump({{"format": "warpline-rates/2", "device": "NVIDIA B200", "sms": 148, "source": {{"kind": "measured", "card": "NVIDIA B200",
-           "probe": "abc"}}, "rows": rows, "facts": {{"sm_count": {{"value": 148, "measured_by": "x"}}}} if facts is None or "sm_count" in facts else {{}}}},
-          open(out, "w"))
-sys.exit(1 if mode == "fails" else 0)
+import json, sys, time
+out, given = sys.argv[1], (sys.argv[3][len("--facts="):].split(",") if len(sys.argv) > 3 else None)
+mode, every = "{mode}", {facts}
+rows, done = [], []
+for fact in given or every:
+    if fact == "tensor" and mode in ("dies", "hangs"):
+        if mode == "dies":
+            sys.exit(2)
+        time.sleep(60)
+    if fact == "hbm.read":
+        rows.append({{"stream": "hbm.read", "sms": 148, "checks": [{{"what": "x", "checked": 1, "wrong": 1 if mode == "fails" else 0}}],
+                     "waits_gave_up": 0, "sweep": [{{"in_flight": 4, "runs": [3300.0], "run_clocks": [1.9], "sms": 148}}], "probe": "x"}})
+    done.append(fact)
+    json.dump({{"format": "warpline-observations/1", "device": "NVIDIA B200", "sms": 148, "source": {{"kind": "measured", "card": "NVIDIA B200",
+               "probe": "abc"}}, "rows": rows, "facts": {{"sm_count": {{"value": 148, "measured_by": "x"}}}} if "sm_count" in done else {{}},
+               "measured": done}}, open(out, "w"))
 """
 
 
@@ -271,24 +296,45 @@ class Kept(unittest.TestCase):
     def stand_in(self, mode: str) -> Path:
         where = Path(tempfile.mkdtemp())
         probe = where / "probe.py"
-        probe.write_text(STAND_IN.format(python=sys.executable, mode=mode))
+        probe.write_text(STAND_IN.format(python=sys.executable, mode=mode, facts=json.dumps(record_card.all_facts())))
         probe.chmod(0o755)
         return probe
 
-    def test_a_failed_row_keeps_its_table(self):
+    def test_a_failed_row_keeps_its_table_and_is_judged_by_the_writer(self):
         out = Path(tempfile.mkdtemp()) / "rates.json"
         table = record_card.probe_table(self.stand_in("fails"), out, "abc", [])
-        self.assertEqual(table["rows"][0]["valid"], False)
         self.assertNotIn("lost", table)
+        self.assertEqual(table["rows"][0]["checks"][0]["wrong"], 1)
+        self.assertIs(record_card.judged(table)["rows"][0]["valid"], False)
 
-    def test_a_probe_that_dies_is_run_a_fact_a_process_and_its_lost_fact_named(self):
+    def test_a_probe_that_dies_keeps_its_facts_before_and_runs_the_rest_a_fact_a_process(self):
         out = Path(tempfile.mkdtemp()) / "rates.json"
         table = record_card.probe_table(self.stand_in("dies"), out, "abc", [])
         self.assertEqual([x["fact"] for x in table["lost"]], ["tensor"])
         self.assertEqual([r["stream"] for r in table["rows"]], ["hbm.read"])
         self.assertEqual(table["facts"]["sm_count"]["value"], 148)
+        self.assertEqual(sorted(table["measured"]), sorted(f for f in record_card.all_facts() if f != "tensor"))
         self.assertEqual(json.loads(out.read_text()), table)
         self.assertEqual(sorted(p.name for p in out.parent.iterdir()), ["rates.json"])
+
+    def test_a_probe_that_hangs_is_stopped_at_the_deadline_and_the_table_written(self):
+        """A HANG NEVER COSTS THE LOCK: the probe stopped at the deadline, the facts it finished kept, every other written lost,
+        the table written within the deadline."""
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        began = time.monotonic()
+        table = record_card.probe_table(self.stand_in("hangs"), out, "abc", [], deadline_s=4)
+        self.assertLess(time.monotonic() - began, 10)
+        lost = {x["fact"]: x["how"] for x in table["lost"]}
+        self.assertIn("passed its 4 s", lost["tensor"])
+        self.assertEqual([r["stream"] for r in table["rows"]], ["hbm.read"])
+        self.assertTrue(set(lost) | set(table["measured"]) >= set(record_card.all_facts()))
+        self.assertEqual(json.loads(out.read_text()), table)
+
+    def test_no_table_at_all_is_still_a_table_of_lost_facts(self):
+        out = Path(tempfile.mkdtemp()) / "rates.json"
+        table = record_card.probe_table(Path("/nonexistent/probe"), out, "abc", ["hbm.read"])
+        self.assertEqual((table["rows"], [x["fact"] for x in table["lost"]]), ([], ["hbm.read"]))
+        self.assertTrue(out.exists())
 
     def test_report_names_what_the_writer_would_refuse_and_writes_nothing(self):
         out = Path(tempfile.mkdtemp())
@@ -449,7 +495,8 @@ class Points(unittest.TestCase):
         """THE B200's RECORDING: every fact at the highest lock, below it the streams the SM clock moves alone (`clocked_facts`,
         the schema's clock-situated streams): a clock-independent row is the highest lock's one rate of no clock, a clocked
         row its points, and a clocked row a lock lacks is refused."""
-        self.assertEqual(record_card.clocked_facts(), ["hbm.read", "hbm.write", "hbm", "l2.own", "l2.shared"])
+        self.assertEqual(record_card.clocked_facts(), ["hbm.read", "hbm.write", "hbm", "l2.own", "l2.shared", "global.reduce",
+                                                       "hbm.scatter", "l2.atomic", "bulk.rows", "handoff"])
         once = [recording(1980, clocked("tensor", 0.665, 1.87, shape="m16n8k16", dtype="f16.f32"), clocked("hbm.read", 3300.0, 1.98)),
                 recording(1200, clocked("hbm.read", 2500.0, 1.2)), recording(900, clocked("hbm.read", 2000.0, 0.9))]
         by = {r["stream"]: r for r in record_card.merged(once)["rows"]}
@@ -502,6 +549,22 @@ class Stored(unittest.TestCase):
         for name in ("h100_1200", "h100_1980"):
             self.assertEqual((out / name / "rates.json").read_bytes(), (root / "rec" / name / "rates.json").read_bytes())
 
+    def test_a_lock_with_no_rows_or_no_table_is_stored_and_named_never_refused(self):
+        """THE STORE JUDGES NOTHING: a lock whose table holds no row (its every fact lost) is stored and named `empty`, one with
+        no table named `missing`; the rest stored as they are."""
+        root = Path(tempfile.mkdtemp())
+        rec = self.recordings(root / "rec")
+        lost = {"format": "warpline-observations/1", "device": "", "sms": 0, "locked_mhz": 900, "rows": [],
+                "source": {"kind": "measured", "card": "", "probe": "a" * 40}, "lost": [{"fact": "hbm.read", "how": "x"}]}
+        (root / "rec" / "h100_0900").mkdir()
+        (root / "rec" / "h100_0900" / "rates.json").write_text(json.dumps(lost))
+        (root / "rec" / "h100_1050").mkdir()
+        out = sample.build(self.LABEL, [*rec, root / "rec" / "h100_0900", root / "rec" / "h100_1050"], root / "sample")
+        manifest = json.loads((out / "recording.json").read_text())
+        self.assertEqual((manifest["empty"], manifest["missing"], manifest["lost"]), (["h100_0900"], ["h100_1050"], {"h100_0900": ["hbm.read"]}))
+        self.assertEqual(manifest["locks_mhz"], [1200, 1980])
+        self.assertIn("h100_0900/rates.json", json.loads((out / "sample.json").read_text())["parts"])
+
     def test_a_dirty_probe_or_two_commits_are_not_a_recording_the_store_keeps(self):
         root = Path(tempfile.mkdtemp())
         rec = self.recordings(root / "rec")
@@ -537,6 +600,65 @@ class Stored(unittest.TestCase):
 
 
 THROTTLED = json.loads((Path(__file__).parent / "fixtures" / "clock_throttled.json").read_text())
+
+
+class Judged(unittest.TestCase):
+    """THE WRITER JUDGES THE PROBE'S OBSERVATIONS (`judged`): a hang, a cost at or below zero, an L2-bound cost or measure at
+    every lock as its points."""
+
+    @staticmethod
+    def observed(kind_key: dict, runs, clock=1.9, checks=((1, 0),), gave_up=0, stopped=False, **more):
+        return {**kind_key, "sms": 132, "checks": [{"what": "x", "checked": c, "wrong": w} for c, w in checks],
+                "waits_gave_up": gave_up, **({"stopped": True} if stopped else {}),
+                "sweep": [{"in_flight": n, "runs": r, "run_clocks": [clock] * len(r), "sms": 132, "nvml_sm_ghz": clock}
+                          for n, r in runs], "probe": "made up", **more}
+
+    def table(self, mhz, **kinds):
+        return {"format": "warpline-observations/1", "device": "NVIDIA B200", "sms": 132, "locked_mhz": mhz,
+                "source": {"kind": "measured", "card": "NVIDIA B200", "probe": "abc"}, "rows": [], **kinds}
+
+    def test_a_hang_is_invalid_and_says_so(self):
+        hung = self.observed({"stream": "tensor", "shape": "m128n64k16", "dtype": "bf16.f32"}, [(4, [0.5])], gave_up=3, stopped=True)
+        (r,) = record_card.judged(self.table(1950, rows=[hung]))["rows"]
+        self.assertEqual(r["valid"], False)
+        self.assertIn("3 bounded waits gave up (a hang): its sweep stopped there", r["invalid"])
+        (r,) = record_card.judged(self.table(1950, rows=[self.observed({"stream": "tensor"}, [(4, [])])]))["rows"]
+        self.assertIn("no run was measured", r["invalid"])
+
+    def test_a_cost_at_or_below_zero_is_invalid_not_a_crash(self):
+        port = self.observed({"cost": "shared.port", "op": "cp.async.cg"}, [(0, [0.3, -0.01])], one_count=True)
+        (c,) = record_card.judged(self.table(1950, costs=[port]))["costs"]
+        self.assertEqual((c["valid"], c["cycles"]), (False, -0.01))
+        self.assertIn("at or below zero", c["invalid"])
+
+    def test_an_l2_bound_cost_and_measure_are_points_at_every_lock(self):
+        def at(mhz, cycles, rate, clock):
+            reduce = self.observed({"cost": "global.reduce", "op": "red.global.add.f32", "rows": "own"},
+                                   [(4, [cycles * 1.1]), (8, [cycles]), (16, [cycles * 1.001])], clock=clock)
+            copy = self.observed({"measure": "handoff", "op": "cp.async.landed", "warps": 1, "batch": 1}, [(1, [rate])], clock=clock,
+                                 one_count=True)
+            fence = self.observed({"measure": "handoff", "op": "fence.acq_rel.cta", "warps": 1, "batch": 8}, [(8, [0.25])],
+                                  clock=clock, one_count=True)
+            row = self.observed({"stream": "hbm.read"}, [(4, [3000.0]), (8, [3000.0])], clock=clock)
+            return record_card.judged(self.table(mhz, rows=[row], costs=[reduce], measures=[copy, fence]))
+        tables = [at(1950, 12.0, 0.01, 1.95), at(900, 6.0, 0.02, 0.9)]
+        kept, why = record_card.refused(tables)
+        self.assertEqual(why, [])
+        out = record_card.merged(kept)
+        self.assertEqual(out["costs"][0]["points"], [{"clock_ghz": 0.9, "cycles": 6.0}, {"clock_ghz": 1.95, "cycles": 12.0}])
+        copy, fence = out["measures"]
+        self.assertEqual(copy["points"], [{"clock_ghz": 0.9, "rate": 0.02}, {"clock_ghz": 1.95, "rate": 0.01}])
+        self.assertEqual((fence["rate"], "points" in fence), (0.25, False))
+        rates = facts.rates_from(out)
+        cost = rates.cost("global.reduce", "red.global.add.f32", "own")
+        self.assertEqual((cost.cycles, cost.points), (6.0, ((0.9, 6.0), (1.95, 12.0))))
+        self.assertEqual([p.clock_ghz for p in cost.row(132).points], [0.9, 1.95])
+        self.assertEqual(rates.measure("handoff", "cp.async.landed", 1, 1, sms=132).points, ((0.9, 0.02), (1.95, 0.01)))
+        #: a clocked measure a lower lock lacks is refused at every lock
+        tables[1]["measures"] = tables[1]["measures"][1:]
+        kept, why = record_card.refused(tables + [at(1200, 9.0, 0.015, 1.2)])
+        self.assertTrue(any("handoff cp.async.landed 1 1: missing at a lock" in w for w in why), why)
+        self.assertEqual([m["op"] for m in record_card.merged(kept)["measures"]], ["fence.acq_rel.cta"])
 
 
 class Saturation(unittest.TestCase):

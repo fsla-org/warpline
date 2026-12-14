@@ -3,15 +3,18 @@ its table written into the card's facts file (`warpline/facts/cards/<device>.jso
 probe measured (`sm_count`, `l2_bytes`: a runtime attribute each) as the card's own, each `measured_by` the probe at its
 commit, and the architecture facts it measured held to its architecture's file (a card that differs is refused). The card's
 file names the card and its architecture before its first recording (docs/specs/facts/hardware-facts.md#a-card); a card with no file is refused.
-A recording states per row and per cost whether it is VALID (`"valid"`: its exact check held and its sweep reached its
-plateau, docs/specs/floor/floor.md#the-probes); an invalid one is refused, named with the reason it gave (`invalid`): the hardware's
+THE PROBE RECORDS, THE WRITER JUDGES (docs/specs/floor/floor.md#the-probes): a probe's table (`warpline-observations/1`) holds
+observations alone, and the writer judges them (`judged`): each count's clock settled, the count taken, the plateau, and
+whether each row, cost and measure is VALID (every check compared something and nothing differed, no wait gave up, its sweep
+reached its plateau or rose to its resource's limit); an invalid one is refused, named with why (`invalid`): the hardware's
 peak may be above it, so a kernel could beat a floor priced at it. The card is written from the rest (`refused`): a row
-refused at one lock is refused at every lock, and each refused row, cost and measure is listed.
+refused at one lock is refused at every lock, and each refused row, cost and measure is listed. A recording of a probe before
+observations (the H100's) states its verdicts itself and is read as it is.
 
-A RECORDING KEEPS ITS TABLE (`probe_table`): the probe exits 1 where a row's check failed, its table written with the row
-marked invalid, and the recording keeps it (exit 0); a probe that dies before its table (a CUDA error ends it, exit 2, or a
-signal) is run again a fact a process (`--facts=NAME`), the tables of the facts that finish joined and the facts whose process
-died listed (`lost`), so one fault costs its fact, never the lock's recording.
+A RECORDING ALWAYS ENDS WITH ITS TABLE (`probe_table`), within its deadline (`--deadline-s`, the device action's): the program
+writes its table after each fact; a run that dies (a CUDA error, a signal) or passes the deadline keeps the facts it finished,
+each fact after them runs again in a process of its own under the time left, the tables joined and the facts not finished
+listed (`lost`), so a fault or a hang costs its facts, never the lock's recording; the recording judges nothing and exits 0.
 
 THE MEASURES (`hbm.scatter`, `l2.atomic`: facts no floor prices yet) are the card's `measures`, each its key, its SMs and its rate
 (`KEEP`); the DRAM bytes a scattered read moved, which no probe program reads of itself, are the profiler's: `--ncu NCU` runs
@@ -36,7 +39,8 @@ prices by (`locked_mhz` stays in the recording).
     bazel run //probes/record:card -- --probe-bin probes/sm90a.bin   # on a machine with the card: one clock, at once
 
 `--out DIR` runs the probe alone into `DIR/rates.json` (what the device action runs: the clock level its action locked,
-`FSLA_GPU_CLOCK_MHZ`, written as the table's `locked_mhz`); `--from DIR...` writes recordings' tables into the checkout's
+`FSLA_GPU_CLOCK_MHZ`, written as the table's `locked_mhz`; below the highest lock `--clocked-only`, the facts the clock moves:
+the clocked streams, costs and measures, `clocked_facts`, a clocked cost or measure a card's points at every lock); `--from DIR...` writes recordings' tables into the checkout's
 card, their probe commit held to the checkout's (`probe_commit`)."""
 from __future__ import annotations
 
@@ -47,6 +51,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from warpline import facts
@@ -72,16 +77,19 @@ def invalid(table: dict) -> list[str]:
         for r in table.get(kind) or []:
             if r.get("valid") is True:
                 continue
-            key = " ".join(str(r[k]) for k in ("footprint", "shape", "dtype", "op", "rows", "read_bytes", "grain", "lanes", "counters",
-                                               "warps", "subcores", "chains", "beside", "subcore", "age", "form", "every", "batch",
-                                               "sms") if k in r and (kind == "measures" or k != "sms"))
+            key = " ".join(str(r[k]) for k in (*(k for k in KEEP[3:] if k not in ("sms", "dram_bytes_per_read")), "sms")
+                           if k in r and (kind == "measures" or k != "sms"))
             out.append(f"{r.get('stream', r.get('cost', r.get('measure')))}{' ' + key if key else ''} ({r.get('invalid') or 'the recording does not say it is valid'})")
     return out
 
 
-#: what a card's row or cost keeps of a recording's: what it prices and its key; the rate or cycles are added
-KEEP = ("stream", "cost", "measure", "footprint", "shape", "dtype", "op", "rows", "sms", "read_bytes", "grain", "lanes", "counters",
-        "warps", "subcores", "chains", "beside", "subcore", "age", "form", "every", "batch", "dram_bytes_per_read")
+#: what a card's row or cost keeps of a recording's: what it prices and its key (every key the schema's streams, costs and
+#: measures are keyed by), its SMs and a measure's values; the rate or cycles are added
+KEEP = tuple(dict.fromkeys(
+    ("stream", "cost", "measure", "footprint", "shape", "dtype", "op", "rows", "sms", "read_bytes", "grain", "lanes", "counters",
+     "warps", "subcores", "chains", "beside", "subcore", "age", "form", "every", "batch", "dram_bytes_per_read",
+     *(k for x in facts.SCHEMA.streams.values() for k in x.keyed_by), *(k for x in facts.SCHEMA.costs.values() for k in x.keyed_by),
+     *(k for x in facts.SCHEMA.measures.values() for k, _ in x.keyed_by), *(v for x in facts.SCHEMA.measures.values() for v in x.values))))
 
 
 #: THE SITUATION a recording's row states past the clock (the schema's `situations`: a tensor row's warpgroups issuing at
@@ -102,36 +110,207 @@ def joined(tables: list[dict], lost: list[dict]) -> dict:
     for kind in ("rows", "costs", "measures"):
         out[kind] = [r for t in tables for r in t.get(kind) or []]
     out["facts"] = {k: v for t in tables for k, v in (t.get("facts") or {}).items()}
+    out["measured"] = [f for t in tables for f in t.get("measured") or []]
     if lost:
         out["lost"] = lost
     return out
 
 
-def probe_table(probe: Path, path: Path, commit: str, only: list[str]) -> dict:
-    """THE PROBE'S TABLE at `path`: the probe run once (`only` the facts it measures, else every fact); a table it wrote is
-    kept whether every check held (exit 0) or a row's failed (exit 1: the row is written invalid, and says why); a probe that
-    died before its table is run again a fact a process, the finished facts' tables joined (`joined`) and the others `lost`."""
+#: THE PROBE'S TABLE FORMAT: its observations (probes/common/program.cuh), which `judged` reads into a judged recording (the
+#: `warpline-rates/2` form a probe before observations wrote itself)
+OBSERVATIONS = "warpline-observations/1"
+#: THE WRITER'S JUDGMENTS (the probe records, the writer judges, so a policy change is a re-run of the writer on the stored
+#: recording): a sweep's PLATEAU (its largest count's worst run within this of any smaller count's best), the counts' clocks
+#: agreeing within THROTTLE of the fastest's (a throttle between them: the rate a cycle judges the plateau too), and a count's
+#: cycle counter UNDERCOUNTING below this fraction of the card's own reported clock (a light load: its clock is the card's,
+#: docs/specs/probes/clocks.md#light-load)
+PLATEAU, THROTTLE, UNDERCOUNT = 0.01, 0.9, 0.8
+
+
+def _device(name: str) -> bool:
+    """Whether a result is the DEVICE's (HBM's and the L2's, and the copy engine's rows from HBM, `bulk.rows`): its runs the work
+    a nanosecond, every SM at once; else an SM's own, its runs the work a cycle an SM at the counter's clock (the probe's
+    `device_scope`)."""
+    return name.startswith(("hbm", "l2", "bulk."))
+
+
+def _plateau_of(points: list[tuple[float, list[float]]], higher: bool) -> bool:
+    """THE PLATEAU of a sweep's counts (each its value and runs, in the order of their counts): the best is below the largest
+    count, or the largest's worst run is within PLATEAU of the best run of any smaller count."""
+    if len(points) < 2 or not points[-1][1]:
+        return False
+    values = [v for v, _ in points]
+    best = values.index(max(values) if higher else min(values))
+    if best + 1 < len(points):
+        return True
+    before = [x for _, runs in points[:-1] for x in runs]
+    if not before:
+        return False
+    if higher:
+        return min(points[-1][1]) <= max(before) * (1 + PLATEAU)
+    return max(points[-1][1]) >= min(before) * (1 - PLATEAU)
+
+
+def _settled(p: dict, device: bool, cost: bool) -> dict | None:
+    """A count's point, judged: its runs at the clock they ran at, SETTLED where the cycle counter undercounted (their mean below
+    UNDERCOUNT of NVML's: each run of an SM's own stream, or a cost, rescaled to the card's clock and the clock written the card's,
+    the counter's own beside it as `counter_ghz`); its value the best run (a rate's most, a cost's least), the clock of that run,
+    and an SM's rate a cycle there (`per_cycle`). None where it holds no run (its launches stopped before one)."""
+    runs, clocks, nvml = list(p.get("runs") or []), list(p.get("run_clocks") or []), p.get("nvml_sm_ghz")
+    if not runs:
+        return None
+    out = {"in_flight": p.get("in_flight", 0)}
+    settled = bool(clocks) and bool(nvml) and sum(clocks) / len(clocks) < UNDERCOUNT * nvml
+    if settled and not device:
+        runs = [x * c / nvml if not cost else x * nvml / c for x, c in zip(runs, clocks)]
+    best = (min if cost else max)(range(len(runs)), key=lambda i: runs[i])
+    value = runs[best]
+    out["cycles" if cost else "rate"] = value
+    if clocks:
+        clock = nvml if settled else clocks[best]
+        out["clock_ghz"] = round(clock, 6)
+        if nvml:
+            out["nvml_sm_ghz"] = nvml
+        if settled:
+            out["counter_ghz"] = round(sum(clocks) / len(clocks), 6)
+        if not cost:
+            out["per_cycle"] = value / (clock * p.get("sms", 1)) if device else value
+    out["runs"] = runs
+    return out
+
+
+def _judged_result(r: dict, kind: str) -> dict:
+    """ONE RESULT JUDGED from its observations: its points settled (`_settled`), the count taken (the most work in time: an
+    SM's own rate a cycle x its clock; a device's rate; a cost's fewest cycles), its plateau (one count by design is one;
+    an SM's own sweep judged in time, and in the rate a cycle where its clocks agree within THROTTLE), and VALID where every
+    check compared something and nothing differed, no wait gave up, its sweep did not stop, every cost run is above zero, and
+    it reached its plateau or rose to its resource's limit; else `invalid`, why."""
+    cost = kind == "costs"
+    name = r.get("stream") or r.get("cost") or r.get("measure") or ""
+    device = _device(name) and not cost
+    own = not device and not cost
+    points = [x for x in (_settled(p, device, cost) for p in r.get("sweep") or []) if x is not None]
+    value = "cycles" if cost else "rate"
+    score = lambda q: q[value] * (q.get("clock_ghz", 1.0) if own else 1.0)  # noqa: E731
+    out = {k: v for k, v in r.items() if k not in ("sweep", "checks", "waits_gave_up", "one_count", "stopped", "limit")}
+    checks = r.get("checks") or []
+    bad = [c for c in checks if not (c.get("checked", 0) > 0 and c.get("wrong", 1) == 0)]
+    out["check"] = "; ".join(f"{c.get('wrong')} of {c.get('checked')} {c.get('what')} differ" for c in checks)
+    why = []
+    if not checks:
+        why.append("no check was made")
+    if bad:
+        why.append("its check failed: " + "; ".join(f"{c.get('wrong')} of {c.get('checked')} {c.get('what')} differ" for c in bad))
+    if r.get("waits_gave_up"):
+        why.append(f"{r['waits_gave_up']} bounded waits gave up (a hang){': its sweep stopped there' if r.get('stopped') else ''}")
+    if not points:
+        why.append("no run was measured")
+    if points:
+        taken = (min if cost else max)(points, key=score)
+        out[value] = taken[value]
+        out["runs"] = taken["runs"]
+        out["in_flight"] = taken["in_flight"]
+        if r.get("one_count"):
+            plateau = True
+        else:
+            higher = not cost
+            timed = [(score(q), [x * (q.get("clock_ghz", 1.0) if own else 1.0) for x in q["runs"]]) for q in points]
+            clocks = [q.get("clock_ghz", 0.0) for q in points]
+            agree = max(clocks) > 0 and min(clocks) >= THROTTLE * max(clocks)
+            plateau = _plateau_of(timed, higher) or (own and agree and _plateau_of([(q[value], q["runs"]) for q in points], higher))
+        rising = not plateau and taken is points[-1]
+        if not plateau and not (r.get("limit") and rising):
+            why.append("the sweep of the work in flight reached no plateau")
+        if not r.get("one_count"):
+            out["plateau"] = plateau
+        if r.get("limit") and rising:
+            out["limit"] = r["limit"]
+        if cost and any(x <= 0 for q in points for x in q["runs"]):
+            why.append("a run's cost is at or below zero (the effect within its noise)")
+        out["sweep"] = points
+    out["valid"] = not why
+    if why:
+        out["invalid"] = "; ".join(why)
+    return out
+
+
+def judged(table: dict) -> dict:
+    """A PROBE'S TABLE JUDGED (`warpline-observations/1`, the probe's observations): every row, cost and measure judged
+    (`_judged_result`) into a recording's judged form (`warpline-rates/2`: `valid`, `invalid`, the rate taken, its count, its
+    plateau, each count's settled clock), and every fact the run did not reach (`measured` names the facts it finished, `lost`
+    the ones the writer's run lost) listed lost. A table of a probe before observations is judged already: read as it is."""
+    if table.get("format") != OBSERVATIONS:
+        return table
+    out = {k: v for k, v in table.items() if k not in ("rows", "costs", "measures", "measured")}
+    out["format"] = facts.RATES_FORMAT
+    for kind in ("rows", "costs", "measures"):
+        if kind in table:
+            out[kind] = [_judged_result(r, kind) for r in table[kind]]
+    return out
+
+
+#: THE MARGIN a recording keeps of its deadline: the writing of its table after the probe's last process
+DEADLINE_MARGIN_S = 30
+
+
+def _probe_run(probe: Path, path: Path, commit: str, only: list[str], seconds: float) -> tuple[str, dict | None]:
+    """One process of the probe into `path` (`only` its facts, else every fact), stopped past `seconds`: how it ended, and the
+    table it left (the program writes it after each fact, so a process that dies or is stopped leaves the facts before)."""
     path.unlink(missing_ok=True)
     flag = [f"--facts={','.join(only)}"] if only else []
-    run = subprocess.run([str(probe), str(path), commit, *flag])
-    if run.returncode in (0, 1) and path.exists():
-        return json.loads(path.read_text())
-    print(f"record_card: the probe exited {run.returncode} with no table: each fact again in a process of its own",
-          file=sys.stderr, flush=True)
-    tables, lost = [], []
-    for name in only or all_facts():
+    if seconds <= 0:
+        return "not run: the recording's deadline passed", None
+    try:
+        run = subprocess.run([str(probe), str(path), commit, *flag], timeout=seconds)
+        how = "" if run.returncode == 0 else f"the probe exited {run.returncode}"
+    except subprocess.TimeoutExpired:
+        how = f"the probe passed its {seconds:.0f} s (the recording's deadline) and was stopped"
+    except OSError as e:
+        how = f"the probe did not start: {e}"
+    try:
+        table = json.loads(path.read_text()) if path.exists() else None
+    except json.JSONDecodeError:
+        table = None
+    return how, table
+
+
+def probe_table(probe: Path, path: Path, commit: str, only: list[str], deadline_s: float | None = None) -> dict:
+    """THE PROBE'S TABLE at `path`, ALWAYS WRITTEN within `deadline_s` seconds (None: no deadline): the probe run once (`only` the
+    facts it measures, else every fact); where it ended before its last fact (an exit, a signal, the deadline), the facts it
+    finished are kept (its table's `measured`), the fact it ended in and each after it run again a process of its own under the
+    time left, the finished facts' tables joined (`joined`) and every other fact `lost`, with how. It judges nothing: every
+    result is kept as the probe wrote it, and the writer judges (`judged`)."""
+    end = time.monotonic() + (deadline_s if deadline_s is not None else 1e9)
+    wanted = only or all_facts()
+    how, table = _probe_run(probe, path, commit, only, end - time.monotonic())
+    done = list((table or {}).get("measured") or [])
+    if not how and table is not None and all(f in done for f in wanted):
+        return table
+    print(f"record_card: {how or 'the probe left facts unmeasured'}: the facts it did not finish, each again in a process of its "
+          f"own", file=sys.stderr, flush=True)
+    tables, lost = ([table] if table is not None else []), []
+    ended_in = next((f for f in wanted if f not in done), None)
+    for name in wanted:
+        if name in done:
+            continue
         part = path.with_name(f"rates.{name}.json")
-        part.unlink(missing_ok=True)
-        one = subprocess.run([str(probe), str(part), commit, f"--facts={name}"])
-        if one.returncode in (0, 1) and part.exists():
-            tables.append(json.loads(part.read_text()))
-            part.unlink()
+        one_how, one = _probe_run(probe, part, commit, [name], end - time.monotonic())
+        if one is not None and name in (one.get("measured") or []):
+            tables.append(one)
         else:
-            lost.append({"fact": name, "how": f"the probe exited {one.returncode} with no table"})
-            print(f"record_card: {name}: lost (the probe exited {one.returncode})", file=sys.stderr, flush=True)
-    if not tables:
-        raise SystemExit(f"record_card: no fact's probe wrote a table (the first run exited {run.returncode})")
-    table = joined(tables, lost)
+            said = one_how or "the probe wrote no table of it"
+            #: the fact the whole run ended in: how it ended there, then how it ended alone
+            lost.append({"fact": name, "how": f"{how or 'the probe left it unmeasured'}, in this fact; alone: {said}"
+                         if name == ended_in else said})
+            print(f"record_card: {name}: lost ({lost[-1]['how']})", file=sys.stderr, flush=True)
+        part.unlink(missing_ok=True)
+    if tables:
+        table = joined(tables, lost)
+    else:
+        #: no fact's table: the recording is its lost facts alone (the probe's header, the card's name, what it can say)
+        table = {"format": OBSERVATIONS, "device": "", "sms": 0, "source": {"kind": "measured", "card": "", "probe": commit},
+                 "rows": [], "lost": lost}
+    table["measured"] = [f for t in tables for f in t.get("measured") or []]
     path.write_text(json.dumps(table, indent=1) + "\n")
     return table
 
@@ -157,25 +336,67 @@ def refused(tables: list[dict]) -> tuple[list[dict], list[str]]:
                 if _clocked(r) and k not in bad_rows and any(k not in h for h in have):
                     bad_rows.add(k)
                     why.append(f"{r['stream']} {_where(r) or ''} {_ident(r)[1:4]}: missing at a lock (a point at every lock or none)")
+    bad_results: set = set()
+    for t in tables:
+        bad_results |= {_result_key(r) for kind in ("costs", "measures") for r in t.get(kind) or [] if r.get("valid") is not True}
+    if len(tables) > 1:
+        #: a clocked cost or measure is a point at every lock where any lock below the highest recorded it (a recording whose
+        #: lower locks measured it: B200's); one a lock lacks is refused as a whole
+        have = [{_result_key(r) for kind in ("costs", "measures") for r in t.get(kind) or []} for t in tables]
+        lower = [h for t, h in sorted(zip(tables, have), key=lambda x: x[0].get("locked_mhz") or 0)][:-1]
+        for t, keys in zip(tables, have):
+            for kind in ("costs", "measures"):
+                for r in t.get(kind) or []:
+                    k = _result_key(r)
+                    if (_clocked(r) and k not in bad_results and any(k in h for h in lower)
+                            and any(k not in h for h in have)):
+                        bad_results.add(k)
+                        why.append(f"{k[1]} {' '.join(map(str, k[2]))}: missing at a lock (a point at every lock or none)")
     for t in tables:
         keep = dict(t)
         keep["rows"] = [r for r in t.get("rows") or [] if keyed(r) not in bad_rows]
         for kind in ("costs", "measures"):
             if kind in t:
-                keep[kind] = [r for r in t[kind] if r.get("valid") is True]
+                keep[kind] = [r for r in t[kind] if _result_key(r) not in bad_results]
         out.append(keep)
     return out, why
 
 
 def clocked_facts() -> list[str]:
-    """THE FACTS THE SM CLOCK MOVES: the streams the schema situates by the clock (`Stream.clocked`: HBM's and the L2's), the
-    facts a recording at each lock below the highest measures; every other row, cost, measure and fact is the highest lock's."""
-    return [name for name, stream in facts.SCHEMA.streams.items() if stream.clocked]
+    """THE FACTS THE SM CLOCK MOVES: the streams the schema situates by the clock (`Stream.clocked`: HBM's and the L2's), and the
+    costs and measures it situates so (`CostSpec.clocked`, `MeasureSpec.clocked`: the L2- and HBM-bound ones, whose cycles or
+    rate in an SM's cycles the clock moves), the facts a recording at each lock below the highest measures; every other row,
+    cost, measure and fact is the highest lock's."""
+    return ([name for name, stream in facts.SCHEMA.streams.items() if stream.clocked]
+            + [name for name, c in facts.SCHEMA.costs.items() if c.clocked]
+            + [name for name, m in facts.SCHEMA.measures.items() if m.clocked])
 
 
 def _clocked(r: dict) -> bool:
+    """Whether the SM clock moves a recording's row, cost or measure (the schema's: a stream's, a cost's, a measure's at its
+    key, `MeasureSpec.clocked_at`)."""
+    if "cost" in r:
+        return r["cost"] in facts.SCHEMA.costs and facts.SCHEMA.costs[r["cost"]].clocked
+    if "measure" in r:
+        return r["measure"] in facts.SCHEMA.measures and facts.SCHEMA.measures[r["measure"]].clocked_at(r)
     stream = "issue" if r["stream"].startswith("issue.") else r["stream"]
     return stream in facts.SCHEMA.streams and facts.SCHEMA.streams[stream].clocked
+
+
+def _result_key(r: dict) -> tuple:
+    """A cost's or a measure's identity: its name and its every key (the schema's `keyed_by`), its SMs."""
+    name = r.get("cost") or r.get("measure")
+    keys = (facts.SCHEMA.costs[name].keyed_by if name in facts.SCHEMA.costs
+            else tuple(k for k, _ in facts.SCHEMA.measures[name].keyed_by) if name in facts.SCHEMA.measures else ())
+    return ("cost" if "cost" in r else "measure", name, tuple(r.get(k) for k in keys), r.get("sms"))
+
+
+def _clock_of(r: dict) -> float | None:
+    """The SM clock a judged cost's or measure's taken count ran at (its sweep's point at `in_flight`), None where none."""
+    for p in r.get("sweep") or []:
+        if p.get("in_flight") == r.get("in_flight") and "clock_ghz" in p:
+            return p["clock_ghz"]
+    return None
 
 
 def _facts(r: dict) -> dict:
@@ -343,6 +564,28 @@ def recording_cited(recorded: list[Path]) -> str | None:
     return f"{doc['label']} sample {doc['run']} ({'data:' + '/'.join(parts[root:])})"
 
 
+def _at_clocks(r: dict, tables: list[dict], value: str) -> dict:
+    """A cost or a measure of the highest lock's recording as the card states it (`_facts`); one the SM clock moves (`_clocked`)
+    that every lock recorded at the clock its launches ran at (a recording whose lower locks measured it) as its POINTS, each
+    lock's `{"clock_ghz", value}`, in place of its one value; else (one lock, or recordings that kept no clock of it: the
+    H100's) its one value, the highest lock's."""
+    out = _facts(r)
+    if len(tables) < 2 or not _clocked(r):
+        return out
+    points = []
+    for t in tables:
+        o = next((x for kind in ("costs", "measures") for x in t.get(kind) or [] if _result_key(x) == _result_key(r)), None)
+        clock = _clock_of(o) if o else None
+        if clock is None or value not in o:
+            return out
+        points.append({"clock_ghz": clock, value: o[value]})
+    if len({p["clock_ghz"] for p in points}) != len(points):
+        return out
+    out.pop(value, None)
+    out["points"] = sorted(points, key=lambda p: p["clock_ghz"])
+    return out
+
+
 def merged(tables: list[dict], recording: str | None = None) -> dict:
     """THE CLOCK'S POINTS: recordings at several locked SM clocks as one table of facts (`KEEP`), each row the list of its
     points, one a recording and a situation (`SITUATION`: a probe writes a row a situation, the card one row a stream and
@@ -357,10 +600,10 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     locks = [t.get("locked_mhz") for t in tables]
     home = tables[-1]
     base = {k: v for k, v in home.items() if k not in ("locked_mhz", "rows", "costs", "measures")}
-    costs = [_facts(c) for c in home.get("costs", [])]
+    costs = [_at_clocks(c, tables, "cycles") for c in home.get("costs", [])]
     if costs:
         base["costs"] = costs
-    measures = [_facts(m) for m in home.get("measures", [])]
+    measures = [_at_clocks(m, tables, "rate") for m in home.get("measures", [])]
     #: the DRAM bytes a read moved (`with_counters`) are one recording's, at whatever lock the profiler ran: kept from any
     for m in measures:
         for t in tables:
@@ -409,7 +652,8 @@ def merged(tables: list[dict], recording: str | None = None) -> dict:
     base["about"] = (f"{home.get('about', '').split(':')[0]} at {home.get('source', {}).get('probe', '?')[:12]}, recorded at {len(tables)} locked SM "
                      f"clocks ({', '.join(map(str, locks))} MHz): a row a list of points (each its situation: the SM clock "
                      f"its launch ran at, where it moves with it, and the stream's situation keys; and its rate there), "
-                     f"the rows of the streams the SM clock does not move, the costs and the measures the {home['locked_mhz']} MHz recording's"
+                     f"the rows of the streams the SM clock does not move, and the costs and measures it does not, the "
+                     f"{home['locked_mhz']} MHz recording's (a cost or a measure it moves its points at every lock)"
                      + (f"; built from the recording {recording}" if recording else ""))
     return base
 
@@ -529,7 +773,7 @@ def write_card(card: Path, table: dict) -> None:
 def report(recorded: list[Path]) -> int:
     """WHAT `--from` WOULD REFUSE, written nothing: each recording's invalid rows and costs and measures, each named with its
     reason, per lock, and the card's own clock beside the probe's (`clock_evidence`) where the two disagree. Always exits 0."""
-    tables = [json.loads((w / "rates.json").read_text()) for w in recorded]
+    tables = [judged(json.loads((w / "rates.json").read_text())) for w in recorded]
     for t in sorted(tables, key=lambda t: t.get("locked_mhz") or 0):
         bad = invalid(t)
         print(f"{t.get('locked_mhz')} MHz: {len(bad)} invalid, {len(t.get('lost') or [])} lost")
@@ -559,15 +803,22 @@ def written_from(recorded: list[Path], checkout: Path, old: bool = False) -> int
     tables = []
     for where in recorded:
         path = where / "rates.json"
-        table = json.loads(path.read_text())
+        table = judged(json.loads(path.read_text()))
         if old:
             table = legacy(table)
-        #: the table's valid results read as rates (an invalid row may state no positive rate)
-        rates = facts.rates_from(refused([table])[0][0])
-        if not old and rates.source.get("probe") != probe_commit(checkout):
-            raise SystemExit(f"record_card: {path} was recorded by the probe at {rates.source.get('probe')}, and the "
-                             f"checkout's probe is {probe_commit(checkout)}: record it again from this checkout")
+        probe = (table.get("source") or {}).get("probe")
+        if not old and probe != probe_commit(checkout):
+            raise SystemExit(f"record_card: {path} was recorded by the probe at {probe}, and the checkout's probe is "
+                             f"{probe_commit(checkout)}: record it again from this checkout")
+        if not table.get("rows"):
+            #: A LOCK THAT LOST EVERY ROW (its every fact lost, or a table of no rows): named and not read, so its loss refuses
+            #: no other lock's points
+            print(f"record_card: {path} ({table.get('locked_mhz')} MHz) holds no row "
+                  f"({', '.join(x['fact'] for x in table.get('lost') or []) or 'none lost'}): not read")
+            continue
         tables.append(table)
+    if not tables:
+        raise SystemExit("record_card: no recording holds a row: no card is written")
     tables, refusals = refused(tables)
     for r in refusals:
         print(f"refused: {r}")
@@ -617,6 +868,9 @@ def main(argv=None) -> int:
     ap.add_argument("--clocked-only", action="store_true", help="with --probe-bin: measure only the facts whose streams the SM clock "
                                                                 "moves (the schema's `situated_by` names `clock`: `clocked_facts`), "
                                                                 "a recording at a lock below its highest")
+    ap.add_argument("--deadline-s", type=float, help="with --probe-bin: the seconds the recording ends its table within (the device "
+                                                     "action's timeout less its start): the probe's processes stopped past it "
+                                                     "and the facts not reached written lost")
     ap.add_argument("--ncu", help="Nsight Compute's `ncu` (with --probe-bin): the probe run again under it with "
                                   "WARPLINE_PROBE_COUNTERS=1, one scattered-read launch a (read size, grain), its DRAM bytes "
                                   f"({DRAM_METRIC}) written into each `hbm.scatter` measure as `dram_bytes_per_read`")
@@ -642,26 +896,23 @@ def main(argv=None) -> int:
         out = here / a.out if a.out else Path(tmp)
         out.mkdir(parents=True, exist_ok=True)
         probe = Path(a.probe_bin) if Path(a.probe_bin).exists() else here / a.probe_bin
-        table = probe_table(probe.resolve(), out / "rates.json", commit, clocked_facts() if a.clocked_only else [])
-        #: the valid results are a rates table; an invalid one stays in the recording, marked, for the writer to refuse
-        valid, bad = refused([table])
-        for b in bad:
-            print(f"kept, marked: {b}", file=sys.stderr)
-        try:
-            facts.rates_from(valid[0])
-        except (facts.FactsError, KeyError, TypeError) as e:
-            print(f"record_card: the recording's valid results are no rates table ({e}): kept for the desk", file=sys.stderr)
+        #: THE RECORDING JUDGES NOTHING: the probe's table as it wrote it, its lost facts named, whatever it observed
+        table = probe_table(probe.resolve(), out / "rates.json", commit, clocked_facts() if a.clocked_only else [],
+                            a.deadline_s - DEADLINE_MARGIN_S if a.deadline_s else None)
         if a.ncu:
-            run = subprocess.run([a.ncu, "--metrics", DRAM_METRIC, "--csv", "--print-units", "base", "--kernel-name",
-                                  "regex:scatter_read", str(probe.resolve()), str(out / "counters.json"), commit],
-                                 check=True, capture_output=True, text=True, env={**os.environ, "WARPLINE_PROBE_COUNTERS": "1"})
-            table = with_counters(table, run.stdout)
-            (out / "rates.json").write_text(json.dumps(table, indent=1) + "\n")
+            try:
+                run = subprocess.run([a.ncu, "--metrics", DRAM_METRIC, "--csv", "--print-units", "base", "--kernel-name",
+                                      "regex:scatter_read", str(probe.resolve()), str(out / "counters.json"), commit],
+                                     check=True, capture_output=True, text=True, env={**os.environ, "WARPLINE_PROBE_COUNTERS": "1"})
+                table = with_counters(table, run.stdout)
+            except (subprocess.CalledProcessError, OSError, SystemExit) as e:
+                table["counters_lost"] = f"the profiler's run gave no counters: {e}"
+                print(f"record_card: {table['counters_lost']}", file=sys.stderr)
         #: THE LOCK ITS ACTION ASKED (the worker's `FSLA_GPU_CLOCK_MHZ`, under `gpu_clock_lock`): the recording's situation
         locked = os.environ.get("FSLA_GPU_CLOCK_MHZ", "")
         if locked.isdigit():
             table["locked_mhz"] = int(locked)
-            (out / "rates.json").write_text(json.dumps(table, indent=1) + "\n")
+        (out / "rates.json").write_text(json.dumps(table, indent=1) + "\n")
         if not a.out:
             return written_from([out], Path(checkout))
     print(f"wrote {out / 'rates.json'}")

@@ -27,14 +27,19 @@ program answers them (`probes/common/diagnose.cuh`):
     sm100a.bin --cases cases.json                              # the manifest; refused where two cases share an id or a dispatch
     sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...   # the cases in order, a JSON line each, flushed as each ends
 
-A case's line holds its identity, whether it is VALID (every check exact, no bounded wait gave up), its checks, its FLAGS
-(`omitted`, `check failed`, `throttled` where the card's own clock ran below 0.97 of the lock, `light load` where the cycle
-counter undercounted), the clocks (the card's NVML clock over its launches, each launch's counter clock, the lock) and its
-SERIES, each a unit and every sample: a warm-up and 7 timed launches, a CTA an SM, the same for every case. A launch's cycles are
+A case's line holds OBSERVATIONS alone: its identity, its checks' comparisons (`checks`: what each compared, how many, how
+many differed), the waits that gave up (`waits_gave_up`) and whether its launches stopped at one (`stopped`), the clocks (the
+card's NVML clock over its launches, each launch's counter clock, the lock) and its SERIES, each a unit and every sample: a
+warm-up and 7 timed launches, a CTA an SM, the same for every case; an omitted case's line says why (`omitted`). The READER
+judges each line: VALID where every check compared something and nothing differed, no wait gave up and its launches did not
+stop; flagged with each check that did not hold, the waits that gave up, `throttled` where the card's own clock ran below 0.97
+of the lock, `light load` where a launch's cycle counter read below 0.8 of the card's clock, and how the runner lost it. A launch's cycles are
 its CTAs' mean span in nanoseconds times the card's clock (a lightly loaded SM's counter undercounts, [the
 clocks](clocks.md#light-load)); a role's stamp is its counter's, scaled by its CTA's nanoseconds a count. Initialization and
-validation are outside the timed span. A wait on an mbarrier is BOUNDED (2^26 tries): a hang becomes a flagged CTA and a failed
-check, never a lost session. `--quick` is the correctness pass: each case once, its work cut short, its checks whole.
+validation are outside the timed span. A wait on an mbarrier is BOUNDED by the global timer and its give-up sticky (`dwait`, core.cuh's
+`bounded`: 100 ms, then every wait that has waited 20 us gives up at once), and the timed launches stop at the first launch
+after which a wait gave up: a hang ends in bounded time as its case's line (its flagged CTAs and the waits that gave up),
+never a lost session. `--quick` is the correctness pass: each case once, its work cut short, its checks whole.
 
 ### The groups (sm_100a)
 
@@ -45,28 +50,36 @@ check, never a lost session. `--quick` is the correctness pass: each case once, 
    on complementary lanes); M128 FULL at the same width. Every shape run is legal by the PTX ISA (Table 48: kind::f16,
    cta_group::1, M64 and M128 take N 8 to 256 in steps of 8); M128 at N8, N40 and N72 (and the burst and the mix at N72), which
    CUTLASS's UMMA refuses (it asserts N a multiple of 16 at M128), are ISOLATED, and M128 8 columns wider (N48, N80) runs beside
-   them as their neighbour (whether the step's cost moves with N, and the comparison's fallback). A's value is a lane's: 1 in
-   each 32-lane quarter's low half and 2 in its high half, B is 1; a first untimed launch (TAGS) with A 1 + the lane and B 1 +
-   n % 8 at its row n is checked whole, so a permutation of lanes or of D's columns, or B read at the wrong rows, is seen; then
+   them as their neighbour (whether the step's cost moves with N, and the comparison's fallback). M128 TWO CHAINS (COLUMNS at
+   M128: D0 [0, N) and D1 [128, 128 + N) alternating, every lane) at N40, N64 and N72, depths 8 and 32, beside Full: whether one
+   chain's accumulate latency, not the pipe, binds Full at a narrow N. A's value is a lane's: 1 in
+   each 32-lane quarter's low half and 2 in its high half, B is 1; a first untimed launch (TAGS) with A 1 + the lane and B
+   (1 + n % 8) x (1 + (n / 8) % 4) at its row n (distinct across any 32 columns) is checked whole, so a permutation of lanes, a
+   column moved within its 8 or a block of 8 columns moved within 32, or B read at the wrong rows, is seen; then
    every word of D's 256 columns after the last timed launch: each active cell 16 x its chain's steps x A, every other the
-   sentinel -1. THE ISSUER'S FLOOR: M64 N8 FIXED at every depth (a step of 2 to 4 of the pipe's cycles), whose cycles a step are
-   the single issuer's own. THE ISSUE: a thread's steps (thread 0, as the hand-off asks) are wrapped by the assembler each in a
-   loop over the warp's active lanes (`ELECT`, `PLOP3`, `BRA.U.ANY`: six instructions a step from one warp); the WARP's
-   (`g1.warp.*`, at depths 8 and 16: warp 0 whole in the loop, its index and the tensor memory base made the warp's by a
-   shuffle, one lane `elect.sync` chose once before the loop predicating each step and commit) compile to the steps back to
-   back, no wrapper. The floor, the placements and Full at N40, N64 and N72 run in both. The producer's and the denominator's
+   sentinel -1. THE ISSUER'S FLOOR: M64 N8 FIXED at every depth and HALVES at depths 8 and 32 (a step of 2 to 4 of the pipe's
+   cycles, one chain and two), whose cycles a step are the single issuer's own: X is the least of the two, so X is the issue's
+   and not one chain's accumulate latency. THE ISSUE: a thread's steps (thread 0, as the hand-off asks) are wrapped by the
+   assembler each in a loop over the warp's active lanes (`ELECT`, `PLOP3`, `BRA.U.ANY`: six instructions a step from one warp);
+   the WARP's (`g1.warp.*`, at depths 8, 16 and 32: warp 0 whole in the loop, its index and the tensor memory base made the
+   warp's by a shuffle, one lane `elect.sync` chose once before the loop predicating each step and commit) compile to the steps
+   back to back, no wrapper, and run to depth 32 so R's wrapper-free form shows whether it saturates. The floor (both), the
+   placements and Full at N40, N64 and N72 run in both; M128's two chains at depths 8 and 32 in both. The producer's and the denominator's
    narrow M128 shapes (SS at N16 and N32, TS at N8, N16 and N32); short BURSTS (1, 2, 4, 8 steps and the empty commit, each
    committed and waited for, at M64 N72 and M128 N72, M128 N80 the neighbour: a burst's cycles, the issuer's counter beside); the
    disable-output-lane MASK at M64 N72 with 16, 32 and 64 rows enabled, D accumulating onto its sentinel (every disabled lane
    unchanged, the lanes reached written): the cycles a physical step and a useful row.
 2. TENSOR MEMORY (`diag_tmem.cuh`): `.16x256b.x1` stores and loads (512 bytes an instruction, a quarter's low and high 16 lanes
    alternating), loads dependent (each address reads the sum so far) and an independent burst (one wait), and the `.32x32b.x8`
-   independent burst as the control, on 4 and 16 warps, 4, 8 and 16 instructions a trip. Every word is tagged with its place or
+   independent burst as the control, on 4 and 16 warps, 4, 8 and 16 instructions a trip (the card's `tmem.access` loads are the
+   dependent form: a latency's rate, these bursts the bandwidth). Every word is tagged with its place or
    its writer and read back through `.32x32b`, held to PTX Figure 189 as read here (thread t's words 0 and 1 at lane t / 4,
    columns 2 (t % 4) and + 1; words 2 and 3 eight lanes below), the layout observed written beside. THE OVERLAP: an M64 N72 TS
    issuer, four store warps and four load warps, from one start to one end, no role waiting on another; each role alone at a base
    work, its work then scaled so its time alone matches the issuer's (the calibration, in the case), then each alone and every
-   combination: each combination's whole span and each role's end, over max(alone) and over sum(alone). THE DEPENDENT HAND-OFF:
+   combination: each combination's whole span and each role's end, over max(alone) and over sum(alone). The issuer is warp 0
+   whole, one lane elected once (the warp's issue of group 1), so no per-step election issues from the sub-core the store, load
+   and math warps 4, 8 and 12 share. THE DEPENDENT HAND-OFF:
    producers store A, the issuer steps once, consumers read D back, at 1 and 2 stages, with the mbarriers and tcgen05 fences it
    needs: a completed transaction's cycles.
 3. THE UNSIGNED GRAM (`diag_tensor.cuh`): `kind::i8`, u8 x u8 -> s32, K32, SS at M64 and M128, N64 and N128 (A bytes 129 and 255,
@@ -78,8 +91,9 @@ check, never a lost session. `--quick` is the correctness pass: each case once, 
 4. HAND-OFFS, MOVES, ISSUE (`diag_moves.cuh`): two warps' round trip (warps 0/1 and 0/4) through shared memory and two
    mbarriers (a one-way hand-off is half of it, an estimate); `ldmatrix.m16n16.x1.trans.b8` and `ldmatrix.m8n8.x2.b16` over the
    same 256 labelled bytes and `stmatrix.m8n8.x2.b16`, 4 warps, every register held to its layout (the trans load's thread t,
-   register i, byte j at row 4 (t % 4) + 2 i + j % 2, column t / 4 + 8 (j / 2) of the tile, as CUTLASS's `SM100_U8x8_LDSM_T` maps
-   it) and to a bijection, warp 0's observed layout written; PRMT, bf16x2 add/sub and multiply, the f32 pair to bf16x2 conversion and s32 to
+   register i, byte j at the tile's row 4 (t % 4) + j, column t / 4 + 8 i: the PTX ISA's Figure 108, `.trans` reading the
+   matrix column-major, four consecutive addresses at one column a register) and to a bijection, warp 0's observed layout
+   written; PRMT, bf16x2 add/sub and multiply, the f32 pair to bf16x2 conversion and s32 to
    f32 (each with its conversion back, a labelled pair), EX2 (with its add), RCP and RSQRT, as one warp's dependent chain and 16
    warps' 8 chains, every chain back at its seed (the approximate ones within 1e-6 of their fixed point).
 5. CONTENTION AND SUPPLY (`diag_supply.cuh`): four drain warps a CTA reducing into 1,024 rows of 64 f32 channels
@@ -105,23 +119,32 @@ THE RUNNER (`probes/record/diagnose.py`) runs a card's cases on the card at one 
 each a process of its own, `check-isolated.jsonl`, then the rest group by group, `check-g<g>.jsonl`), then the RUN (`--phase
 full`: the core cases of every group, then the sweeps, then the optional ones, one process a tier and group, an isolated case
 a process of its own, `<tier>-g<g>.jsonl`). A process that dies or passes its timeout costs only the case it was running:
-its line says how (`crashed`, `timed out`), and the cases after it run in a new process; a case the pass lost is not run again,
-its line saying so; past the runner's deadline (the action's timeout less 300 seconds) the cases left are written `skipped`.
-Nothing is dropped; `diagnostics.json` sums the directory up (each case's file, validity and flags), and the runner exits 0
-once it has a manifest, so the actions behind it on the box still run. `--read DIR...` prints the tables: group 1's cycles a
-step by width and depth, a thread's issue and the warp's, with R = 2 c(halves) / c(full) at the same N and its spread, Full 8
-columns wider beside, the issuer's floor X at the depth and its share of R (2 X / c(full), R flagged ISSUE-BOUND past 0.8); then
-every case's series, validity, checks and flags, and the reader's own: `issue-bound` (a step's cycles below 1.5 X),
-`unsaturated` (a deeper commit group of the same shape at least 5% faster a step, or the deepest still 5% faster than the one
-before it) and group 5's clock.
+its line says how (`how`: `crashed`, `timed out`), and the cases after it run in a new process; a process that fails after
+its last case's line is named in the summary (`process_failures`); a case the pass lost is not run again, its line saying so;
+past the runner's deadline (the action's timeout less 300 seconds) the cases left are written `skipped`. Nothing is dropped
+and nothing judged: `diagnostics.json` sums up what the run did (each case's file and how it was lost where it was, the
+cases no line names, the failed processes), and the runner always exits 0 with it (no manifest: a summary that says so), so
+the actions behind it on the box still run. `--read DIR...` judges and prints: group 1's cycles a step by width and depth, a
+thread's issue and the warp's, with R = 2 c(halves) / c(full) at the same N and its spread, M128's two chains and Full 8
+columns wider beside, the issuer's floor X at the depth (the least of its one- and two-chain N8 cases) and its share of R (2 X /
+c(full), R flagged ISSUE-BOUND past 0.8); then every case's series, validity, checks and flags, and the reader's own:
+`issue-bound` (a step's cycles below 1.5 X, every case but the floor's own), `unsaturated` (a deeper commit group of the same
+shape at least 5% faster a step, or the deepest still 5% faster than the one before it) and group 5's clock.
 
 THE B200's SESSION is one box (`//probes/record:b200_check`, `:b200_diagnostics` and the card's `:b200`, all of the box affinity
 `b200`, [the router](https://github.com/fsla-org/fsla-devtools/blob/master/docs/specs/router/router.md#affinity)): the pass, the run
 behind it (its input the pass's directory), the card's 8 locks behind the run (their input its directory: an order, unread),
 each diagnostic at 1500 MHz; `:b200_diagnostics.sample` and `.store` store the pass and the run together at the label
-`@warpline//probes/record:b200_diagnostics`, beside the card's own sample. `--keep_going` keeps an action that fails (a lock
-whose probe wrote no table) from cancelling the others and the stores; a lock whose probe fails a row's check keeps its table,
-the row marked invalid, and one whose probe dies is measured again a fact a process ([the probes](../floor/floor.md#the-probes)).
+`@warpline//probes/record:b200_diagnostics`, beside the card's own sample. RAW DATA IS NEVER BLOCKED BY JUDGING IT (Blake,
+2026-12-14): every action ends within its deadline with its raw output written and exits 0 whatever it measured (a lock's
+recording its table, its lost facts named, [the probes](../floor/floor.md#the-probes); the runner its lines and summary), and
+the stores take whatever was written (`b200.sample` every lock's table, a lock whose table holds no row named `empty`); only
+the card's writer and the reader judge. Bazel runs no action whose input failed, so an action that fails anyway (the box
+lost) holds back what depends on it (the locks behind a failed diagnostics action, `b200.sample` behind a failed lock);
+`--keep_going` keeps every other branch going (the diagnostics' store beside the locks), and a lock that passed is in the
+remote cache, so building `b200.store` again takes it as it is. THE SESSION'S WORST CASE is its actions' timeouts: 900
+(the pass) + 1500 (the run) + 1500 (1950 MHz, every fact) + 7 x 900 (the lower locks, the clocked facts alone) = 10,200 s,
+2.83 h, about $9.4 at $3.3/h and $10.2 with the box's start.
 
     bazel build --gpu_work --keep_going //probes/record:b200.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_diagnostics/<run>/b200_*
@@ -145,3 +168,9 @@ N72 is legal (Table 48), so it runs as real cases, each in its own process and e
 against Full at the same N; the issuer's floor is measured beside the comparison and the rows near it flagged, the warp's issue
 tried without the per-step wrapper; a failed row at the card's one SM lock keeps its table and stops nothing, and every wait of
 the card's tensor and bulk kernels is bounded; every hand-off item left out is listed.
+
+Blake (2026-12-14), on the second reviews: a hang must never cost a lock (every wait bounded by the global timer, its give-up
+sticky, a row stopped at its first, the recording under a deadline that always leaves its table); "im confused, why do we
+block on writing any raw data, vs processing that data": every action ends with its raw output written and the store takes
+what completed; "why would the data extractor be determining validity and not the writer": the probe and the diagnostics
+record observations, the card's writer and the reader judge them.

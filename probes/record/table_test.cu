@@ -1,14 +1,16 @@
 // probes/record/table_test.cu -- THE TABLE A PROBE WRITES, with no card (docs/specs/floor/floor.md#the-probes): the sweeps of
-// `probes/common/core.cuh` over made-up counts (no launch: each count's result is given), written by the program's own
-// writer (`write_table`), for `test_record_card.py` to read as the card's writer does. The rows and costs:
+// `probes/common/core.cuh` over made-up counts (no launch: each count's observations are given), written by the program's own
+// writer (`write_table`: observations alone), for `test_record_card.py` to judge as the card's writer does. The rows and costs,
+// and the writer's judgment of each:
 //   hbm.read                     2, 4, 8 in flight, best at 4 and 8 alike: a plateau
 //   l2.shared 131072             2, 4, 8, 16, 16 not run (as a trip the footprint does not hold), best at 4: a plateau
 //   tensor m16n8k16 f16.f32      2, 4, 8, still rising at 8 past the runs' noise: no plateau
 //   issue                        2, 4, 8, 8 above 4 by less than 4's runs reach: a plateau
-//   shared.read                  1, 2, 3, 6, the check of 3 failed: written invalid (the table's status 1)
+//   shared.read                  1, 2, 3, 6, the check of 3 failed (1 of 1 differs): invalid
 //   global.reduce v2 spread      4, 8, 16, still falling at 16: no plateau
 //   shared.write                 2, 4, 8 to a register limit, still rising at 8: no plateau, written at its limit (valid)
-//   issue.float                  2, 4, 8; the count of 2 read by a cycle counter at 0.56 of the card's clock: its clock the card's, the counter's beside it
+//   issue.float                  2, 4, 8; the count of 2 read by a cycle counter at 0.56 of the card's clock: the writer settles its clock to
+//                                the card's, the counter's beside it
 //   hbm.write                    2, 4, 8, 16 flat within noise, 8 below 4 and 16 above it by less than 4's runs reach: a plateau (the largest is
 //                                judged against every smaller count, not only the one before it)
 //   issue.int                    2, 4, 8 at one rate a cycle (0.125) but clocks 1.77, 1.725, 1.80 (a throttle): a plateau in the rate a cycle
@@ -28,28 +30,27 @@ namespace {
 
 using namespace probes;
 
-//: a made-up count's row: its rate, its runs the rate and one `spread` below it, its check exact but where not `ok`
+//: a made-up count's row: its rate, its runs the rate and one `spread` below it, each at a counter's clock of 1.9 GHz (NVML's
+//: the same), its check's observation 1 made up compared, differing where not `ok`
 Row row(std::string stream, std::string extra, double rate, double spread, bool ok = true) {
-  Row r{std::move(stream), std::move(extra), "made up", ok ? "exact: 1 made up" : "1 of 1 made up differ"};
+  Row r{std::move(stream), std::move(extra), "made up"};
   r.rate = rate;
   r.runs = {rate * (1 - spread), rate};
+  r.run_clocks = {1.9, 1.9};
   r.clock = 1.9;
   r.nvml_mhz = 1900;
   r.sms = 132;
+  r.checks = {{"made up", 1, ok ? 0 : 1}};
   r.ok = ok;
   return r;
 }
 
 //: a count whose cycle counter undercounted (a light load): `raw` its rate a cycle at the counter's clock `counter` (GHz), the card
-//: reporting 1.9; settled as `measure` settles it
+//: reporting 1.9; the writer settles it
 Row light(std::string stream, double raw, double counter) {
   Row r = row(std::move(stream), "", raw, 0.001);
-  std::vector<double> per_cycle{raw * 0.999, raw}, clocks{counter, counter};
-  const auto [clock, own] = settle_clock(per_cycle, clocks, 1900);
-  r.runs = per_cycle;
-  r.rate = per_cycle[1];
-  r.clock = clock;
-  r.counter_ghz = own;
+  r.run_clocks = {counter, counter};
+  r.clock = counter;
   return r;
 }
 
@@ -86,9 +87,10 @@ int main(int argc, char** argv) {
   d.costs.push_back(*sweep_cost<4, 8, 16>([&](auto n) -> std::optional<Cost> {
     constexpr int N = decltype(n)::value;
     const double cycles = N == 4 ? 13.0 : N == 8 ? 12.3 : 11.5;
-    Cost c{"global.reduce", ", \"op\": \"red.global.add.v2.f32\", \"rows\": \"spread\"", "made up", "exact: 1 made up"};
+    Cost c{"global.reduce", ", \"op\": \"red.global.add.v2.f32\", \"rows\": \"spread\"", "made up"};
     c.cycles = cycles;
     c.runs = {cycles, cycles * 1.001};
+    c.checks = {{"made up", 1, 0}};
     c.ok = true;
     return c;
   }));
@@ -116,6 +118,7 @@ int main(int argc, char** argv) {
       constexpr int N = decltype(n)::value;
       Row r = row(stream, "", rate(n, v2, v4, v8), 0.0005);
       r.clock = N == 2 ? 1.77 : N == 4 ? 1.725 : 1.80;
+      r.run_clocks = {r.clock, r.clock};
       r.nvml_mhz = r.clock * 1000;  // the card throttled: its own clock says so too
       return r;
     });

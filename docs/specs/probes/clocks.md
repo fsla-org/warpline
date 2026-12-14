@@ -12,8 +12,8 @@ applies-to:
 ### The probe's clock and the card's
 
 A probe's launch reads its own clock: a CTA's `clock64()` over its `globaltimer` (ns) across the span, the SM's cycle counter
-against wall time ([the probes](../floor/floor.md#the-probes)). A card's recording writes each sweep count's `clock_ghz`, the
-clock a point is taken at.
+against wall time ([the probes](../floor/floor.md#the-probes)). The probe writes each run's (`run_clocks`), and the card's
+writer settles from them each sweep count's `clock_ghz`, the clock a point is taken at (`judged`).
 
 <a id="light-load"></a>
 
@@ -40,10 +40,11 @@ during a light probe beside the probe's reading"):
 
 SETTLED (the 2026-12-02 recordings, `record_card --report`): at every one of the 8 locks the `mma.sync` count of 2
 accumulators read 0.56 to 0.58 of NVML's clock while NVML read the lock (0.9 at 900, 1.5 at 1500): THE CARD RAN AT ITS LOCK AND THE
-CYCLE COUNTER UNDERCOUNTED. The probe's clock measurement of a light load is the fault: `settle_clock` (`probes/common/core.cuh`)
-takes a launch's clock from NVML where the counter's mean reads below `kUndercount` (0.8) of it, its rate a cycle the work a
-nanosecond over NVML's clock (the work a nanosecond was always sound), and writes the counter's own reading beside it
-(`counter_ghz`). A heavy launch under a power cap reads within a few percent of NVML (the 1980 MHz lock's m64n64k16 counts, 0.95
+CYCLE COUNTER UNDERCOUNTED. The counter's reading of a light load is the fault, and the card's writer settles it (`_settled`,
+`probes/record/record_card.py`; the probe records both readings and judges neither): a count whose runs' counter clocks
+(`run_clocks`) average below `UNDERCOUNT` (0.8) of NVML's takes NVML's clock, each run's rate a cycle the work a nanosecond
+over NVML's clock (the work a nanosecond was always sound), and the counter's own reading is written beside it
+(`counter_ghz`). A recording of a probe before this (the H100's) settled it in the probe, and is read as it is. A heavy launch under a power cap reads within a few percent of NVML (the 1980 MHz lock's m64n64k16 counts, 0.95
 and 1.06) and keeps its own. Where NVML is absent the counter's reading stands.
 
 <a id="saturation"></a>
@@ -53,7 +54,7 @@ and 1.06) and keeps its own. Where NVML is absent the counter's reading stands.
 A measurement that SATURATES its pipe keeps the probe's own clock, and its disagreement with the card's reported clock is
 LOGGED as throttled, never a refusal; a measurement that does not saturate cannot give the clock, so there the card's
 reported clock stays the cross-check and a disagreement refuses, as above (Blake, 2026-12-08). A count saturates
-(`record_card.clock_evidence`'s `saturated`) where its counter did not undercount (no `counter_ghz`: `settle_clock` kept its
+(`record_card.clock_evidence`'s `saturated`) where its counter did not undercount (no `counter_ghz`: the writer kept its
 own reading) and its rate a cycle at the probe's clock (`per_cycle`) is within `SATURATION` (0.01, the probes' `kPlateau`) of its
 row's PLATEAU (`_plateaus`: the most any count of that row and situation did a cycle, at any lock of the recording, of the counts
 whose two clocks agree and that did not undercount); an SM's own stream's alone (a device stream's rate a cycle moves with the

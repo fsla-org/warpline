@@ -578,24 +578,25 @@ std::optional<Row> wgmma_chained(Device& d, std::string_view fact, int W) {
             " a group's cycles less, over 4: " + std::to_string(W) + " warpgroups' 4 warp instructions over a step's cycles",
         ""};
   group(chain_kernel<N, 4, AREG, U8>()), group(chain_kernel<N, 8, AREG, U8>());
-  std::string check;
+  take_checks();
+  take_waits();
   NvmlClock& card = nvml_clock();
   card.start();
   for (int i = 0; i < kRepeats; ++i) {
     const auto c4 = group(chain_kernel<N, 4, AREG, U8>());
-    check = wgmma_chain_check<U8>(d, threads, N / 2, 4);
+    wgmma_chain_check<U8>(d, threads, N / 2, 4);
     const auto c8 = group(chain_kernel<N, 8, AREG, U8>());
-    if (check.rfind("exact", 0) == 0) check = wgmma_chain_check<U8>(d, threads, N / 2, 8);
+    wgmma_chain_check<U8>(d, threads, N / 2, 8);
     const double rate = 4.0 * W / ((c8.first - c4.first) / 4);
     c.runs.push_back(rate);
+    c.run_clocks.push_back(c8.second);
     if (rate > c.rate) c.rate = rate, c.clock = c8.second;
-    if (check.rfind("exact", 0) != 0) break;
+    //: a run whose accumulators differ ends the measurement (its observations written)
+    if (!held(check_ledger(), 0)) break;
   }
   c.nvml_mhz = card.stop();
   c.sms = S;
-  c.check = check;
-  c.ok = c.check.rfind("exact", 0) == 0;
-  if (!c.ok) std::fprintf(stderr, "%s%s: %s\n", c.stream.c_str(), c.extra.c_str(), c.check.c_str());
+  observe(c, [] { return std::string("the chains' accumulators after the groups of 4 and of 8"); });
   return chained([&](auto) { return std::optional<Row>(c); });
 }
 

@@ -428,13 +428,7 @@ inline std::string counted_text(long long wrong, long long checked) { return cou
 
 //: AN UNSWEPT MEASURE's one count (`count`: its chains, its batch), written as its sweep, as a chain's row is (`chained`): the
 //: clock its launch ran at, NVML's and the counter's, its evidence in the recording
-inline std::optional<Row> single(std::optional<Row> r, int count) {
-  if (!r) return r;
-  r->in_flight = count;
-  r->sweep = {Point{count, r->rate, r->clock, r->runs, r->sms, r->nvml_mhz, r->counter_ghz}};
-  r->plateau = true;
-  return r;
-}
+inline std::optional<Row> single(std::optional<Row> r, int count) { return one_count<Row>(std::move(r), count); }
 
 inline int kind_warps(uint32_t active) { return __builtin_popcount(active); }
 

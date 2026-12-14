@@ -19,8 +19,9 @@
 // high (`fill` 0), or 1 + the lane (`fill` 1, the TAGS a single untimed launch checks first, so a permutation of lanes that
 // constants hide is seen); kind::i8's bytes alternate 129 and 255 (`fill` 2: above 127, so a signed reading differs), or are
 // 255 with B 255 (`fill` 3: the all-255 Gram), or 1 + the lane (`fill` 4). B is 1 (bf16 1.0, or the byte 1), or in the tags'
-// launch 1 + n % 8 at its row n (`bfill` 1), so D's column n holds its own factor and a permutation of D's columns, or a B read at
-// the wrong N rows, is seen.
+// launch (1 + n % 8) x (1 + (n / 8) % 4) at its row n (`bfill` 1: distinct across any 32 columns, at most 32, so the tags'
+// largest word, 32 steps x 16 x 128 x 32 = 2^21, stays exact), so D's column n holds its own factor and a permutation of D's
+// columns within 32 (a column moved within its 8, or a block of 8 moved), or a B read at the wrong N rows, is seen.
 #pragma once
 #include <string>
 
@@ -121,8 +122,8 @@ __device__ __forceinline__ void tc_a_tile(uint8_t* a, int fill, int m) {
   }
 }
 
-//: B's value at its row n: 1, or (`bfill` 1, the tags') 1 + n % 8
-__host__ __device__ constexpr int b_value(int bfill, int n) { return bfill == 1 ? 1 + n % 8 : 1; }
+//: B's value at its row n: 1, or (`bfill` 1, the tags') (1 + n % 8) x (1 + (n / 8) % 4)
+__host__ __device__ constexpr int b_value(int bfill, int n) { return bfill == 1 ? (1 + n % 8) * (1 + (n / 8) % 4) : 1; }
 
 template <int KIND>
 __device__ __forceinline__ void tc_b_tile(uint8_t* b, int b_bytes, int fill, int bfill = 0) {
@@ -177,6 +178,15 @@ __device__ __forceinline__ void dmma_warp(uint32_t d, uint32_t a_tm, uint64_t b_
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
   asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
                "@e tcgen05.mma.cta_group::1.kind::f16 [%0], [%1], %2, %3, p;}" ::"r"(d), "r"(a_tm), "l"(b_desc), "r"(idesc),
+               "r"(acc), "r"(one));
+#endif
+}
+
+//: a warp's step with A a shared tile (its descriptor), as `dmma_warp`
+__device__ __forceinline__ void dmma_warp_ss(uint32_t d, uint64_t a_desc, uint64_t b_desc, uint32_t idesc, uint32_t acc, uint32_t one) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
+               "@e tcgen05.mma.cta_group::1.kind::f16 [%0], %1, %2, %3, p;}" ::"r"(d), "l"(a_desc), "l"(b_desc), "r"(idesc),
                "r"(acc), "r"(one));
 #endif
 }
@@ -540,7 +550,7 @@ inline SeqKernel seq_kernel(int kind, bool atmem, int mode, bool mask, int depth
 constexpr long long kSeqSteps = 1 << 14, kSeqQuick = 64;
 
 //: A SEQUENCE CASE: p = {mode, M, N, depth, A in tensor memory, kind, active rows (a mask: 16, 32 or 64; 0: none), issue (0: one
-//: thread, 1: its warp)}. The tags' launch first (one commit group, untimed beside the timed: A 1 + the lane, B 1 + n % 8), then
+//: thread, 1: its warp)}. The tags' launch first (one commit group, untimed beside the timed: A 1 + the lane, B (1 + n % 8)(1 + (n / 8) % 4)), then
 //: the timed launches, the last read back whole
 inline void seq_case(Diag& x, const DiagCase& c) {
   const int mode = static_cast<int>(c.p[0]), m = static_cast<int>(c.p[1]), n = static_cast<int>(c.p[2]),
@@ -572,7 +582,7 @@ inline void seq_case(Diag& x, const DiagCase& c) {
     TcArgs a{idesc, groups, q.d0, q.d1, 256, {q.mask[0], q.mask[1], q.mask[2], q.mask[3]}, q.fresh, q.fill, m, q.bfill};
     k<<<S, kThreads, kDiagOccupy>>>(a, x.scratch, x.err, x.d.spans);
   };
-  //: THE TAGS: one group, A 1 + the lane, B 1 + n % 8 at its row n
+  //: THE TAGS: one group, A 1 + the lane, B (1 + n % 8) x (1 + (n / 8) % 4) at its row n
   q.fill = kind == kF16 ? 1 : 4;
   q.bfill = 1;
   q.steps = depth;
@@ -580,7 +590,7 @@ inline void seq_case(Diag& x, const DiagCase& c) {
   CK(cudaDeviceSynchronize());
   CK(cudaGetLastError());
   r.check(dump_check(x, S, 0, 256, [&](int l, int col) { return tc_expect(q, l, col); },
-                     "words of D after the tags' launch (A 1 + the lane, B 1 + n % 8)"));
+                     "words of D after the tags' launch (A 1 + the lane, B (1 + n % 8)(1 + (n / 8) % 4))"));
   //: THE TIMED: A a constant a lane half (1 and 2), or kind::i8's bytes 129 and 255; B 1
   q.fill = kind == kF16 ? 0 : 2;
   q.bfill = 0;

@@ -1,6 +1,7 @@
 // probes/common/reduce.cuh -- THE REDUCE RATE (docs/specs/floor/floor.md#the-probes): fp32 adds into lines of global memory, a CTA's own
 // lines or lines every CTA shares, every SM adding: an SM's cycles a 128 bytes added, the least of kRepeats launches after a
-// warm-up, swept over the reductions a warp a trip (TRIP) and the least taken. `reduce_rate`: one form and one placement (a
+// warm-up, each run's counter clock and NVML's beside them, swept over the reductions a warp a trip (TRIP): its cycles move with
+// the SM clock (the L2's are its own), so it is measured at every lock of a card's recording. `reduce_rate`: one form and one placement (a
 // `global.reduce` cost). GUARDED: the two-wide form
 // (`red.global.add.v2.f32`) is sm_90's: its body compiles there alone, and run on a card below compute capability 9.0 it refuses.
 #pragma once
@@ -75,13 +76,21 @@ void reduce_rate_of(Device& d, std::string_view fact, int own) {
                ": an SM's cycles a 128 bytes",
            ""};
     const double units = static_cast<double>(S) * (kThreads / 32) * iters * T * width * 4 / 128;
+    NvmlClock& card = nvml_clock();
     for (int i = 0; i <= kRepeats; ++i) {
+      if (i == 1) card.start();
       CK(cudaMemset(lines, 0, floats * 4));
       reduce<V2, T><<<S, kThreads>>>(iters, own, lines, d.spans);
       CK(cudaDeviceSynchronize());
       CK(cudaGetLastError());
-      if (i) c.runs.push_back(1.0 / rate_of(d, S, units).first);
+      if (i) {
+        const auto [rate, clock] = rate_of(d, S, units);
+        c.runs.push_back(1.0 / rate);
+        c.run_clocks.push_back(clock);
+      }
     }
+    c.nvml_mhz = card.stop();
+    c.sms = S;
     //: each float of a line is the number of reductions that landed on its line
     std::vector<uint32_t> landed(count, 0);
     for (int b = 0; b < S; ++b)

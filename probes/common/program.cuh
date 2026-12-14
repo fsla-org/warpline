@@ -1,11 +1,13 @@
 // probes/common/program.cuh -- THE PROBE PROGRAM an architecture's descriptor is (docs/specs/floor/floor.md#the-probes): `run<D>` checks
 // the descriptor `D` answers every fact of the list (`unanswered`, at compile time: `Unanswered`), then on the card measures each fact in
-// the descriptor's order by its primitives, and writes the card's table, `warpline-rates/1`: every row and cost whose check
-// is exact, and the facts the card states of itself (`facts`, each with what measured it).
+// the descriptor's order by its primitives, and writes the card's table, `warpline-observations/1` (`write_table`): every row,
+// cost and measure with its observations (its runs, their clocks, its checks' comparisons, the waits that gave up, what the
+// probe's control did), and the facts the card states of itself (`facts`, each with what measured it). It judges nothing: the
+// card's writer does (probes/record/record_card.py).
 //
-//   <arch>.bin rates.json COMMIT                 # every row and cost; one whose check fails is written invalid and the program exits 1
+//   <arch>.bin rates.json COMMIT                 # every fact; exits 0 once the table is written, whatever it observed
 //   <arch>.bin rates.json COMMIT --facts=A,B,...  # the facts named alone (a card's recording at a lock below its highest: the
-//                                                 # facts whose streams the SM clock moves, docs/specs/floor/floor.md#the-probes)
+//                                                 # facts the SM clock moves, docs/specs/floor/floor.md#the-probes)
 //
 // COMMIT is the probe's: the warpline commit this program was built from (a consumer's pin of warpline), written as the
 // table's `source` with the card's name (`{"kind": "measured", "card": ..., "probe": COMMIT}`, docs/specs/floor/floor.md#the-rates).
@@ -47,101 +49,101 @@ struct Unanswered {
   static constexpr bool none = true;
 };
 
-//: a result's runs, as a JSON list's items
+//: a list of numbers, as a JSON list's items
 inline std::string runs_text(const std::vector<double>& runs) {
   std::string out;
-  for (double x : runs) out += (out.empty() ? "" : ", ") + std::to_string(x);
+  char b[40];
+  for (double x : runs) {
+    std::snprintf(b, sizeof b, "%.9g", x);
+    out += (out.empty() ? "" : ", ") + std::string(b);
+  }
   return out;
 }
 
-//: a swept result's count taken, its plateau and its every count (`value`, the result's measure: a rate in its canonical
-//: unit, or cycles), as JSON members; a row's count with the EVIDENCE of its clock: the SM clock its taken launch ran at and
-//: its rate a cycle an SM there (`per_cycle`), what a card's recording at a second clock reconciles a scope by; none for a
-//: result that was not swept
+//: THE TABLE'S FORMAT: a probe's observations, which the card's writer judges (probes/record/record_card.py's `judged`)
+constexpr const char* kTableFormat = "warpline-observations/1";
+
+//: A RESULT'S OBSERVATIONS as JSON members (`Observed`): its checks' (each what it compared, how many, how many differed), the
+//: waits that gave up, what the probe's own control did (`stopped`, `retried`, `extended`), the resource a sweep's largest
+//: count is the limit of (`limit`), `one_count` for a result of one count by design, the sweeps measured before the last
+//: (`earlier`, a retried sweep's), and every count (`sweep`: its count, every
+//: run, the clock each run's cycle counter read (`run_clocks`, GHz), the SMs and NVML's SM clock while its launches ran
+//: (`nvml_sm_ghz`)); a result measured outside a sweep is its one count (`in_flight` 0)
 template <class R>
-std::string sweep_text(const R& r, const char* value, bool device = false) {
-  if (r.sweep.empty()) return "";
+std::string observed_text(const R& r) {
+  std::string checks;
+  for (const Checked& c : r.checks)
+    checks += (checks.empty() ? "" : ", ") + std::string("{\"what\": ") + json_text(c.what) + ", \"checked\": " +
+              std::to_string(c.checked) + ", \"wrong\": " + std::to_string(c.wrong) + "}";
+  std::vector<Point> sweep = r.sweep;
+  const bool one = r.one_count || sweep.empty();
+  if (sweep.empty()) sweep.push_back(Point{0, 0, 0, r.runs, r.sms, r.nvml_mhz, r.run_clocks});
+  const auto points_text = [](const std::vector<Point>& sweep) {
   std::string points;
-  for (const Point& p : r.sweep) {
-    char head[300], nvml[110] = "";
-    if (p.nvml_mhz > 0) std::snprintf(nvml, sizeof nvml, ", \"nvml_sm_ghz\": %.4f", p.nvml_mhz / 1000.0);
-    //: where the cycle counter undercounted, the clock written is the card's and the counter's own reading is kept beside it
-    if (p.counter_ghz > 0) std::snprintf(nvml + std::strlen(nvml), sizeof nvml - std::strlen(nvml), ", \"counter_ghz\": %.4f", p.counter_ghz);
-    if (p.clock > 0)
-      std::snprintf(head, sizeof head, "{\"in_flight\": %d, \"%s\": %.6g, \"clock_ghz\": %.4f%s, \"per_cycle\": %.6g",
-                    p.in_flight, value, p.value, p.clock, nvml, device ? p.value / (p.clock * p.sms) : p.value);
-    else
-      std::snprintf(head, sizeof head, "{\"in_flight\": %d, \"%s\": %.6g", p.in_flight, value, p.value);
-    points += (points.empty() ? "" : ",\n    ") + std::string(head) + ", \"runs\": [" + runs_text(p.runs) + "]}";
+  for (const Point& p : sweep) {
+    std::string point = "{\"in_flight\": " + std::to_string(p.in_flight) + ", \"runs\": [" + runs_text(p.runs) + "]";
+    if (!p.run_clocks.empty() && p.run_clocks.size() == p.runs.size()) point += ", \"run_clocks\": [" + runs_text(p.run_clocks) + "]";
+    if (p.sms > 0) point += ", \"sms\": " + std::to_string(p.sms);
+    if (p.nvml_mhz > 0) {
+      char b[60];
+      std::snprintf(b, sizeof b, ", \"nvml_sm_ghz\": %.4f", p.nvml_mhz / 1000.0);
+      point += b;
+    }
+    points += (points.empty() ? "" : ",\n    ") + point + "}";
   }
-  return "\n   \"in_flight\": " + std::to_string(r.in_flight) + ", \"plateau\": " + (r.plateau ? "true" : "false") +
-         (r.limit.empty() ? "" : ", \"limit\": " + json_text(r.limit)) +
-         (r.retried ? ", \"retried\": " + std::to_string(r.retried) : "") +
-         (r.extended ? ", \"extended\": " + std::to_string(r.extended) : "") + ", \"sweep\": [" + points + "],";
+  return points;
+  };
+  std::string earlier;
+  for (const std::vector<Point>& e : r.earlier) earlier += (earlier.empty() ? "[" : ", [") + points_text(e) + "]";
+  const std::string points = points_text(sweep);
+  return " \"checks\": [" + checks + "], \"waits_gave_up\": " + std::to_string(r.waits_gave_up) +
+         (r.stopped ? ", \"stopped\": true" : "") + (r.retried ? ", \"retried\": " + std::to_string(r.retried) : "") +
+         (r.extended ? ", \"extended\": " + std::to_string(r.extended) : "") +
+         (earlier.empty() ? "" : ",\n   \"earlier\": [" + earlier + "]") +
+         (r.limit.empty() ? "" : ", \"limit\": " + json_text(r.limit)) + (one ? ", \"one_count\": true" : "") +
+         ",\n   \"sweep\": [" + points + "],";
 }
 
-//: WHETHER A RESULT IS VALID, as the recording says it (`"valid"`): its exact check held and, where it was swept, its sweep
-//: reached its plateau or its resource's limit (`limit`); else `"invalid"` says which. A card's writer rejects an invalid one (docs/specs/floor/floor.md#the-probes)
-template <class R>
-std::string valid_text(const R& r) {
-  const bool plateau = r.sweep.empty() || r.plateau || !r.limit.empty();
-  if (r.ok && plateau) return " \"valid\": true,";
-  return std::string(" \"valid\": false, \"invalid\": ") +
-         json_text(r.ok ? std::string("the sweep of the work in flight reached no plateau") : "its check failed: " + r.check) + ",";
-}
-
-//: THE TABLE a run writes at `path` (`warpline-rates/2`): every row and cost, each stating whether it is valid (`valid_text`),
-//: each row's rate in its stream's canonical unit and no clock (a swept one with its sweep, the clocks it ran at its
-//: evidence), and the facts the card states of itself; 0 where every row and cost passed its check, 1 where one did not
-//: (written, invalid), 2 where no row did (a run of every fact; a SUBSET's, `--facts=`, may hold no row: a fact of costs or
-//: measures alone, or one not measurable here) or the table cannot be written. Needs no card: a test writes a table of its own
-inline int write_table(const char* path, const Device& d, const std::string& commit, const std::string& file, bool subset = false) {
-  bool all = true, any = false;
-  for (const Cost& c : d.costs) all = all && c.ok;
-  for (const Row& r : d.measures) all = all && r.ok;
-  for (const Row& r : d.rows) {
-    all = all && r.ok;
-    any = any || r.ok;
-  }
-  FILE* f = std::fopen(path, "w");
-  if (!f || !(any || subset)) {
-    std::fprintf(stderr, "rates: %s\n", f ? "no row passed its check" : "cannot write the table");
+//: THE TABLE a run writes at `path` (`kTableFormat`): every row, cost and measure with its observations (`observed_text`), and
+//: the facts the card states of itself, and the facts whose primitives all ran (`measured`, in their order: a run written after
+//: each fact, so a process that dies leaves the table of the facts before the one it died in). Written whole beside `path` and
+//: renamed over it (a death mid-write leaves the last table). 0 where it is written (whatever it observed: the writer judges),
+//: 2 where it cannot be. Needs no card: a test writes a table of its own
+inline int write_table(const char* path, const Device& d, const std::string& commit, const std::string& file,
+                       const std::vector<std::string>& measured = {}) {
+  const std::string part = std::string(path) + ".part";
+  FILE* f = std::fopen(part.c_str(), "w");
+  if (!f) {
+    std::fprintf(stderr, "rates: cannot write the table %s\n", path);
     return 2;
   }
-  std::fprintf(f, "{\"format\": \"warpline-rates/2\", \"device\": %s, \"sms\": %d,\n \"source\": {\"kind\": \"measured\", \"card\": %s, \"probe\": %s},\n \"about\": %s,\n \"rows\": [",
-               json_text(d.name).c_str(), d.sms, json_text(d.name).c_str(), json_text(commit).c_str(),
-               json_text(file + ": a row's rate is in its stream's canonical unit (an SM's own a cycle an SM, the device's a "
-                                "nanosecond, its SMs at once; no clock), the best of its sweep of the work in flight "
-                                "(in_flight, the count taken; sweep, every count's, each with the SM clock its taken launch "
-                                "ran at and its rate a cycle an SM there, per_cycle), each count the best of " +
+  std::fprintf(f, "{\"format\": \"%s\", \"device\": %s, \"sms\": %d,\n \"source\": {\"kind\": \"measured\", \"card\": %s, \"probe\": %s},\n \"about\": %s,\n \"rows\": [",
+               kTableFormat, json_text(d.name).c_str(), d.sms, json_text(d.name).c_str(), json_text(commit).c_str(),
+               json_text(file + ": each result's observations: every run of every count of the work in flight it was "
+                                "measured at (each run a rate in its stream's canonical unit at the cycle counter's own clock, "
+                                "an SM's own a cycle an SM, the device's a nanosecond, its SMs at once; a cost's cycles), the "
+                                "clock each run's counter read, NVML's SM clock while the count's launches ran, " +
                          std::to_string(kRepeats) +
-                         " launches after a warm-up, a CTA an SM; plateau, the best count below the sweep's largest or "
-                         "the largest's worst run within " + std::to_string(static_cast<int>(kPlateau * 100)) +
-                         "% of the best run of any smaller count (an SM's own sweep whose counts' clocks differ by a throttle, in the rate a cycle too); a cost the least of " + std::to_string(kRepeats) +
-                         " measurements after a warm-up (a cost of a rate swept as a row, its least count taken)").c_str());
+                         " launches a count after a warm-up, a CTA an SM; its checks' comparisons against the host; the "
+                         "waits that gave up; what the probe's own control did. The card's writer judges them").c_str());
   bool first = true;
   for (const Row& r : d.rows) {
-    std::fprintf(f, "%s\n  {\"stream\": \"%s\"%s,%s \"rate\": %.6g, \"sms\": %d, \"runs\": [%s],%s\n   \"probe\": %s, \"check\": %s}",
-                 first ? "" : ",", r.stream.c_str(), r.extra.c_str(), valid_text(r).c_str(), r.rate, r.sms, runs_text(r.runs).c_str(),
-                 sweep_text(r, "rate", device_scope(r.stream)).c_str(), json_text(r.probe).c_str(),
-                 json_text(r.check).c_str());
+    std::fprintf(f, "%s\n  {\"stream\": \"%s\"%s, \"sms\": %d,%s\n   \"probe\": %s}", first ? "" : ",", r.stream.c_str(),
+                 r.extra.c_str(), r.sms, observed_text(r).c_str(), json_text(r.probe).c_str());
     first = false;
   }
   std::fprintf(f, "]");
   first = true;
   for (const Cost& c : d.costs) {
-    std::fprintf(f, "%s\n  {\"cost\": \"%s\"%s,%s \"cycles\": %.6g, \"runs\": [%s],%s\n   \"probe\": %s, \"check\": %s}",
-                 first ? ",\n \"costs\": [" : ",", c.name.c_str(), c.extra.c_str(), valid_text(c).c_str(), c.cycles, runs_text(c.runs).c_str(),
-                 sweep_text(c, "cycles").c_str(), json_text(c.probe).c_str(), json_text(c.check).c_str());
+    std::fprintf(f, "%s\n  {\"cost\": \"%s\"%s,%s\n   \"probe\": %s}", first ? ",\n \"costs\": [" : ",", c.name.c_str(),
+                 c.extra.c_str(), observed_text(c).c_str(), json_text(c.probe).c_str());
     first = false;
   }
   std::fprintf(f, "%s", first ? "" : "]");
   first = true;
   for (const Row& r : d.measures) {
-    std::fprintf(f, "%s\n  {\"measure\": \"%s\"%s,%s \"rate\": %.6g, \"sms\": %d, \"runs\": [%s],%s\n   \"probe\": %s, \"check\": %s}",
-                 first ? ",\n \"measures\": [" : ",", r.stream.c_str(), r.extra.c_str(), valid_text(r).c_str(), r.rate, r.sms,
-                 runs_text(r.runs).c_str(), sweep_text(r, "rate", device_scope(r.stream)).c_str(), json_text(r.probe).c_str(),
-                 json_text(r.check).c_str());
+    std::fprintf(f, "%s\n  {\"measure\": \"%s\"%s, \"sms\": %d,%s\n   \"probe\": %s}", first ? ",\n \"measures\": [" : ",",
+                 r.stream.c_str(), r.extra.c_str(), r.sms, observed_text(r).c_str(), json_text(r.probe).c_str());
     first = false;
   }
   std::fprintf(f, "%s", first ? "" : "]");
@@ -151,10 +153,16 @@ inline int write_table(const char* path, const Device& d, const std::string& com
                  json_text(x.name).c_str(), x.value, json_text(x.measured_by).c_str());
     first = false;
   }
-  std::fprintf(f, "%s}\n", first ? "" : "}");
-  std::fclose(f);
+  std::fprintf(f, "%s", first ? "" : "}");
+  std::string done;
+  for (const std::string& m : measured) done += (done.empty() ? "" : ", ") + json_text(m);
+  std::fprintf(f, ",\n \"measured\": [%s]}\n", done.c_str());
+  if (std::fclose(f) != 0 || std::rename(part.c_str(), path) != 0) {
+    std::fprintf(stderr, "rates: cannot write the table %s\n", path);
+    return 2;
+  }
   std::printf("wrote %s: %zu rows, %zu costs, %zu measures, %zu facts\n", path, d.rows.size(), d.costs.size(), d.measures.size(), d.facts.size());
-  return all ? 0 : 1;
+  return 0;
 }
 
 template <const auto& D>
@@ -200,15 +208,19 @@ int run(int argc, char** argv, Program program) {
         for (int i = 0; i < a.count; ++i) a.by[i].run(d, a.fact, a.by[i]);
     return 0;
   }
+  //: the table written after each fact (`measured`, the facts done): a process that dies leaves the facts before it
+  std::vector<std::string> measured;
   for (const Answer& a : D) {
     if (!chosen(a.fact)) continue;
     if (!a.count)
       std::printf("not measurable here: %.*s: %.*s\n", static_cast<int>(a.fact.size()), a.fact.data(),
                   static_cast<int>(a.why.size()), a.why.data());
+    std::fprintf(stderr, "fact %.*s\n", static_cast<int>(a.fact.size()), a.fact.data());
     for (int i = 0; i < a.count; ++i) a.by[i].run(d, a.fact, a.by[i]);
+    measured.emplace_back(a.fact);
+    if (const int status = write_table(argv[1], d, commit, file, measured)) return status;
   }
-
-  return write_table(argv[1], d, commit, file, !only.empty());
+  return write_table(argv[1], d, commit, file, measured);
 }
 
 }  // namespace probes

@@ -4,7 +4,10 @@
 // 16-byte `cp.async` a lane (its issue, pipelined two batches deep) and its landed arrive (a copy, its
 // `cp.async.mbarrier.arrive.noinc` and the wait for it: a round trip); MANY SMALL BULK COPIES (sm_90's `cp.async.bulk`, 128
 // bytes a lane, each warp's batch counted on its mbarrier's transaction bytes). Each a `handoff` measure: the operations a cycle
-// an SM, `batch` of them a warp a trip, back to back.
+// an SM, `batch` of them a warp a trip, back to back. A copy's wait is bounded (`bounded_test`, `bounded_wait`: a copy that never
+// lands ends its warp's loop, its trips short in the check, and the waits that gave up recorded). The copies' rates are the
+// L2's in SM cycles, so they move with the SM clock: the `handoff` fact is measured at every lock of a card's recording, and
+// the card's writer keeps the copies' points at every clock (the schema's `clocked` ops) and the rest the highest lock's.
 #pragma once
 #include <string_view>
 
@@ -123,12 +126,8 @@ __global__ void __launch_bounds__(kThreads, 1) handoff_loop(int iters, uint32_t 
                          data + 16u * lane),
                      "l"(src + at), "r"(bar)
                      : "memory");
-        uint32_t ok = 0;
-        while (!ok)
-          asm volatile("{\n\t.reg .pred p;\n\tmbarrier.test_wait.parity.shared.b64 p, [%1], %2;\n\tselp.u32 %0, 1, 0, p;\n\t}"
-                       : "=r"(ok)
-                       : "r"(bar), "r"(static_cast<uint32_t>(it & 1))
-                       : "memory");
+        //: the wait spun on test_wait, bounded (`bounded_test`): a copy that never lands ends the loop, its trips short
+        if (!bounded_test(bar, static_cast<uint32_t>(it & 1))) break;
         ++seen;
       } else if constexpr (OP == kBulk) {
 #if __CUDA_ARCH__ >= 900
@@ -144,12 +143,8 @@ __global__ void __launch_bounds__(kThreads, 1) handoff_loop(int iters, uint32_t 
                        "l"(src + at), "r"(bar)
                        : "memory");
         }
-        uint32_t ok = 0;
-        while (!ok)
-          asm volatile("{\n\t.reg .pred p;\n\tmbarrier.try_wait.parity.shared::cta.b64 p, [%1], %2;\n\tselp.u32 %0, 1, 0, p;\n\t}"
-                       : "=r"(ok)
-                       : "r"(bar), "r"(static_cast<uint32_t>(it & 1))
-                       : "memory");
+        //: the wait spun on try_wait, bounded (`bounded_wait`): bytes that never complete end the loop, its trips short
+        if (!bounded_wait(bar, static_cast<uint32_t>(it & 1))) break;
         ++seen;
 #endif
       }

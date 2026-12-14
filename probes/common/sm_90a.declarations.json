@@ -51,6 +51,6 @@
    "reason": "BATCH 128: 4 bulk copies a lane a trip, each the assembler's loop over the warp's lanes (one UBLKCP a lane, its operands moved to the uniform registers)"},
   {"kernel": "^void probes::handoff_loop<\\(int\\)6, \\(int\\)256>\\(", "check": "bound", "figure": "kernel/forms/UBLKCP\\.S\\.G", "exactly": 8,
    "reason": "BATCH 256: 8 bulk copies a lane a trip, each the assembler's loop over the warp's lanes (one UBLKCP a lane, its operands moved to the uniform registers)"},
-  {"kernel": "^void probes::handoff_loop<\\(int\\)6, \\(int\\)[0-9]+>\\(", "rule": "loop_convergence", "allow": 5,
-   "reason": "a lane's bulk copy is the assembler's loop over the warp's lanes (ELECT, its operands moved to the uniform registers), guarded inside each trip: what many small copies a thread each cost"}
+  {"kernel": "^void probes::handoff_loop<\\(int\\)6, \\(int\\)[0-9]+>\\(", "rule": "loop_convergence", "allow": 7,
+   "reason": "a lane's bulk copy is the assembler's loop over the warp's lanes (ELECT, its operands moved to the uniform registers), guarded inside each trip: what many small copies a thread each cost; and the bounded wait on the trip's bytes (core.cuh's `bounded_wait`): its loop of tries, and the trip loop's exit where it gives up"}
 ]}

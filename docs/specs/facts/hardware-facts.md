@@ -160,17 +160,26 @@ model of a kernel prices its parts with and the floor reads as kinds of work (`r
 
     "costs": [{"cost": "shared.port", "op": "cp.async.cg", "cycles": 0.29}]
 
+A cost or a measure THE SM CLOCK MOVES (its schema entry's `situated_by` names `clock`: `global.reduce`, `hbm.scatter`,
+`l2.atomic`, `bulk.rows`, and `handoff` at the ops its `clocked_where` names, the L2's copies) is recorded at every lock, and a
+card states it as its POINTS in place of its one value, each the SM clock its taken launch ran at and its value there
+(`Cost.points`, `Measure.points`, in the order of their clocks; `Cost.cycles` the least, `Measure.rate` the most); a cost's
+row (`Cost.row`) is a point a clock, priced at the clock the floor is asked at as any row of points. A card written from
+recordings that kept no clock of it (the H100's) states its one value:
+
+    "costs": [{"cost": "global.reduce", "op": "red.global.add.f32", "rows": "own", "points": [{"clock_ghz": 0.9, "cycles": 6.1}, {"clock_ghz": 1.95, "cycles": 12.4}]}]
+
 A table also holds MEASURES (`"measures"`, the schema's `measures`): facts a floor does not price (yet), each one rate in a placement, keyed as the schema says, on the `sms` it was measured on, in its unit; a card keeps a measure's key, its `sms`, its `rate` and the optional values the schema allows beside it. They are what a decision between designs reads (a measure that decides one is priced by a stream or cost of its own once it is a ruled form); `Rates.measure(name, *key, sms=)` reads one.
 
 | measure | key | the rate |
 | --- | --- | --- |
-| `hbm.scatter` | `read_bytes` (16, 32, 64), `grain` (the L2 fetch granularity, 32, 64, 128) | the read bytes a nanosecond of independent reads at random addresses of a footprint far past the L2, every SM at once; `dram_bytes_per_read`, where the profiler's DRAM counter was read, the DRAM bytes a read moved |
+| `hbm.scatter` | `read_bytes` (16, 32, 64), `grain` (the L2 fetch granularity, 32, 64, 128) | the read bytes a nanosecond of independent reads at random addresses of a footprint of 20 L2s at least, new each launch, every SM at once; `dram_bytes_per_read`, where the profiler's DRAM counter was read, the DRAM bytes a read moved |
 | `l2.atomic` | `op` (`atom.global.add.u32`, `red.global.add.u32`), `lanes` (1, 32), `counters` | the atomic operations (a lane's) a nanosecond of the `sms` SMs contending, over `counters` counters in lines of their own |
 | `issue.kind` | `op` (a SASS opcode: `IADD3`, `LOP3`, `SHF`, `IMAD`, `IMAD.WIDE`, `ISETP+SEL`, `POPC`, `FLO`, `BREV`, `SHFL`, `VOTE`, `REDUX`, `LDS`, `STS`, `IMAD+LOP3`) | one kind alone, 16 warps a CTA an SM: every warp instruction of its loop a cycle an SM (a class's `issue.<class>` row is its fastest kind's) |
 | `issue.placed` | `op`, `warps`, `subcores`, `chains` | a kind on `warps` warps of a CTA on `subcores` sub-cores, `chains` independent chains a thread: its steps a cycle an SM (at one warp and one chain, 1 / rate is its dependent latency in cycles) |
 | `issue.beside` | `beside`, `subcore` (`same`, `other`), `age` (`oldest`, `youngest`) | one warp's LOP3 a cycle beside `beside` busy warps, on its sub-core or the others, it the oldest or youngest of its sub-core's |
 | `branch.taken` | `form` (`none`, `uniform`, `bssy`), `every`, `warps` | every instruction a loop of LOP3 runs a cycle an SM with a taken branch every `every` steps |
-| `tmem.access` | `op` (`tcgen05.st`, `tcgen05.ld`), `shape` (`32x32b`), `columns`, `warps` | tensor memory's stores or loads alone, `columns` 32-bit columns a lane an instruction, on `warps` warps: the bytes a cycle an SM |
+| `tmem.access` | `op` (`tcgen05.st`, `tcgen05.ld`), `shape` (`32x32b`), `columns`, `warps` | tensor memory's stores (8 a warp in flight, one wait) or loads (one at a time a warp, each address reading the sum of the one before: a dependent round trip, a latency's rate) alone, `columns` 32-bit columns a lane an instruction, on `warps` warps: the bytes a cycle an SM |
 | `bulk.rows` | `op` (`gather4`, `scatter4`), `row_bytes` | the copy engine's four-row copies of a 2D tensor (`tile::gather4` into shared memory, `tile::scatter4` out of it), every SM issuing them: the rows' bytes a nanosecond |
 | `handoff` | `op`, `warps`, `batch` | a hand-off kind's operations a cycle an SM (`mbarrier.arrive`, `mbarrier.test_wait`, `mbarrier.try_wait`, `fence.acq_rel.cta`, `cp.async.cg.16`, `cp.async.landed`, `cp.async.bulk.128`), `batch` a warp a trip |
 
@@ -180,16 +189,17 @@ Every row and cost of a table is its probe run's (or, for a `spec` table, the sh
 program measured. THE CARD RECORDS FACTS ONLY: a row is its stream and key, its `sms` and its `rate` (a fact whose points
 are one rate) or its `points`; a cost its name, key and `cycles`; and one provenance line, the table's `source` (the probe's
 commit) and `about`. How a fact was measured stays in the probe and its recordings (`rates.json`, [the probes](../floor/floor.md#the-probes)):
-each row's `runs`, its `sweep` of the work in flight, the count taken, `plateau`, the lock asked, the probe's words and
-its check, and whether it is `valid` (its exact check held, its sweep reached a plateau; the card's writer refuses each
-invalid output, naming it, and writes the card from the rest). A reader of the rates reads none of them, and a hand-written table need not state them:
+each row's `runs`, its `sweep` of the work in flight, the lock asked, the probe's words and its checks' comparisons; the
+card's writer judges them (the count taken, `plateau`, whether it is `valid`: every check held, no wait gave up, its sweep
+reached a plateau) and refuses each invalid output, naming it, and writes the card from the rest. A reader of the rates reads none of them, and a hand-written table need not state them:
 
     {"stream": "tensor", "shape": "m64n8k16", "dtype": "bf16.f32", "sms": 132, "points": [
       {"warpgroups": 4, "chain": false, "clock_ghz": 1.02, "rate": 0.66}, {"warpgroups": 4, "chain": false, "clock_ghz": 1.87, "rate": 0.665}, ...,
       {"warpgroups": 1, "chain": true, "rate": 0.2222}]}
     {"stream": "hbm.read", "sms": 132, "rate": 3228.0}
 
-The probe's own table carries, beside its rows and costs, the facts the card states of itself (`"facts"`: a name to
+The probe's own table (`warpline-observations/1`, its observations, which the card's writer judges into this form) carries,
+beside its rows and costs, the facts the card states of itself (`"facts"`: a name to
 `{"value", "measured_by"}`), which the recording writes into the card's facts and not into its `rates`.
 
 ### Reading them
