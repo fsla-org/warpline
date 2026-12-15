@@ -40,16 +40,19 @@ PROFILER = [
 #: sources alone, which an instrument's `data` lays out and no more)
 SESSION_INPUTS = [Label("//bazel:session_files")]
 
-def _warpline_session_impl(name, visibility, identity, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
+def _warpline_session_impl(name, visibility, arch, identity, place, entry, venv, needs, reps, plain, stamps, profile, library, toolkit, sources, launch, flush, warmup, clock_mhz, timeout_s, affinity, cell, ncu, rates, unit, data, tags):
     if not stamps and not profile:
         fail("%s: a session takes an instrument (`stamps`, `profile`)" % name)
     if (library != None and not profile) or (sources and library == None) or ((library == None) != (toolkit == None)):
         fail("%s: `library` groups a profile's samples into the kernel's regions: it is given with `profile` and `toolkit`, " % name +
              "and `sources` with it")
+    if (library != None) != bool(arch):
+        fail("%s: `arch` is the architecture of the library's image the line listing reads, and `library` the library it lists: " % name +
+             "a session that gives one gives the other (a session names its architecture, never a default)")
     lines = None
     if library != None:
         lines = ":%s.listing" % name
-        warpline_listing(name = name + ".listing", library = library, toolkit = toolkit, tags = tags)
+        warpline_listing(name = name + ".listing", arch = arch, library = library, toolkit = toolkit, tags = tags)
     ncu = PROFILER if not ncu else ncu
     if (rates != None and not profile) or (unit and rates == None):
         fail("%s: `rates` prices the run's floor from its profile: it is given with `profile`, and `unit` with it" % name)
@@ -97,6 +100,7 @@ def _warpline_session_impl(name, visibility, identity, place, entry, venv, needs
 warpline_session = macro(
     implementation = _warpline_session_impl,
     attrs = {
+        "arch": attr.string(configurable = False, doc = "the architecture (`sm_100a`) of the image of `library` the line listing reads: given with `library`, the build's own and no default"),
         "identity": attr.string(mandatory = True, configurable = False, doc = "the caller's own name for what its sessions are of: one for every build an overlap composes, never read as a kernel's name"),
         "place": attr.string(configurable = False, doc = "the kernel the run is of, where its profile holds several (held to what ran); default: what ran"),
         "entry": attr.label(mandatory = True, configurable = False, doc = "an fsla-devtools timing entry"),

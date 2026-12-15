@@ -64,7 +64,7 @@ warpline_listing = rule(
                                                                            "where it builds several files) or program"),
         "toolkit": attr.label(mandatory = True, allow_files = True, cfg = "exec",
                               doc = "the workspace's CUDA toolkit's files, whose `bin/` holds `cuobjdump` and `nvdisasm`"),
-        "arch": attr.string(default = "sm_90a", doc = "the architecture whose cubins the line listing lists"),
+        "arch": attr.string(mandatory = True, doc = "the architecture whose cubins the line listing lists (`sm_100a`): the library's own, never a default"),
     },
     doc = "A library's line listing (`<name>.lines`, `nvdisasm -gi -c` of its cubins of `arch`), its SASS (`<name>.sass`, " +
           "the output group `sass`) and its encoded line listing (`<name>.encoded.lines`, the output group `encoded`).",

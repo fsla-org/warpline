@@ -208,7 +208,7 @@ binds its worker to load from inside its bundle (`binds`), at its path under the
 the file the worker imports and runs the kernel from. An entry that binds none or several is refused. It is routed by its own needs
 (`gpu_counters` only where it profiles, the clock lock where it states `clock_mhz`; `affinity` the key that keeps an overlap's
 sessions on one box), cached on its own inputs, and its kept directory (`<name>.dir`) is the session's. A profiled session given
-the built LIBRARY its entry runs (`library`, with the workspace's `toolkit`) groups its samples into the kernel's regions (the
+the built LIBRARY its entry runs (`library`, with the workspace's `toolkit` and `arch`, the image of the library to read: its own, no default) groups its samples into the kernel's regions (the
 `@region` markers of its `sources`) by the library's line listing, which it makes itself (`<name>.listing`: `warpline_listing`,
 `bazel/private/listing.bzl`, below). A profiled session given its card's facts file (`rates`, a label of any repository: a
 shipped card's `@warpline//warpline/facts/cards:h100-80gb-hbm3.json`, a workspace's own file) and its unit (`unit =
@@ -249,11 +249,11 @@ compiled them at (a sandbox's, a remote executor's). Each is read under `--sourc
 the longest trailing part of its path that is a file there. A file that is not there -- a toolkit's own header -- marks nothing
 and is said; no file with a marker is refused, naming the marker.
 
-THE LISTING IN THE BUILD GRAPH is `defs.bzl`'s `warpline_listing(name, library, toolkit, arch = "sm_90a")`: a build action over a
+THE LISTING IN THE BUILD GRAPH is `defs.bzl`'s `warpline_listing(name, library, toolkit, arch)`: a build action over a
 built library, its default output `<name>.lines` (every cubin of `arch` the library embeds, extracted by `cuobjdump -xelf all` and
 listed by `nvdisasm -gi -c`, concatenated in the cubins' name order, under a first line naming the library's build and name,
 `// warpline-listing: sha256 <hex> <name>`, `warpline.manifest.LISTING_MARK`) and its output group `sass` `<name>.sass` (`cuobjdump -sass` of
-the library, a SASS diff's text), on the workspace's toolkit (`toolkit`: its files, whose `bin/` holds `cuobjdump` and
+the library, a SASS diff's text), of the architecture `arch` (mandatory: the library's own, such as `sm_100a`; a listing that names none is refused), on the workspace's toolkit (`toolkit`: its files, whose `bin/` holds `cuobjdump` and
 `nvdisasm`). A workspace lists its library by it and never by a tool of its own.
 
 THE LISTING `--lines` is `nvdisasm --print-line-info` of the binary's cubin, built with `--generate-line-info` (`nvcc -lineinfo`):

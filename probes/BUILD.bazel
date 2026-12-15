@@ -140,6 +140,7 @@ warpline_check(
 #: group `sass`), on the pinned toolkit; `//tests:test_listing` reads them
 warpline_listing(
     name = "sm90a_listing",
+    arch = "sm_90a",
     library = ":sm90a",
     toolkit = "@cuda_tools//:toolkit",
     visibility = ["//:__subpackages__"],
