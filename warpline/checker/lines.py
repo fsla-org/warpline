@@ -30,7 +30,7 @@ are left out.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -190,6 +190,13 @@ def _function_named(listing: str, place: str | None, kernel: str | None,
     return found[0], known[found[0]]
 
 
+def placed_body(body: Sequence[readers.SassLine], table: dict[int, tuple[tuple[str, int], ...]],
+                marked: dict[str, tuple[regions_mod.Span, ...]]) -> list[tuple[readers.SassLine, tuple[tuple[str, int], ...], str]]:
+    """Each instruction of a listed function's body with its inline chain (`readers.inline_frames`) and its region (`regions.placing`),
+    in the listing's order."""
+    return [(ins, table.get(ins.address, ()), regions_mod.placing(table.get(ins.address, ()), marked)[0]) for ins in body]
+
+
 def sass_view(listing: str, root: Path, place: str | None, kernel: str | None, region: str | None, frames: bool,
               demangle: Callable[[list[str]], dict[str, str]]) -> tuple[str, list[str]]:
     """ONE KERNEL'S INSTRUCTIONS, FROM ITS LISTING ALONE (`_function_named`), in address order grouped by region (the module's
@@ -211,9 +218,8 @@ def sass_view(listing: str, root: Path, place: str | None, kernel: str | None, r
     body = model.without_padding(function.instructions, function.labels)
     cold = model.cold_addresses(body, function.labels)
     by: dict[str, list[tuple[readers.SassLine, tuple[tuple[str, int], ...]]]] = {n: [] for n in names}
-    for ins in body:
-        chain = table.get(ins.address, ())
-        by[regions_mod.placing(chain, marked)[0]].append((ins, chain))
+    for ins, chain, where in placed_body(body, table, marked):
+        by[where].append((ins, chain))
     out = [f"// {demangled}: {len(body)} instructions, {len(cold)} cold"]
     for n in [region] if region is not None else [n for n in names if by[n]]:
         mine = by[n]

@@ -34,6 +34,7 @@ then its exports and the profiler's version) and the rule names a declaration ma
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import sys
 import subprocess
@@ -43,7 +44,7 @@ from .. import checkers, command, declare, facts, pricing
 from .. import cli as common
 from .. import manifest as formats
 from ..run import Collected, Started, Takes
-from . import census, held, lines, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, usage
+from . import census, held, lines, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, sass_diff, usage
 from .rules import profile_registry, registry
 
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, notices.LedgerError, formats.ManifestError, formats.InputError,
@@ -217,6 +218,29 @@ def lines_binary(a) -> int:
     except _USER_ERRORS as e:
         print(f"warpline: {e}", file=sys.stderr)
         return 2
+    return 0
+
+
+def _names_if_possible(toolkit: str | None):
+    """`_demangle`, or the mangled names where no demangler is found (said once on the standard error)."""
+    def known(names: list[str]) -> dict[str, str]:
+        try:
+            return _demangle(names, toolkit)
+        except (runner.ToolError, OSError, subprocess.CalledProcessError) as e:
+            print(f"warpline: note: no demangler ({e}): names stay mangled", file=sys.stderr)
+            return {n: n for n in names}
+    return known
+
+
+def sass_diff_binary(a) -> int:
+    """`sass-diff`: two listings' normalized difference (`sass_diff.diff`), as text or JSON."""
+    try:
+        result = sass_diff.diff(Path(a.old).read_text(), Path(a.new).read_text(), Path(a.source_root or "."),
+                                _names_if_possible(a.toolkit), a.function, a.region, a.context, a.encoding)
+    except (*_USER_ERRORS, OSError) as e:
+        print(f"warpline: {e}", file=sys.stderr)
+        return 2
+    sys.stdout.write(json.dumps(result, indent=1) + "\n" if a.json else sass_diff.report(result, a.max_lines))
     return 0
 
 
@@ -444,6 +468,22 @@ def register(sub) -> None:
     ln.add_argument("--toolkit", metavar="DIR", help="with no profile, the CUDA toolkit whose `cu++filt` demangles the listing's "
                                                      "functions (default: CUDA_HOME, else PATH)")
     ln.set_defaults(fn=lines_binary)
+    sd = sub.add_parser("sass-diff", help="the normalized difference of two listings of a kernel (registers and labels renamed by first "
+                                          "use, addresses dropped): opcode deltas, totals and a bounded diff, a region at a time")
+    sd.add_argument("old", metavar="OLD", help="the old listing (`nvdisasm`'s, `warpline_listing`'s output; a copy kept from before)")
+    sd.add_argument("new", metavar="NEW", help="the new listing")
+    sd.add_argument("--function", metavar="REGEX", help="only the functions whose mangled or demangled name matches")
+    sd.add_argument("--region", metavar="NAME", help="only this region of each function (a `@region` marker's name, or `other`)")
+    sd.add_argument("--source-root", metavar="DIR", help="where the sources the listings name are read for their `@region` markers "
+                                                         "(default: here; the same sources for both listings)")
+    sd.add_argument("--context", metavar="N", type=int, default=3, help="the lines of the diff around a change (default 3)")
+    sd.add_argument("--max-lines", metavar="N", type=int, default=60, help="the diff lines printed a function (default 60)")
+    sd.add_argument("--encoding", action="store_true", help="also report the instructions whose text is the same and whose encoding "
+                    "words differ: the scheduling control bits (stall, yield, scoreboard barriers, wait mask, reuse)")
+    sd.add_argument("--json", action="store_true", help="the difference as JSON")
+    sd.add_argument("--toolkit", metavar="DIR", help="the CUDA toolkit whose `cu++filt` demangles the functions (default: CUDA_HOME, "
+                                                     "else PATH; none found: names stay mangled)")
+    sd.set_defaults(fn=sass_diff_binary)
     mg = sub.add_parser("merge-manifests", help="the static manifests of a program's units, each read alone (`manifest`), written as one")
     mg.add_argument("manifest_file", nargs="+", help="a static manifest")
     mg.add_argument("-o", "--out", metavar="FILE", required=True, help="write the merged manifest here")

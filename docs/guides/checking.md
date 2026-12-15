@@ -137,6 +137,8 @@ lines as `<name>.sass.txt`, from a line listing alone (`warpline lines` with no 
     warpline_sass(name = "arm_sass", listing = ":lib.listing", kernel = "my_kernel<4>", region = "fold", sources = ["kernel.cu"],
                   toolkit = "@cuda//:toolkit")
 
+`python -m warpline sass-diff OLD NEW` (`bazel run @warpline//:sass_diff`) prints the normalized difference of two such listings, the opcode deltas and totals before the diff ([commands](commands.md#the-checkers-sass-diff)).
+
 `warpline_check(name, binary, declarations)` is the same check as two BUILD actions, the manifest and then the comparison, with the
 manifest a side output (`manifest` output group); a refusal fails the build ([the manifest](../specs/checker/manifest.md#as-build-actions)).
 `warpline_check_actions(ctx, name, binary, declarations, ...)` makes the same two actions inside a rule of the project's own (the

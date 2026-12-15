@@ -111,6 +111,13 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+#: `bazel run @warpline//:sass_diff -- OLD NEW [options]`: the normalized difference of two listings, the checker's `sass-diff` verb alone
+alias(
+    name = "sass_diff",
+    actual = "//warpline/checker:sass_diff",
+    visibility = ["//visibility:public"],
+)
+
 #: THE HEADERS (`include/warpline/`): the pricing primitive and the device-side composers, the in-kernel half's headers, the host header,
 #: the run layer's, and every one as files for a compile of the pinned toolkit
 alias(

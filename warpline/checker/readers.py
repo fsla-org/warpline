@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 class ReaderError(ValueError):
@@ -33,11 +33,13 @@ class ReaderError(ValueError):
 
 @dataclass(frozen=True)
 class SassLine:
-    """One instruction: its address, predicate (`@!P0`, or empty), opcode with its modifiers, and operands text."""
+    """One instruction: its address, predicate (`@!P0`, or empty), opcode with its modifiers, and operands text; with
+    `listed_sass`, its two encoding words (low, high) where the listing prints them (`nvdisasm` does, a line each)."""
     address: int
     predicate: str
     opcode: str
     operands: str
+    encoding: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -68,6 +70,8 @@ class Usage:
 INSTRUCTION = re.compile(r"^\s*/\*([0-9a-f]{4,})\*/\s+(@!?U?P\w+\s+)?([A-Z][A-Za-z0-9_.$]*)\s*(.*?)\s*;")
 #: the line of an encoding word, which follows an instruction in `cuobjdump -sass`
 ENCODING = re.compile(r"^\s*/\*\s*0x[0-9a-f]+\s*\*/\s*$")
+#: the low encoding word `nvdisasm` prints after an instruction's `;`, its high word on the next line
+_LOW_WORD = re.compile(r";\s*/\*\s*(0x[0-9a-f]+)\s*\*/\s*$")
 #: `cuobjdump -sass`'s headers: a function, and the architecture of the functions after it
 FUNCTION = re.compile(r"^\s*Function\s*:\s*(\S+)")
 ARCH = re.compile(r"^\s*arch\s*=\s*(sm_\d+[a-z]?)\s*$")
@@ -286,7 +290,7 @@ def listed_sass(text: str) -> dict[str, Listed]:
     def close() -> None:
         if name is None:
             return
-        now = Listed(tuple(current), labels)
+        now = Listed(tuple(replace(i, encoding=None) if i.encoding and i.encoding[1] < 0 else i for i in current), labels)
         if name in found and found[name] != now:
             raise ReaderError(f"function {name} is listed twice with different instructions (one build's listing)")
         found[name] = now
@@ -301,9 +305,13 @@ def listed_sass(text: str) -> dict[str, Listed]:
         elif name is not None and (m := _LABEL_LINE.match(line)):
             pending.append(m.group(1))
         elif name is not None and (m := INSTRUCTION.match(line)):
-            current.append(SassLine(int(m.group(1), 16), (m.group(2) or "").strip(), m.group(3), m.group(4)))
+            low = _LOW_WORD.search(line)
+            current.append(SassLine(int(m.group(1), 16), (m.group(2) or "").strip(), m.group(3), m.group(4),
+                                    (int(low.group(1), 16), -1) if low else None))
             labels.update({label: current[-1].address for label in pending})
             pending = []
+        elif name is not None and current and current[-1].encoding and current[-1].encoding[1] < 0 and ENCODING.match(line):
+            current[-1] = replace(current[-1], encoding=(current[-1].encoding[0], int(line.strip()[2:-2], 16)))
     close()
     return found
 

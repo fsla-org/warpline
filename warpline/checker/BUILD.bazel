@@ -44,6 +44,7 @@ py_library(
         "cli.py",
         "lines.py",
         "runner.py",
+        "sass_diff.py",
         "usage.py",
     ],
     visibility = ["//:__subpackages__"],
@@ -61,6 +62,15 @@ py_binary(
     name = "checker_cli",
     srcs = ["__main__.py"],
     main = "__main__.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":checker"],
+)
+
+#: `bazel run @warpline//:sass_diff -- OLD NEW [options]`: the normalized difference of two listings (`sass_diff.py`), the `sass-diff` verb alone
+py_binary(
+    name = "sass_diff",
+    srcs = ["sass_diff_main.py"],
+    main = "sass_diff_main.py",
     visibility = ["//:__subpackages__"],
     deps = [":checker"],
 )

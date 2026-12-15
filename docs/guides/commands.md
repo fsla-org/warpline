@@ -115,6 +115,21 @@ a line for the counter check unless `--all`. `--json` is unchanged.
 kernel's fields, one `path = value` a line, each loop's source line as a note above it: the names a `bound`, a `hash` or the coverage check of the declarations may use
 ([the manifest](../specs/checker/manifest.md)). Plain text, stable order.
 
+## The checker's `sass-diff`
+
+`python -m warpline sass-diff OLD NEW [--function REGEX] [--region NAME] [--source-root DIR] [--context N] [--max-lines N] [--encoding]
+[--json] [--toolkit DIR]` (and `bazel run @warpline//:sass_diff -- OLD NEW ...`, which reads the two files outside the graph and
+stores nothing) prints the NORMALIZED DIFFERENCE of two `nvdisasm` listings: what a change did to a kernel's SASS, without rereading
+either. Both sides are normalized a function at a time (addresses dropped, registers renamed by the order of their first use in the
+function, labels by the order of their first mention; constant-bank offsets and immediates kept), so a renumbering or a moved branch
+target alone shows nothing. The functions are paired by name; one on a single side is listed as added or removed. For each function:
+its opcode deltas (`+6 LDS  -4 IMAD`, the largest first), its totals old -> new (instructions, registers, spills, shared-memory
+instructions, barriers) and, a region at a time (the sources' `@region` markers, as `lines` places them), the opcode deltas and the
+unified diff, `--context N` lines around a change and at most `--max-lines N` diff lines a function, each with its source line where
+both listings carry line info. `--encoding` also lists the instructions whose normalized text is the same and whose encoding words
+differ: `control` where the scheduling bits (stall, yield, scoreboard barriers, wait mask, reuse) changed, `encoding` where other bits
+did. `--json` prints the same as data. Exit 0, and 2 where an input is refused. (`diff` is the records' comparison.)
+
 ## The checker's `held`
 
 `python -m warpline held <binary | stem --fixture> [--kernel REGEX] [--lines LISTING]` belongs to the checker module (it reads a compiled
