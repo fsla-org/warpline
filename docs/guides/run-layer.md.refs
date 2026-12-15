@@ -1,6 +1,6 @@
 {"python": "3.14"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "1f43a81db8363897", "target": "docs/guides/run-layer.md#how-a-kernel-is-measured-the-one-way"}
-{"pinned_at": "b5fdddb52c51", "reviewed": true, "sha256": "9598063670fcfc89", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
+{"pinned_at": "a4bedbcca68f", "reviewed": true, "sha256": "4d3466668b6f7c84", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/stamping.md"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "60507140fdb708bd", "target": "docs/guides/writing-a-rule.md#region_marks"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "7a9f64a2ce1a1087", "target": "docs/specs/checker/profile.md#the-exports-ncupy"}
