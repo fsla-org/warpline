@@ -105,6 +105,13 @@ filegroup(
     visibility = ["//tests:__subpackages__"],
 )
 
+#: the `cfg` fixture: a K loop with a retry loop in it, built on the pinned toolkit (`kernel.lines`, and `encoded.lines` with the encoding words)
+filegroup(
+    name = "cfg",
+    srcs = glob(["cfg/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
 filegroup(
     name = "exports",
     srcs = glob(["exports/**"], allow_empty = False),
@@ -166,6 +173,7 @@ filegroup(
     srcs = [
         ":builds",
         ":built",
+        ":cfg",
         ":exports",
         ":lines",
         ":notices",

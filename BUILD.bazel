@@ -118,6 +118,20 @@ alias(
     visibility = ["//visibility:public"],
 )
 
+#: `bazel run @warpline//:cfg -- LISTING [options]`: a listing's control-flow graph and loops, the checker's `cfg` verb alone
+alias(
+    name = "cfg",
+    actual = "//warpline/checker:cfg",
+    visibility = ["//visibility:public"],
+)
+
+#: `bazel run @warpline//:chain -- LISTING --at PC [options]`: one instruction's producers and consumers, the checker's `chain` verb alone
+alias(
+    name = "chain",
+    actual = "//warpline/checker:chain",
+    visibility = ["//visibility:public"],
+)
+
 #: THE HEADERS (`include/warpline/`): the pricing primitive and the device-side composers, the in-kernel half's headers, the host header,
 #: the run layer's, and every one as files for a compile of the pinned toolkit
 alias(

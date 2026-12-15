@@ -65,6 +65,8 @@ repo_checks(
     targets = [
         ":pinned_ncu",
         "//warpline/checker:checker_cli",
+        "//warpline/checker:cfg",
+        "//warpline/checker:chain",
         "//warpline/checker:sass_diff",
         "//warpline:cli",
         "//tests/checker/fixtures:built",

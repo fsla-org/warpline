@@ -148,6 +148,13 @@ lines=path)` and `--lines` give another, and `bazel/private/cuda.bzl`'s `kernel_
 `--generate-line-info` and writes `<name>.lines` from the cubin. A binary is not asked for its listing by the checker itself:
 the listing is the size of the whole disassembly (hundreds of megabytes for a large kernel), so it is given, not made.
 
+THE LISTING ALONE also holds a function's graph (`graph.py`: the blocks `model.listed_blocks` cuts, their `taken`, `fall` and `converge`
+edges, `loops.natural_loops` over them, each loop named by the source line of its header), for the views that read a listing and no
+binary: `cfg` (its loops and their prices), `chain` (`flow.reaching` over it, the predicates and scoreboards added to what an instruction
+defines) and `sass-diff` (loops matched across two builds, instructions matched by dataflow). It is the model's own `Block` and loop
+algorithm over the listing's blocks, not a second reader of the listing, and a function whose listing names a label it does not define has
+none.
+
 The graph from `nvdisasm -bbcfg` does not hold the bodies the toolkit outlines past the function's last instruction (a
 convergence subroutine a `CALL` reaches, laid out before the final self-branch and its padding). The model keeps them in a
 block of its own (`model.OUTLINED`, cold, no edge into it) and drops the padding.

@@ -316,6 +316,15 @@ def listed_sass(text: str) -> dict[str, Listed]:
     return found
 
 
+#: the scheduling control, the high word's bits 41 up (the 128-bit instruction's 105 up): name, first bit, width
+CONTROL = (("stall", 0, 4), ("yield", 4, 1), ("wr", 5, 3), ("rd", 8, 3), ("wait", 11, 6), ("reuse", 17, 4))
+
+
+def control(word: int) -> dict[str, int]:
+    """The scheduling fields of an instruction's high encoding word."""
+    return {name: (word >> (41 + at)) & ((1 << width) - 1) for name, at, width in CONTROL}
+
+
 def listed_instructions(text: str) -> dict[str, list[tuple[int, str]]]:
     """Every function of a disassembly by `nvdisasm` (`listed_sass`): its instructions in the listing's order, each
     `(address, opcode)`, the opcode with its modifiers and its predicate left off, as a source page spells it

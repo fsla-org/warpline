@@ -57,10 +57,10 @@ class Normalization(unittest.TestCase):
         self.assertEqual((found["status"], found["opcodes"], found["regions"]), ("identical", {}, {}))
 
     def test_an_inserted_instruction_shows_only_itself_and_its_opcode(self):
-        inserted = BASE[:2] + [i("LDS R5, [R0+0x10]")] + BASE[2:]
+        inserted = BASE[:2] + [i("LDS R9, [R0+0x10]")] + BASE[2:]
         found = diff(listing({"k": BASE}), listing({"k": inserted}), context=0)["functions"]["k"]
         self.assertEqual(found["opcodes"], {"LDS": 1})
-        self.assertEqual(found["regions"]["other"]["diff"], ["@@ old 3 new 3 @@", "+ LDS R2, [R3+0x10]"])
+        self.assertEqual(found["regions"]["other"]["diff"], ["@@ old 3 new 3 @@", "+ LDS R4, [R3+0x10]"])
         self.assertEqual(found["totals"]["new"]["instructions"] - found["totals"]["old"]["instructions"], 1)
 
     def test_a_moved_branch_target_shows_nothing(self):

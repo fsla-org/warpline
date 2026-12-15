@@ -115,20 +115,65 @@ a line for the counter check unless `--all`. `--json` is unchanged.
 kernel's fields, one `path = value` a line, each loop's source line as a note above it: the names a `bound`, a `hash` or the coverage check of the declarations may use
 ([the manifest](../specs/checker/manifest.md)). Plain text, stable order.
 
+## The checker's `cfg`
+
+`python -m warpline cfg LISTING [--function REGEX] [--region NAME] [--source-root DIR] [--counters DIR [--launch I] [--place NAME]]
+[--max-blocks N] [--json] [--toolkit DIR]` (and `bazel run @warpline//:cfg -- LISTING ...`, which reads files outside the graph and stores
+nothing) prints a function's CONTROL-FLOW GRAPH from the `nvdisasm` listing alone (`warpline_listing`'s `.lines`; with line info, every block
+and loop names its source lines): its basic blocks (an edge each, `taken`, `fall` or `converge`, the `BSYNC`'s edge to its `BSSY`'s label;
+a `CALL` is noted in its block), and its natural loops as a tree. A loop is named by the source line of its header (`kern.cu:11`, or
+`inlined at` its caller's line; `@0x0070` where there is no line info), and has its header block, its instructions a trip (a converged
+warp's: not the cold `BRA.DIV` fallback, not code under `@!PT`; the inner loops once, and the loop's own apart) with their opcode histogram,
+its regions and source lines, its back edges (the conditional ones are the retry or continue branches), its exits and where each continues,
+its optional paths (blocks a trip may skip), and its blocks. Each loop is PRICED in instructions: `one more trip, one extra K step`
+(the header to a back edge) and `the trip that leaves` (the header to an exit), or for a loop that holds a barrier try-wait `one retry`
+and `one successful trip`; each as the cheapest and the costliest path through the loop's acyclic body, with the instructions under a
+guard predicate (`@P0 FADD`: they issue whether or not the guard holds) and the conditional branches counted apart. Lanes that are
+inactive have no count in a listing: the counters hold them. `--region NAME` keeps the loops that hold an instruction of that region (the
+sources' `@region` markers), saying how many. `--counters DIR` (a profile's exports of THIS binary: `warpline run --profile` writes
+`source.<I>.csv`; `:inspect.counters`' directory; `--launch` picks one launch of several) holds the source page to the listing, instruction for
+instruction, and adds to each loop what the profiler observed, apart from what the listing says: the header's executions, the warp
+instructions its instructions executed and their stall samples by reason (never turned into cycles). `--json` prints the same as data.
+Exit 0, and 2 where an input is refused.
+
+## The checker's `chain`
+
+`python -m warpline chain LISTING --at PC|FILE:LINE [--reg Rn] [--function REGEX] [--depth N] [--cross-loops] [--max-steps N]
+[--counters DIR] [--json] [--toolkit DIR]` (and `bazel run @warpline//:chain -- LISTING ...`) FOLLOWS ONE DEPENDENCY: from the instruction
+(`0x8ce0`, or a source line, which may name several), its PRODUCERS backwards and its CONSUMERS forwards through registers, predicates and
+uniform registers, over the function's graph. A producer is a definition that reaches the read along some path, so a value made late in a
+loop and read at its top, one trip later, is found through the back edge (`carried round the back edge`), which reading in source order
+misses. Each step is a line with its PC, instruction, source line, region and loop, then how it is reached: `via` the register, from its own
+block or along EACH predecessor (`B3 (taken); B5 (fall)`), the `gap` in instructions to the step it feeds and how many of them are `free`
+(do not read the value: work the issue slot could have been given). A pair or vector is its registers (a read of the second register of a
+64-bit result is noted as part of it); what the listing cannot settle is `uncertain`, never guessed (a register no definition reaches, a function
+that calls a subroutine). Under each step, kept apart: `inferred`, from the listing (the instruction's class, the scoreboard barrier it sets, the
+barriers it waits on and the instruction that set them, its control stall count; the barriers need a listing with encoding words, `nvdisasm
+-hex`), and `observed`, from `--counters` (the profiler's executions and stall samples at that instruction of this binary). The walk stops
+at `--depth` and at a loop boundary (an edge between instructions of different innermost loops) unless `--cross-loops`; each is marked where
+it stops. `--reg` follows one register or predicate. Exit 0, and 2 where an input is refused.
+
 ## The checker's `sass-diff`
 
 `python -m warpline sass-diff OLD NEW [--function REGEX] [--region NAME] [--source-root DIR] [--context N] [--max-lines N] [--encoding]
-[--json] [--toolkit DIR]` (and `bazel run @warpline//:sass_diff -- OLD NEW ...`, which reads the two files outside the graph and
-stores nothing) prints the NORMALIZED DIFFERENCE of two `nvdisasm` listings: what a change did to a kernel's SASS, without rereading
-either. Both sides are normalized a function at a time (addresses dropped, registers renamed by the order of their first use in the
-function, labels by the order of their first mention; constant-bank offsets and immediates kept), so a renumbering or a moved branch
-target alone shows nothing. The functions are paired by name; one on a single side is listed as added or removed. For each function:
-its opcode deltas (`+6 LDS  -4 IMAD`, the largest first), its totals old -> new (instructions, registers, spills, shared-memory
-instructions, barriers) and, a region at a time (the sources' `@region` markers, as `lines` places them), the opcode deltas and the
-unified diff, `--context N` lines around a change and at most `--max-lines N` diff lines a function, each with its source line where
-both listings carry line info. `--encoding` also lists the instructions whose normalized text is the same and whose encoding words
-differ: `control` where the scheduling bits (stall, yield, scoreboard barriers, wait mask, reuse) changed, `encoding` where other bits
-did. `--json` prints the same as data. Exit 0, and 2 where an input is refused. (`diff` is the records' comparison.)
+[--old-counters DIR] [--new-counters DIR] [--launch I] [--json] [--toolkit DIR]` (and `bazel run @warpline//:sass_diff -- OLD NEW ...`, which
+reads the two files outside the graph and stores nothing) prints the NORMALIZED DIFFERENCE of two `nvdisasm` listings: what a change did to a
+kernel's SASS, without rereading either. The functions are paired by name; one on a single side is listed as added or removed. Instructions are
+MATCHED by their dataflow, not their register numbers: an instruction's key is its opcode, its constants and, for each register it reads, the
+opcode of the instruction that made the value (the graph of [`cfg`](#the-checkers-cfg)), so a renumbering, or an inserted instruction that takes
+a fresh register, shows nothing; the lines shown are the new side's registers renamed by first use. For each function: its opcode deltas
+(`+6 LDS  -4 IMAD`, the largest first), its totals old -> new, then its LOOPS first, then the code outside every loop a region at a time (the
+sources' `@region` markers), the diff `--context N` lines around a change and at most `--max-lines N` lines a function. Loops are matched across
+the builds by the source line of the header and the nesting, then by line and depth, then by depth and opcode shape; a loop on one side only
+is listed. For a matched loop: its instructions a trip, its opcode deltas and the changes SPLIT by what they are: extra work (instructions a
+trip runs that the other build does not), relocated branches (the same branch, another number of instructions to its target), renamed registers
+(the same operation on the same values, counted), changed dependencies (a read now comes from another instruction), changed operands (other
+constants), and scheduling controls. Loops and regions that did not change are summarized in a line. `--encoding` reads the encoding words
+(`nvdisasm -hex`; `cuobjdump -sass` prints them too but is not this listing's form): `control` where the scheduling bits (stall, yield,
+scoreboard barriers, wait mask, reuse) changed, `encoding` where other bits did. `--old-counters` and `--new-counters` are each binary's OWN
+profile exports: each matched loop shows the executions and stall samples of the old binary and of the new beside each other, never compared
+and never carried from one to the other. `--json` prints the same as data. Exit 0, and 2 where an input is refused. (`diff` is the records'
+comparison.)
 
 ## The checker's `held`
 

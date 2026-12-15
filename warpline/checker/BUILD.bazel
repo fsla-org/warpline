@@ -41,7 +41,11 @@ py_library(
     srcs = [
         "__main__.py",
         "census.py",
+        "cfg.py",
+        "chain.py",
         "cli.py",
+        "counters.py",
+        "graph.py",
         "lines.py",
         "runner.py",
         "sass_diff.py",
@@ -71,6 +75,24 @@ py_binary(
     name = "sass_diff",
     srcs = ["sass_diff_main.py"],
     main = "sass_diff_main.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":checker"],
+)
+
+#: `bazel run @warpline//:cfg -- LISTING [options]`: a listing's control-flow graph and loops (`cfg.py`), the `cfg` verb alone
+py_binary(
+    name = "cfg",
+    srcs = ["cfg_main.py"],
+    main = "cfg_main.py",
+    visibility = ["//:__subpackages__"],
+    deps = [":checker"],
+)
+
+#: `bazel run @warpline//:chain -- LISTING --at PC [options]`: one instruction's producers and consumers (`chain.py`), the `chain` verb alone
+py_binary(
+    name = "chain",
+    srcs = ["chain_main.py"],
+    main = "chain_main.py",
     visibility = ["//:__subpackages__"],
     deps = [":checker"],
 )

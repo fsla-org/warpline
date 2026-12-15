@@ -44,7 +44,7 @@ from .. import checkers, command, declare, facts, pricing
 from .. import cli as common
 from .. import manifest as formats
 from ..run import Collected, Started, Takes
-from . import census, held, lines, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, sass_diff, usage
+from . import cfg as cfg_mod, census, chain as chain_mod, counters as counters_mod, graph as graph_mod, held, lines, manifest as manifest_mod, model, ncu, notices, readers, regions, runner, sass_diff, usage
 from .rules import profile_registry, registry
 
 _USER_ERRORS = (declare.DeclarationError, checkers.CheckerError, notices.LedgerError, formats.ManifestError, formats.InputError,
@@ -236,11 +236,71 @@ def sass_diff_binary(a) -> int:
     """`sass-diff`: two listings' normalized difference (`sass_diff.diff`), as text or JSON."""
     try:
         result = sass_diff.diff(Path(a.old).read_text(), Path(a.new).read_text(), Path(a.source_root or "."),
-                                _names_if_possible(a.toolkit), a.function, a.region, a.context, a.encoding)
+                                _names_if_possible(a.toolkit), a.function, a.region, a.context, a.encoding,
+                                counters_mod.texts_of(a.old_counters) if a.old_counters else None,
+                                counters_mod.texts_of(a.new_counters) if a.new_counters else None, a.launch)
     except (*_USER_ERRORS, OSError) as e:
         print(f"warpline: {e}", file=sys.stderr)
         return 2
     sys.stdout.write(json.dumps(result, indent=1) + "\n" if a.json else sass_diff.report(result, a.max_lines))
+    return 0
+
+
+def _selected(a, listing: str) -> dict[str, graph_mod.Function]:
+    """The listing's functions that `--function` names, with their graphs (`graph.functions`)."""
+    try:
+        match = re.compile(a.function) if a.function else None
+    except re.error as e:
+        raise readers.ReaderError(f"--function {a.function!r}: {e}") from e
+    found = graph_mod.functions(listing, Path(a.source_root or "."), match, _names_if_possible(a.toolkit))
+    if not found:
+        raise readers.ReaderError("no function of the listing" + (f" matches --function {a.function!r}" if a.function else ""))
+    return found
+
+
+def _rows(a, fn: graph_mod.Function):
+    """The counters of the binary (`--counters`, `counters.rows_for`) at the function's instructions, None where none were given."""
+    if not a.counters:
+        return None
+    rows = counters_mod.rows_for(counters_mod.texts_of(a.counters), fn.demangled, fn.listed, a.launch, a.place)
+    if rows is None:
+        raise readers.ReaderError(f"--counters {a.counters}: no source page of {fn.demangled!r}")
+    return rows
+
+
+def cfg_binary(a) -> int:
+    """`cfg`: each function's loops, blocks and edges from the listing (`cfg.report`), or as JSON."""
+    try:
+        found = _selected(a, Path(a.listing).read_text())
+        data = {"functions": []}
+        for fn in found.values():
+            if fn.graph is None:
+                print(f"warpline: note: {fn.demangled}: no graph (the listing is cut short, or holds no instruction)", file=sys.stderr)
+                continue
+            data["functions"].append(cfg_mod.describe(fn, a.region, _rows(a, fn)))
+        if a.region and not any(f["loops"] for f in data["functions"]):
+            raise formats.InputError(f"--region {a.region!r}: no loop holds an instruction of that region")
+    except (*_USER_ERRORS, OSError) as e:
+        print(f"warpline: {e}", file=sys.stderr)
+        return 2
+    sys.stdout.write(json.dumps(data, indent=1) + "\n" if a.json else cfg_mod.report(data, a.max_blocks))
+    return 0
+
+
+def chain_binary(a) -> int:
+    """`chain`: one instruction's producers and consumers (`chain.analyze`), as text or JSON."""
+    try:
+        found = _selected(a, Path(a.listing).read_text())
+        hits = chain_mod.find(found, a.at)
+        if len(hits) > a.max_roots:
+            print(f"warpline: note: {a.at} names {len(hits)} instructions; the first {a.max_roots} are followed (a PC names one)", file=sys.stderr)
+        results = []
+        for fn, address in hits[:a.max_roots]:
+            results.append(chain_mod.analyze(fn, address, a.reg, a.depth, a.cross_loops, _rows(a, fn), a.max_steps))
+    except (*_USER_ERRORS, OSError) as e:
+        print(f"warpline: {e}", file=sys.stderr)
+        return 2
+    sys.stdout.write(json.dumps({"chains": results}, indent=1) + "\n" if a.json else chain_mod.report(results))
     return 0
 
 
@@ -480,10 +540,46 @@ def register(sub) -> None:
     sd.add_argument("--max-lines", metavar="N", type=int, default=60, help="the diff lines printed a function (default 60)")
     sd.add_argument("--encoding", action="store_true", help="also report the instructions whose text is the same and whose encoding "
                     "words differ: the scheduling control bits (stall, yield, scoreboard barriers, wait mask, reuse)")
+    sd.add_argument("--old-counters", metavar="DIR", help="the OLD binary's own counters (a directory of a profile's exports or one export); "
+                    "each loop shows them beside the new binary's, never compared or carried across")
+    sd.add_argument("--new-counters", metavar="DIR", help="the NEW binary's own counters")
+    sd.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in each counters' exports")
     sd.add_argument("--json", action="store_true", help="the difference as JSON")
     sd.add_argument("--toolkit", metavar="DIR", help="the CUDA toolkit whose `cu++filt` demangles the functions (default: CUDA_HOME, "
                                                      "else PATH; none found: names stay mangled)")
     sd.set_defaults(fn=sass_diff_binary)
+    cf = sub.add_parser("cfg", help="a listing's control-flow graph: per function its loops (header, instructions a trip, exits, retries, "
+                                    "what a trip costs), blocks and source lines; with counters, what the profiler observed")
+    cf.add_argument("listing", metavar="LISTING", help="`nvdisasm`'s listing (`warpline_listing`'s output), with line info for source lines")
+    cf.add_argument("--function", metavar="REGEX", help="only the functions whose mangled or demangled name matches")
+    cf.add_argument("--region", metavar="NAME", help="only the loops that hold an instruction of this region (a `@region` marker's name)")
+    cf.add_argument("--source-root", metavar="DIR", help="where the sources the listing names are read for their `@region` markers (default: here)")
+    cf.add_argument("--counters", metavar="DIR", help="the counters of THIS binary: a directory of a profile's exports (`source.<I>.csv`) or one "
+                    "export; its source page is held to the listing instruction for instruction")
+    cf.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the counters")
+    cf.add_argument("--place", metavar="NAME", help="the kernel the counters are of, where it is not the function's demangled name")
+    cf.add_argument("--max-blocks", metavar="N", type=int, default=80, help="the blocks printed a function (default 80)")
+    cf.add_argument("--json", action="store_true", help="the graph as JSON")
+    cf.add_argument("--toolkit", metavar="DIR", help="the CUDA toolkit whose `cu++filt` demangles the functions (default: CUDA_HOME, else PATH)")
+    cf.set_defaults(fn=cfg_binary)
+    ch = sub.add_parser("chain", help="follow one dependency: an instruction's producers backwards and consumers forwards through registers, "
+                                      "predicates and uniform registers, around loop back edges, each step with its line, region, loop and gap")
+    ch.add_argument("listing", metavar="LISTING", help="`nvdisasm`'s listing with line info (with encoding words, `-hex`, the scoreboards show)")
+    ch.add_argument("--at", metavar="PC|FILE:LINE", required=True, help="the instruction: its PC (`0x8ce0`) or a source line (`copies.cuh:26`)")
+    ch.add_argument("--reg", metavar="Rn", help="follow this register (or predicate, `UR4`, `P0`) alone")
+    ch.add_argument("--function", metavar="REGEX", help="only the functions whose mangled or demangled name matches")
+    ch.add_argument("--depth", metavar="N", type=int, default=3, help="the steps followed each way (default 3)")
+    ch.add_argument("--cross-loops", action="store_true", help="follow an edge into or out of a loop (default: stop there)")
+    ch.add_argument("--max-steps", metavar="N", type=int, default=40, help="the steps printed each way (default 40)")
+    ch.add_argument("--max-roots", metavar="N", type=int, default=4, help="the instructions a FILE:LINE may name that are followed (default 4)")
+    ch.add_argument("--source-root", metavar="DIR", help="where the sources the listing names are read for their `@region` markers (default: here)")
+    ch.add_argument("--counters", metavar="DIR", help="the counters of THIS binary (see `cfg`): each step shows what was observed beside what the "
+                    "listing infers")
+    ch.add_argument("--launch", metavar="I", type=int, help="the kernel's I-th launch in the counters")
+    ch.add_argument("--place", metavar="NAME", help="the kernel the counters are of, where it is not the function's demangled name")
+    ch.add_argument("--json", action="store_true", help="the chain as JSON")
+    ch.add_argument("--toolkit", metavar="DIR", help="the CUDA toolkit whose `cu++filt` demangles the functions (default: CUDA_HOME, else PATH)")
+    ch.set_defaults(fn=chain_binary)
     mg = sub.add_parser("merge-manifests", help="the static manifests of a program's units, each read alone (`manifest`), written as one")
     mg.add_argument("manifest_file", nargs="+", help="a static manifest")
     mg.add_argument("-o", "--out", metavar="FILE", required=True, help="write the merged manifest here")

@@ -9,6 +9,8 @@
     "//warpline:cli": "THE ONE COMMAND, both modules' verbs over records the command names (verify, summary, check, compare, ...): it reads and prints, and runs no device",
     "//warpline/recorder:recorder_cli": "THE RECORDER'S VERBS over a record the command names (verify, summary, path, ...): it reads and prints",
     "//warpline/checker:checker_cli": "THE CHECKER'S VERBS over manifests the command names (check, manifest, compare, run-manifest): it reads and prints",
+    "//warpline/checker:cfg": "A LISTING'S CONTROL-FLOW GRAPH the command names (`@warpline//:cfg -- LISTING`): it reads files outside the graph (the build's listing output, a profile's exports) and prints, stores nothing and runs no device",
+    "//warpline/checker:chain": "ONE INSTRUCTION'S PRODUCERS AND CONSUMERS in the listing the command names (`@warpline//:chain -- LISTING --at PC`): it reads files outside the graph (the build's listing output, a profile's exports) and prints, stores nothing and runs no device",
     "//warpline/checker:sass_diff": "THE NORMALIZED DIFFERENCE OF TWO LISTINGS the command names (`@warpline//:sass_diff -- OLD NEW`): it reads files outside the graph (a copy kept from before a change, the build's listing output) and prints, stores nothing and runs no device",
     "//tests/recorder:launch_set": "A SYNTHETIC LAUNCH (a plain and a stamped variant) written under the directory the command names, the tests' own generator: no device",
     "kind:_committed_update": "A COMMITTED FILE'S UPDATE (`<name>_update`, fsla-devtools' `committed_file`): writes the page the graph's action generated (a card's, `//docs/cards`) into the checkout -- the checkout's own file"

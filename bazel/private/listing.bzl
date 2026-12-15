@@ -4,12 +4,13 @@ instruction under its `//## File` source line and the lines it was inlined at, c
 a first line that names the library's BUILD, the sha256 of its bytes and its name: `warpline.manifest.LISTING_MARK`), what a
 session groups a profile's samples by into the kernel's regions (`warpline_session(library = ...)`), and its SASS
 (`<name>.sass`, the output group `sass`: `cuobjdump -sass` of the library, the toolkit's `nvdisasm` first on the search path),
-a SASS diff's text. The library is built with `--generate-line-info` (`-lineinfo`) for its lines to name sources; the tools are
+a SASS diff's text, and the same line listing with each instruction's encoding words (`<name>.encoded.lines`, the output group
+`encoded`: `nvdisasm -gi -c -hex`), which `sass-diff --encoding` and `chain` read the scheduling bits and scoreboards from. The library is built with `--generate-line-info` (`-lineinfo`) for its lines to name sources; the tools are
 the workspace's toolkit's, never the machine's."""
 
 _LIST = """\
 set -euo pipefail
-cuobjdump="$PWD/$1" nvdisasm="$PWD/$2" library="$PWD/$3" lines="$PWD/$4" sass="$PWD/$5" arch="$6"
+cuobjdump="$PWD/$1" nvdisasm="$PWD/$2" library="$PWD/$3" lines="$PWD/$4" sass="$PWD/$5" arch="$6" encoded="$PWD/$7"
 work="$lines.cubins"
 mkdir -p "$work"
 (cd "$work" && "$cuobjdump" -xelf all "$library" > /dev/null)
@@ -20,8 +21,10 @@ if [ -z "$found" ]; then
 fi
 digest=$(sha256sum "$library")
 printf '// warpline-listing: sha256 %s %s\n' "${digest%% *}" "$(basename "$library")" > "$lines"
+cp "$lines" "$encoded"
 for cubin in $found; do
   "$nvdisasm" -gi -c "$work/$cubin" >> "$lines"
+  "$nvdisasm" -gi -c -hex "$work/$cubin" >> "$encoded"
 done
 rm -rf "$work"
 PATH="$(dirname "$nvdisasm"):$PATH" "$cuobjdump" -sass "$library" > "$sass"
@@ -42,16 +45,17 @@ def _listing_impl(ctx):
     cuobjdump, nvdisasm = _tool(ctx.files.toolkit, "cuobjdump"), _tool(ctx.files.toolkit, "nvdisasm")
     lines = ctx.actions.declare_file(ctx.label.name + ".lines")
     sass = ctx.actions.declare_file(ctx.label.name + ".sass")
+    encoded = ctx.actions.declare_file(ctx.label.name + ".encoded.lines")
     ctx.actions.run_shell(
         command = _LIST,
-        arguments = [cuobjdump.path, nvdisasm.path, shared[0].path, lines.path, sass.path, ctx.attr.arch],
+        arguments = [cuobjdump.path, nvdisasm.path, shared[0].path, lines.path, sass.path, ctx.attr.arch, encoded.path],
         inputs = [shared[0]],
         tools = [cuobjdump, nvdisasm],
-        outputs = [lines, sass],
+        outputs = [lines, sass, encoded],
         mnemonic = "WarplineListing",
         progress_message = "warpline listing %{label}",
     )
-    return [DefaultInfo(files = depset([lines])), OutputGroupInfo(sass = depset([sass]))]
+    return [DefaultInfo(files = depset([lines])), OutputGroupInfo(sass = depset([sass]), encoded = depset([encoded]))]
 
 warpline_listing = rule(
     implementation = _listing_impl,
@@ -62,6 +66,6 @@ warpline_listing = rule(
                               doc = "the workspace's CUDA toolkit's files, whose `bin/` holds `cuobjdump` and `nvdisasm`"),
         "arch": attr.string(default = "sm_90a", doc = "the architecture whose cubins the line listing lists"),
     },
-    doc = "A library's line listing (`<name>.lines`, `nvdisasm -gi -c` of its cubins of `arch`) and its SASS (`<name>.sass`, " +
-          "the output group `sass`).",
+    doc = "A library's line listing (`<name>.lines`, `nvdisasm -gi -c` of its cubins of `arch`), its SASS (`<name>.sass`, " +
+          "the output group `sass`) and its encoded line listing (`<name>.encoded.lines`, the output group `encoded`).",
 )

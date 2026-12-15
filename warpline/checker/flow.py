@@ -131,10 +131,13 @@ def pressure(kernel: Kernel) -> dict[int, State]:
     return found
 
 
-def reaching(kernel: Kernel) -> dict[str, dict[str, frozenset[int]]]:
+def reaching(kernel: Kernel, writes: Callable[[Instruction], frozenset[str]] | None = None) -> dict[str, dict[str, frozenset[int]]]:
     """Block id -> register -> the addresses of the definitions that reach the block's entry: a forward flow over the graph (the
     back edges' definitions included), a write kills the register's earlier definitions and a predicated write kills none. Each
-    block is summarized once (the definitions of each register it writes that reach its end, and whether an unpredicated write kills the ones before)."""
+    block is summarized once (the definitions of each register it writes that reach its end, and whether an unpredicated write kills the ones before).
+    `writes` names what an instruction defines where it is more than its registers (`Instruction.writes`: a consumer that follows predicates
+    too); `kernel` is anything with `blocks` and `block(id)` (`graph.Graph`)."""
+    writes = writes or (lambda ins: ins.writes)
     summary = {}
     for block in kernel.blocks:
         last: dict[str, tuple[frozenset[int], bool]] = {}
@@ -142,7 +145,7 @@ def reaching(kernel: Kernel) -> dict[str, dict[str, frozenset[int]]]:
             if ins.dead:
                 continue
             kills = ins.predicate in ("", "@PT", "@UPT")
-            for r in ins.writes:
+            for r in writes(ins):
                 before, killed = last.get(r, (frozenset(), False))
                 last[r] = (frozenset({ins.address}), True) if kills else (before | {ins.address}, killed)
         summary[block.id] = last
@@ -167,11 +170,31 @@ def reaching(kernel: Kernel) -> dict[str, dict[str, frozenset[int]]]:
     return entry
 
 
-def reaching_before(kernel: Kernel) -> Callable[[Instruction], dict[str, frozenset[int]]]:
+def reaching_after(kernel: Kernel, writes: Callable[[Instruction], frozenset[str]] | None = None) -> dict[str, dict[str, frozenset[int]]]:
+    """Block id -> register -> the addresses of the definitions that reach the block's END (`reaching` at its entry, then the block's
+    own instructions by the same kill rule): what each successor receives along this block's edge."""
+    writes = writes or (lambda ins: ins.writes)
+    entry = reaching(kernel, writes)
+    found = {}
+    for block in kernel.blocks:
+        state = dict(entry[block.id])
+        for i in block.instructions:
+            if i.dead:
+                continue
+            kills = i.predicate in ("", "@PT", "@UPT")
+            for r in writes(i):
+                state[r] = frozenset({i.address}) if kills else state.get(r, frozenset()) | {i.address}
+        found[block.id] = state
+    return found
+
+
+def reaching_before(kernel: Kernel, writes: Callable[[Instruction], frozenset[str]] | None = None
+                    ) -> Callable[[Instruction], dict[str, frozenset[int]]]:
     """Instruction -> register -> the addresses of the definitions that reach the instruction (`reaching` at its block's entry,
     then the block's own instructions before it, by the same kill rule). A block's instructions are walked once, when one of
-    them is first asked for."""
-    entry = reaching(kernel)
+    them is first asked for. `writes` as in `reaching`."""
+    writes = writes or (lambda ins: ins.writes)
+    entry = reaching(kernel, writes)
     walked: dict[str, dict[int, dict[str, frozenset[int]]]] = {}
 
     def before(ins: Instruction) -> dict[str, frozenset[int]]:
@@ -182,8 +205,8 @@ def reaching_before(kernel: Kernel) -> Callable[[Instruction], dict[str, frozens
                 if i.dead:
                     continue
                 kills = i.predicate in ("", "@PT", "@UPT")
-                state = dict(state) if i.writes else state
-                for r in i.writes:
+                state = dict(state) if writes(i) else state
+                for r in writes(i):
                     state[r] = frozenset({i.address}) if kills else state.get(r, frozenset()) | {i.address}
             walked[ins.block] = at
         return walked[ins.block][ins.address]

@@ -1,0 +1,107 @@
+	.target	sm_90a
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text._Z5kloopPKfS0_PfiiPi --------------------------
+	.section	.text._Z5kloopPKfS0_PfiiPi,"ax",@progbits
+	.align	128
+        .global         _Z5kloopPKfS0_PfiiPi
+        .type           _Z5kloopPKfS0_PfiiPi,@function
+        .size           _Z5kloopPKfS0_PfiiPi,(.L_x_5 - _Z5kloopPKfS0_PfiiPi)
+        .other          _Z5kloopPKfS0_PfiiPi,@"STO_CUDA_ENTRY STV_DEFAULT"
+_Z5kloopPKfS0_PfiiPi:
+.text._Z5kloopPKfS0_PfiiPi:
+	//## File "/build/execroot/_main/sample/kern.cu", line 5
+        /*0000*/                   LDC R1, c[0x0][0x28] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 7
+        /*0010*/                   S2R R12, SR_CTAID.X ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 10
+        /*0020*/                   ULDC UR4, c[0x0][0x228] ;
+        /*0030*/                   ISETP.LT.AND P0, PT, RZ, UR4, PT ;
+        /*0040*/                   ULDC.64 UR4, c[0x0][0x208] ;
+        /*0050*/              @!P0 MOV R9, RZ ;
+        /*0060*/              @!P0 BRA `(.L_x_0) ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 11
+        /*0070*/                   S2R R3, SR_TID.X ;
+        /*0080*/                   ULDC UR6, c[0x0][0x22c] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 7
+        /*0090*/                   HFMA2.MMA R11, -RZ, RZ, 0, 0 ;
+        /*00a0*/                   IMAD.MOV.U32 R9, RZ, RZ, RZ ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 11
+        /*00b0*/                   IMAD R0, R12, UR6, R3 ;
+        /*00c0*/                   LOP3.LUT R8, R3, 0x1f, RZ, 0xc0, !PT ;
+.L_x_3:
+        /*00d0*/                   LDC.64 R2, c[0x0][0x210] ;
+        /*00e0*/                   IMAD R7, R11, 0x4, R0 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 10
+        /*00f0*/                   ULDC UR6, c[0x0][0x228] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 12
+        /*0100*/                   LDC.64 R4, c[0x0][0x218] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 11
+        /*0110*/                   IMAD.WIDE.U32 R2, R7, 0x4, R2 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 12
+        /*0120*/                   LEA R7, R11, R8, 0x5 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 11
+        /*0130*/                   LDG.E.CONSTANT R2, desc[UR4][R2.64] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 12
+        /*0140*/                   IMAD.WIDE.U32 R4, R7, 0x4, R4 ;
+        /*0150*/                   LDG.E.CONSTANT R5, desc[UR4][R4.64] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 17
+        /*0160*/                   LDC.64 R6, c[0x0][0x230] ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 10
+        /*0170*/                   VIADD R11, R11, 0x1 ;
+        /*0180*/                   ISETP.GE.AND P0, PT, R11, UR6, PT ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 13
+        /*0190*/                   FSETP.GT.AND P1, PT, R2.reuse, 0.5, PT ;
+        /*01a0*/                   FMUL R10, R2, R5 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 15
+        /*01b0*/                   MOV R2, RZ ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 2 inlined at "/build/execroot/_main/sample/kern.cu", line 13
+	//## File "/build/execroot/_main/sample/kern.cu", line 13
+        /*01c0*/               @P1 FADD R10, R10, 1 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 15
+        /*01d0*/                   FADD R9, R10, R9 ;
+.L_x_2:
+	//## File "/build/execroot/_main/sample/kern.cu", line 17
+        /*01e0*/                   LDG.E.STRONG.SYS R3, desc[UR4][R6.64] ;
+        /*01f0*/                   ISETP.NE.AND P1, PT, R3, RZ, PT ;
+        /*0200*/               @P1 BRA `(.L_x_1) ;
+        /*0210*/                   VIADD R2, R2, 0x1 ;
+        /*0220*/                   ISETP.GE.U32.AND P1, PT, R2, 0x8, PT ;
+        /*0230*/              @!P1 BRA `(.L_x_2) ;
+        /*0240*/                   MOV R2, 0x8 ;
+.L_x_1:
+	//## File "/build/execroot/_main/sample/kern.cu", line 18
+        /*0250*/                   I2FP.F32.S32 R2, R2 ;
+        /*0260*/                   FADD R9, R9, R2 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 10
+        /*0270*/              @!P0 BRA `(.L_x_3) ;
+.L_x_0:
+	//## File "/build/execroot/_main/sample/kern.cu", line 11
+        /*0280*/                   S2R R5, SR_TID.X ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 21
+        /*0290*/                   LDC.64 R2, c[0x0][0x220] ;
+        /*02a0*/                   LEA R5, R12, R5, 0x5 ;
+        /*02b0*/                   IMAD.WIDE.U32 R2, R5, 0x4, R2 ;
+        /*02c0*/                   STG.E desc[UR4][R2.64], R9 ;
+	//## File "/build/execroot/_main/sample/kern.cu", line 22
+        /*02d0*/                   EXIT ;
+.L_x_4:
+        /*02e0*/                   BRA `(.L_x_4);
+        /*02f0*/                   NOP;
+        /*0300*/                   NOP;
+        /*0310*/                   NOP;
+        /*0320*/                   NOP;
+        /*0330*/                   NOP;
+        /*0340*/                   NOP;
+        /*0350*/                   NOP;
+        /*0360*/                   NOP;
+        /*0370*/                   NOP;
+.L_x_5:
+
+
+//--------------------- SYMBOLS --------------------------
+
+	.type		.nv.reservedSmem.offset0,@object
+	.size		.nv.reservedSmem.offset0,0x4
