@@ -36,7 +36,7 @@ judges each line: VALID where every check compared something and nothing differe
 stop; flagged with each check that did not hold, the waits that gave up, `throttled` where the card's own clock ran below 0.97
 of the lock, `light load` where a launch's cycle counter read below 0.8 of the card's clock, and how the runner lost it. A launch's cycles are
 its CTAs' mean span in nanoseconds times the card's clock (a lightly loaded SM's counter undercounts, [the
-clocks](clocks.md#light-load)); a role's stamp is its counter's, scaled by its CTA's nanoseconds a count. Initialization and
+clocks](clocks.md#light-load)); a role's stamp is its counter's, scaled by its CTA's nanoseconds a count (the coexistence cases' warp ends are the global timer's, from the span's start: a CTA whose warp 0 runs no role reads its own counter short). Initialization and
 validation are outside the timed span. A wait on an mbarrier is BOUNDED by the global timer and its give-up sticky (`dwait`, core.cuh's
 `bounded`: 100 ms, then every wait that has waited 20 us gives up at once), and the timed launches stop at the first launch
 after which a wait gave up: a hang ends in bounded time as its case's line (its flagged CTAs and the waits that gave up),

@@ -578,7 +578,7 @@ __global__ void __launch_bounds__(kThreads, 1) carry_mix(CarryArgs q, float* row
       }
     }
     tm_wait_st();
-    if (t == 0) stamp(st, w);
+    if (t == 0) stamp_ns(st, w, s);
   } else if (w >= 4 && w < 12 && (q.on & 2)) {
     const int rw = w - 4, strips = carry_strips(q.dense);
     const uint32_t a0[4] = {q.a0[0], q.a0[1], q.a0[2], q.a0[3]}, a1[4] = {q.a1[0], q.a1[1], q.a1[2], q.a1[3]};
@@ -620,7 +620,7 @@ __global__ void __launch_bounds__(kThreads, 1) carry_mix(CarryArgs q, float* row
       }
     }
     if constexpr (RED) asm volatile("fence.acq_rel.gpu;" ::: "memory");
-    if (t == 0) stamp(st, w);
+    if (t == 0) stamp_ns(st, w, s);
     float* o = totals + (static_cast<size_t>(blockIdx.x) * kThreads + threadIdx.x) * 36;
 #pragma unroll
     for (int g = 0; g < 9; ++g)
@@ -745,7 +745,7 @@ inline void carry_case(Diag& x, const DiagCase& c) {
       CK(cudaMemsetAsync(rows, 0, row_words * 4));
       CK(cudaMemsetAsync(mass, 0, mass_words * 4));
       k<<<S, kThreads, kDiagOccupy>>>(q, rows, mass, totals, x.scratch, x.stamps, x.d.spans);
-    });
+    }, kDiagRepeats, true);
     checks(on);
     const std::string name = on == 1 ? "fold" : on == 2 ? "read" : "fold+read";
     const double ghz = card_ghz(x);

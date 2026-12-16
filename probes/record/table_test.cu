@@ -24,6 +24,7 @@
 //   l2.atomic 32 lanes, 128 counters  the same sweep with nothing to extend: rising at every retry, refused (retried twice)
 //
 //   table_test.bin OUT.json
+#include "probes/common/diagnose.cuh"
 #include "probes/common/program.cuh"
 
 namespace {
@@ -54,12 +55,29 @@ Row light(std::string stream, double raw, double counter) {
   return r;
 }
 
+//: THE DIAGNOSTICS' STAMP REDUCTION, host-side (`stamp_in_ns`): a CTA whose warp 0 idled at the span's closing barrier read its own
+//: counter 170 counts over a span of 636,000 (the read-alone coexistence lines' end of 2e9 cycles), so a counter stamp scaled by it is
+//: 3,700 times too long, where a timer stamp (a warp's end from the span's start, plus one) is the span's nanoseconds whatever the
+//: counter read. Returns whether both hold
+bool stamps_in_ns_hold() {
+  const double ns = 360000;
+  const unsigned long long c0 = 5000, stamp_count = 5000 + 636000;
+  const double scaled = stamp_in_ns(stamp_count, c0, ns, 170, false);
+  const double honest = stamp_in_ns(stamp_count, c0, ns, 636000, false);
+  const double timed_ns = stamp_in_ns(359000 + 1, c0, ns, 170, true);
+  return scaled > 1e3 * ns && std::abs(honest - ns) < 1 && timed_ns == 359000;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc != 2) {
     std::fprintf(stderr, "usage: %s OUT.json\n", argv[0]);
     return 2;
+  }
+  if (!stamps_in_ns_hold()) {
+    std::fprintf(stderr, "a stamp's reduction to nanoseconds is wrong\n");
+    return 1;
   }
   Device d;
   d.name = "NVIDIA H100 80GB HBM3";

@@ -12,7 +12,7 @@
 // again). TIME: a launch's span is its CTAs' own (globaltimer and the SM cycle counter at its edges), its CYCLES the span's
 // nanoseconds times the card's own reported SM clock (NVML's, sampled while the case's launches ran), the cycle counter's own
 // count beside it (`counter_cycles`: an SM whose warps idle undercounts, docs/specs/probes/clocks.md#light-load); a role's
-// stamps are its cycle counter's, scaled by its CTA's nanoseconds a count.
+// stamps are its cycle counter's, scaled by its CTA's nanoseconds a count (`stamp_ns`'s: the global timer's from the span's start).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -73,6 +73,13 @@ inline DiagCase diag_case(std::string id, int group, Tier tier, DiagRun run, std
   c.seconds = seconds;
   c.supported = supported;
   return c;
+}
+
+//: A STAMP WORD IN NANOSECONDS FROM ITS CTA'S START: a counter stamp `v` (the counter's `c0` at the CTA's start) scaled by the
+//: CTA's nanoseconds a count (`ns` over `cyc`), a timer stamp (`stamp_ns`) as it is less its one
+inline double stamp_in_ns(unsigned long long v, unsigned long long c0, double ns, double cyc, bool timer_stamps) {
+  if (timer_stamps) return static_cast<double>(v) - 1;
+  return (static_cast<double>(v) - static_cast<double>(c0)) * (cyc > 0 ? ns / cyc : 0);
 }
 
 //: a launch's sample: its CTAs' mean span (ns), their mean cycle counter count over it, the launch's whole span (first start to
@@ -159,6 +166,14 @@ __device__ __forceinline__ void bar_arrive_first(uint32_t bar) {
 
 __device__ __forceinline__ void stamp(unsigned long long* st, int word) {
   st[blockIdx.x * kStampWords + word] = clock64();
+}
+
+//: a stamp in NANOSECONDS: the global timer's reading from the CTA's span start, plus one (a word of 0 is a word no warp wrote).
+//: A counter stamp is scaled by the CTA's own count (`span_begin`'s and `span_end`'s thread 0's, warp 0's), and a warp 0 that
+//: runs no role waits at the span's closing barrier, where its counter undercounts: every stamp of the CTA is then scaled by
+//: a count far too small. The timer is the span's own clock
+__device__ __forceinline__ void stamp_ns(unsigned long long* st, int word, const Span* s) {
+  st[blockIdx.x * kStampWords + word] = timer() - s[blockIdx.x].t0 + 1;
 }
 
 //: tensor memory: warp 0 allocates all 512 columns of the CTA's SM (one CTA an SM), and frees them
@@ -267,7 +282,7 @@ void occupy(K kernel, int own_dynamic = 0) {
 //: the card's clock sampled across them (`x.nvml_mhz`), each launch's counter clock (`x.counter_ghz`). They STOP at the first
 //: launch after which a wait had given up (`poll_waits`; `x.stopped`)
 template <class Launch>
-std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagRepeats) {
+std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagRepeats, bool timer_stamps = false) {
   const int n = x.quick ? 1 : repeats;
   std::vector<Sample> out;
   x.counter_ghz.clear();
@@ -311,7 +326,7 @@ std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagR
       for (int w = 0; w < kStampWords; ++w) {
         const unsigned long long v = st[static_cast<size_t>(c) * kStampWords + w];
         if (!v) continue;
-        words[w] += (static_cast<double>(v) - static_cast<double>(s[c].c0)) * (cyc > 0 ? ns / cyc : 0);
+        words[w] += stamp_in_ns(v, s[c].c0, ns, cyc, timer_stamps);
         count[w] += 1;
       }
     }
