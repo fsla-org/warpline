@@ -230,6 +230,8 @@ def _probe_diagnostics_impl(ctx):
     args.add("--deadline-s", str(ctx.attr.deadline_s))
     if ctx.attr.checked:
         args.add("--checked", ctx.files.checked[0].path)
+    if ctx.attr.groups:
+        args.add_all("--groups", [str(g) for g in ctx.attr.groups])
     ctx.actions.run(
         executable = ctx.executable._diagnose,
         arguments = [args],
@@ -251,11 +253,12 @@ _probe_diagnostics = rule(
         "phase": attr.string(mandatory = True, values = ["check", "full"], doc = "the correctness pass, or the core cases then the sweeps then the optional ones"),
         "deadline_s": attr.int(mandatory = True, doc = "the seconds the runner gives the cases before it records the rest as skipped (under the action's timeout)"),
         "checked": attr.label(doc = "the correctness pass's directory: a case that killed its process there is not run again"),
+        "groups": attr.int_list(doc = "the manifest's groups whose cases it runs (`diagnose.py --groups`); empty: every group"),
         "_diagnose": attr.label(default = "//probes/record:diagnose", executable = True, cfg = config.exec(DEVICE)),
     },
 )
 
-def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, tags):
+def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, groups, tags):
     #: the runner's deadline: the action's timeout less its start (the box's environment, the tables' fill) and the summary
     _probe_diagnostics(
         name = name,
@@ -263,6 +266,7 @@ def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clo
         phase = "full" if checked else "check",
         deadline_s = timeout_s - 300,
         checked = checked,
+        groups = groups,
         tags = tags,
         visibility = visibility,
         **device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity or None)
@@ -277,7 +281,8 @@ probe_diagnostics = macro(
         "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at"),
         "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`)"),
         "checked": attr.label(configurable = False, doc = "the correctness pass's target: given, this is the full run behind it; absent, this is the pass"),
+        "groups": attr.int_list(default = [], configurable = False, doc = "the manifest's groups whose cases it runs alone (a session of its own for them); empty: every group"),
         "tags": attr.string_list(configurable = False),
     },
-    doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it.",
+    doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it; every group's cases, or `groups`' alone.",
 )

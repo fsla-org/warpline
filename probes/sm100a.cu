@@ -11,6 +11,7 @@
 //   sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...
 #include "common/diag_tensor.cuh"
 #include "common/diag_moves.cuh"
+#include "common/diag_register.cuh"
 #include "common/diag_supply.cuh"
 #include "common/diag_tmem.cuh"
 #include "common/diagnose.cuh"
@@ -93,7 +94,8 @@ std::string bf16_params(int m, int n, int depth, const std::string& mode, const 
 
 //: THE DIAGNOSTIC CASES (docs/specs/probes/diagnostics.md), each group's core cases first: group 1 (the tensor step's shapes,
 //: lane placements, issue and bursts), 2 (tensor memory's transfers and their overlap with the step), 3 (the unsigned integer Gram
-//: and its mix with bf16), 4 (hand-offs, matrix moves, instruction issue), 5 (contention and supply). Every shape run is legal by
+//: and its mix with bf16), 4 (hand-offs, matrix moves, instruction issue), 5 (contention and supply), 6 (the register MMA carry:
+//: the warp MMA's rate, the wide tensor-memory round trip, the fold and the readout on one SM). Every shape run is legal by
 //: the PTX ISA (Table 48: kind::f16, cta_group::1, M64 and M128 take N 8 to 256 in steps of 8); the M128 widths CUTLASS's UMMA
 //: refuses (N not a multiple of 16) are ISOLATED (each its own process, early in the correctness pass), their neighbour 8
 //: columns wider run beside them. A hand-off item not implemented is listed, never run, with its reason
@@ -352,6 +354,68 @@ std::vector<DiagCase> sm100a_cases() {
   v.push_back(diag_case("g5.overlap.mma_math_drain", 5, Tier::sweep, overlap_case<false>, {13, 128, 128},
                         "\"roles\": \"mma+loads+math\", \"m\": 128, \"n\": 128, \"a\": \"smem\"",
                         "the same with 4 warps draining an independent completed tile from tensor memory", 6));
+  // ---- group 6: the register MMA carry: the warp MMA (bf16, f16 the control) at 1, 4, 8 and 12 warps, one chain and nine (five)
+  // independent N8 groups at K16 and K32; the wide tensor-memory round trip; the fold and the readout alone and together
+  const auto rmma_params = [](const char* dtype, int groups, int ksteps, int warps) {
+    return std::string("\"op\": \"mma.sync.m16n8k16\", \"dtype\": \"") + dtype + "\", \"groups\": " + num(groups) + ", \"n\": " +
+           num(8 * groups) + ", \"k\": " + num(16 * ksteps) + ", \"warps\": " + num(warps) + ", \"chain\": " + (groups == 1 ? "true" : "false");
+  };
+  for (int warps : {1, 4, 8, 12}) {
+    v.push_back(diag_case("g6.rmma.bf16.chain.w" + num(warps), 6, Tier::core, rmma_case, {kRmmaBf16, 1, 1, warps},
+                          rmma_params("bf16.f32", 1, 1, warps),
+                          "mma.sync m16n8k16 bf16 into f32, one accumulator a warp, each MMA into the one before it, " + num(warps) +
+                              " warps a CTA alone on its SM",
+                          0.3));
+    for (int ksteps : {1, 2})
+      v.push_back(diag_case("g6.rmma.bf16.n72.k" + num(16 * ksteps) + ".w" + num(warps), 6, Tier::core, rmma_case,
+                            {kRmmaBf16, 9, ksteps, warps}, rmma_params("bf16.f32", 9, ksteps, warps),
+                            "mma.sync m16n8k16 bf16 into f32, 9 independent N8 groups a warp (M16 N72, 36 f32 a thread) sharing one A, "
+                            "each its own B, " + num(ksteps) + " K16 step(s) into a group before the next (" + (ksteps == 1 ? "a K16 fold" : "a K32 readout") +
+                                "), " + num(warps) + " warps",
+                            0.3));
+  }
+  for (int warps : {1, 4, 8, 12}) {
+    for (int ksteps : {1, 2})
+      v.push_back(diag_case("g6.rmma.bf16.n40.k" + num(16 * ksteps) + ".w" + num(warps), 6, Tier::sweep, rmma_case,
+                            {kRmmaBf16, 5, ksteps, warps}, rmma_params("bf16.f32", 5, ksteps, warps),
+                            "the same at 5 groups (N40), " + num(ksteps) + " K16 step(s) a group, " + num(warps) + " warps", 0.3));
+    v.push_back(diag_case("g6.rmma.f16.chain.w" + num(warps), 6, Tier::sweep, rmma_case, {kRmmaF16, 1, 1, warps},
+                          rmma_params("f16.f32", 1, 1, warps), "the f16 control (the card's tensor row's instruction): one chain, " + num(warps) + " warps",
+                          0.3));
+    v.push_back(diag_case("g6.rmma.f16.n72.k16.w" + num(warps), 6, Tier::sweep, rmma_case, {kRmmaF16, 9, 1, warps},
+                          rmma_params("f16.f32", 9, 1, warps), "the f16 control: 9 independent N8 groups, K16, " + num(warps) + " warps", 0.3));
+  }
+  const char* wide_about[] = {"the load pair and its one wait::ld, every word folded into a sum", "the store pair alone (wait::st once a rotation)",
+                              "load, every word + 1.0, store", "load, a K16 x N bf16 burst (one MMA an N8 group, C the loaded words), store",
+                              "the load pair, its one wait and a first dependent use between two reads of the cycle counter"};
+  for (int groups : {9, 5})
+    for (int mode = kWLoad; mode <= kWFirst; ++mode)
+      for (int pre : {0, 1}) {
+        if (pre && mode != kWLoad && mode != kWTripMma) continue;
+        const std::string pair = groups == 9 ? "16x256b.x8+x1" : "16x256b.x4+x1";
+        v.push_back(diag_case("g6.tmem.n" + num(8 * groups) + "." + kWideNames[mode] + (pre ? ".prefetch" : ""), 6,
+                              groups == 9 ? Tier::core : Tier::sweep, wide_case, {mode, groups, pre},
+                              "\"op\": \"tcgen05." + pair + "\", \"n\": " + num(8 * groups) + ", \"mode\": \"" + kWideNames[mode] +
+                                  "\", \"prefetch\": " + (pre ? "true" : "false") + ", \"warps\": 4",
+                              std::string("4 warps, each its quarter's 8 stripes of 16 rows x ") + num(8 * groups) + " f32 (" + pair + "), " +
+                                  wide_about[mode] + (pre ? "; the next stripe's load issued before the current one is consumed" : "; one live stripe"),
+                              0.3));
+      }
+  for (int dense : {0, 1})
+    for (int red : {0, 1})
+      for (int shared : {0, 1}) {
+        if (shared && !red) continue;
+        v.push_back(diag_case(std::string("g6.mix.") + (dense ? "dense" : "sparse") + (red ? ".red" : ".local") + (shared ? ".shared_rows" : ""),
+                              6, shared ? Tier::sweep : Tier::core, carry_case, {dense, red, shared},
+                              std::string("\"mix\": \"") + (dense ? "dense" : "sparse") + "\", \"epilogue\": \"" + (red ? "red" : "local") +
+                                  "\", \"rows\": \"" + (shared ? "shared" : "own") + "\", \"fold_warps\": 4, \"read_warps\": 8",
+                              std::string("4 fold warps (the N72 round trip, ") + (dense ? "64" : "46") + " K16 bursts an epoch) and 8 readout warps (" +
+                                  (dense ? "24" : "23") + " K32 x N72 strips an epoch, " +
+                                  (red ? std::string("16 red.global.add.v2.f32 and 2 mass reductions a warp a strip, ") + (shared ? "every CTA's rows one" : "a CTA's own rows")
+                                       : std::string("the totals kept in registers")) +
+                                  "), one 512-thread CTA an SM: each role alone and both together",
+                              1));
+      }
   return v;
 }
 

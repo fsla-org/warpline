@@ -43,7 +43,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(seen), len(self.cases))
 
     def test_every_group_has_core_cases(self):
-        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5})
+        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6})
 
     def test_an_omitted_item_says_why_and_is_never_run(self):
         omitted = [c for c in self.cases if not c["supported"]]
@@ -96,6 +96,27 @@ class Manifest(unittest.TestCase):
             for path in ("tmem.red_v2", "tmem.red_v4", "tmem.bulk", "tmem.stage", "smem.bulk"):
                 case = next(c for c in self.cases if c["case"] == f"g5.bulk_red.{path}.{start}")
                 self.assertEqual((case["tier"], case["params"]["rows"], case["params"]["channels"]), ("core", 1024, 64))
+
+    def test_the_register_carry_is_whole(self):
+        """Group 6: the bf16 warp MMA at 1, 4, 8 and 12 warps, one chain and nine groups at K16 and K32 (core), five groups and the
+        f16 control beside (sweep); the N72 round trip's load, store, update and MMA burst, one live stripe and the prefetch, and
+        the dependent pair's first use (core), N40 beside (sweep); the fold and the readout, sparse and dense, local and reduced
+        (core), every CTA's rows one (sweep)."""
+        tier = {c["case"]: c["tier"] for c in self.cases if c["group"] == 6}
+        for warps in (1, 4, 8, 12):
+            for head in ("bf16.chain", "bf16.n72.k16", "bf16.n72.k32"):
+                self.assertEqual(tier[f"g6.rmma.{head}.w{warps}"], "core")
+            for head in ("bf16.n40.k16", "bf16.n40.k32", "f16.chain", "f16.n72.k16"):
+                self.assertEqual(tier[f"g6.rmma.{head}.w{warps}"], "sweep")
+        for n, t in ((72, "core"), (40, "sweep")):
+            for mode in ("ld", "ld.prefetch", "st", "trip", "trip_mma", "trip_mma.prefetch", "first_use"):
+                self.assertEqual(tier[f"g6.tmem.n{n}.{mode}"], t)
+        for mix in ("sparse", "dense"):
+            for epilogue in ("local", "red"):
+                self.assertEqual(tier[f"g6.mix.{mix}.{epilogue}"], "core")
+            self.assertEqual(tier[f"g6.mix.{mix}.red.shared_rows"], "sweep")
+        self.assertEqual(len(tier), 4 * 7 + 2 * 7 + 6)
+        self.assertFalse(any(c["isolated"] for c in self.cases if c["group"] == 6))
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:
@@ -241,6 +262,17 @@ class Runner(unittest.TestCase):
             self.assertTrue(how[case].startswith("skipped: a probe process did not start its first case"), how)
         self.assertTrue(summary["stopped"].startswith("a probe process did not start its first case"), summary)
         self.assertEqual((where / "order.txt").read_text().split("\n"), ["core.a crash.b core.c", ""])
+
+    def test_a_session_of_its_groups_alone(self):
+        """`--groups`: the pass and the run take the manifest's cases of those groups alone; the summary names the groups and
+        misses no case of another."""
+        where = Path(tempfile.mkdtemp())
+        probe = self.stand_in(where)
+        self.assertEqual(diagnose.run(probe, where / "check", "c0ffee", "check", None, 60, [2]), 0)
+        summary = json.loads((where / "check" / "diagnostics.json").read_text())
+        self.assertEqual((summary["groups"], summary["cases"], summary["missing"]), ([2], 2, []))
+        self.assertEqual(set(summary["states"]), {"hang.d", "core.e"})
+        self.assertEqual((where / "order.txt").read_text().split("\n"), ["hang.d core.e", ""])
 
     def test_the_probe_reads_no_input(self):
         where = Path(tempfile.mkdtemp())

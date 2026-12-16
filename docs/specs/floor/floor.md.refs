@@ -25,7 +25,7 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "02d79ffac21e", "reviewed": true, "sha256": "c18a0b45e6cc414f", "target": "docs/specs/probes/clocks.md#device-streams"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "8c4d428d539116cc", "target": "docs/specs/probes/clocks.md#light-load"}
-{"pinned_at": "629b6b3d715d", "reviewed": true, "sha256": "4e16054594bff190", "target": "docs/specs/probes/diagnostics.md#the-session"}
+{"pinned_at": "c386119d61d5", "reviewed": true, "sha256": "d19182fe778b6ea0", "target": "docs/specs/probes/diagnostics.md#the-session"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
 {"pinned_at": "5cc42ecc868c", "reviewed": true, "sha256": "7ebbc0fadf3b0956", "target": "docs/specs/run/run-manifest.md#one-launch"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "6c593c4ae41a35b5", "target": "docs/specs/run/run-manifest.md#the-twin"}

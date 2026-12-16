@@ -5,6 +5,9 @@ locked SM clock, every case's line kept, and the result read back as tables.
     python -m diagnose --probe-bin sm100a.bin --out DIR --commit C --phase full --checked D  # the cases behind it
     python -m diagnose --read DIR [DIR ...]                                                  # the tables of a result
 
+`--groups G ...` takes the manifest's cases of those groups alone, the pass's and the run's (a session of its own for a group);
+the summary names the groups (`groups`), and a case of another group is no case of the run (never `missing`).
+
 THE PASS (`check`): every case of the manifest (`<probe> --cases`) once with its work cut short and its checks whole
 (`--quick`): first the ISOLATED cases (the manifest's `isolated`: a shape whose acceptance by the hardware is unproven), each in
 a process of its own (`DIR/check-isolated.jsonl`), then the rest group by group (`DIR/check-g<group>.jsonl`). THE RUN (`full`):
@@ -264,7 +267,8 @@ def crashed_in(checked: Path | None) -> dict[str, str]:
     return out
 
 
-def summary(out: Path, doc: dict, phase: str, commit: str, failures: list[dict], stopped: str | None = None) -> dict:
+def summary(out: Path, doc: dict, phase: str, commit: str, failures: list[dict], stopped: str | None = None,
+            groups: list[int] | None = None) -> dict:
     """THE SUMMARY of a directory's case files, what the run did: every case's file and how it was lost where it was (`how`, the
     runner's), the cases no line names (`missing`), the processes that failed after their last line (`process_failures`) and
     why the runner stopped where it did (`stopped`); the lines' validity is the reader's (`judged`)."""
@@ -277,11 +281,11 @@ def summary(out: Path, doc: dict, phase: str, commit: str, failures: list[dict],
     missing = [c["case"] for c in doc.get("cases", []) if c["case"] not in states]
     return {"format": FORMAT, "phase": phase, "program": doc.get("program"), "commit": commit, "card": card,
             "locked_mhz": int(os.environ.get("FSLA_GPU_CLOCK_MHZ", "0") or 0) or lock, "cases": len(doc.get("cases", [])),
-            "written": len(states), "missing": missing, "process_failures": failures,
+            "written": len(states), "missing": missing, "process_failures": failures, **({"groups": groups} if groups else {}),
             **({"stopped": stopped} if stopped else {}), "states": states}
 
 
-def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, deadline_s: float) -> int:
+def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, deadline_s: float, groups: list[int] | None = None) -> int:
     started = time.monotonic()
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "diagnose.log"
@@ -297,9 +301,11 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
     except (subprocess.SubprocessError, OSError, json.JSONDecodeError) as e:
         #: no manifest, no case: the summary says so and the run still ends (the box's next actions run behind it)
         log(f"diagnose: no case manifest from {probe}: {e}")
-        (out / "diagnostics.json").write_text(json.dumps(summary(out, {}, phase, commit, failures, f"no case manifest: {e}"),
+        (out / "diagnostics.json").write_text(json.dumps(summary(out, {}, phase, commit, failures, f"no case manifest: {e}", groups),
                                                          indent=1) + "\n")
         return 0
+    if groups:
+        doc = {**doc, "cases": [c for c in doc["cases"] if c["group"] in groups]}
     deadline = started + deadline_s
     gone = crashed_in(checked)
     stopped, why = None, None
@@ -326,7 +332,7 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
     except Exception as e:  # the cases written stand, and the summary is written
         stopped = f"the runner stopped: {e!r}"
         log(f"diagnose: {stopped}")
-    (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit, failures, stopped), indent=1) + "\n")
+    (out / "diagnostics.json").write_text(json.dumps(summary(out, doc, phase, commit, failures, stopped, groups), indent=1) + "\n")
     log(f"diagnose: {phase} done in {time.monotonic() - started:.0f} s")
     return 0
 
@@ -535,6 +541,7 @@ def main(argv=None) -> int:
     ap.add_argument("--phase", choices=("check", "full"), default="full")
     ap.add_argument("--checked", type=Path, help="the correctness pass's directory (the full run's)")
     ap.add_argument("--deadline-s", type=float, default=3300, help="the seconds the cases get before the rest are skipped")
+    ap.add_argument("--groups", nargs="+", type=int, help="the manifest's cases of these groups alone (default: every group)")
     ap.add_argument("--read", nargs="+", type=Path, help="print the tables of result directories, run nothing")
     a = ap.parse_args(argv)
     here = Path(os.environ.get("BUILD_WORKING_DIRECTORY", "."))
@@ -544,7 +551,7 @@ def main(argv=None) -> int:
     if not a.probe_bin or not a.out or not a.commit:
         raise SystemExit("diagnose: give --probe-bin, --out and --commit (or --read)")
     probe = a.probe_bin if a.probe_bin.exists() else here / a.probe_bin
-    return run(probe.resolve(), a.out, a.commit, a.phase, a.checked, a.deadline_s)
+    return run(probe.resolve(), a.out, a.commit, a.phase, a.checked, a.deadline_s, a.groups)
 
 
 if __name__ == "__main__":

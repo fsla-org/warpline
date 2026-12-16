@@ -7,6 +7,7 @@ applies-to:
   - "probes/common/diag_tmem.cuh"
   - "probes/common/diag_moves.cuh"
   - "probes/common/diag_supply.cuh"
+  - "probes/common/diag_register.cuh"
   - "probes/sm100a.cu"
   - "probes/record/diagnose.py"
   - "bazel/private/recording.bzl"
@@ -16,7 +17,7 @@ applies-to:
 ### A case
 
 A DIAGNOSTIC is a measurement of a card that is no rate of the card: a schedule's cost, a mixed test, a transfer's layout, a
-contention. Each is a CASE: an identifier unique in the program (`g1.m64.halves.n72.d8`), its group (1 to 5), its tier (`core`,
+contention. Each is a CASE: an identifier unique in the program (`g1.m64.halves.n72.d8`), its group (1 to 6), its tier (`core`,
 `sweep`, `optional`), its parameters as JSON (its identity in the result, unique within its group), what it measures, its expected
 seconds, whether it is RUN (an item of the hand-off not implemented is listed `supported: false`, never run, its reason
 `omitted: not implemented: ...`) and whether it is ISOLATED (a shape the PTX ISA allows whose acceptance by the hardware is
@@ -123,6 +124,39 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    projection beside four warps of f32 multiply-adds, a five-step butterfly reduction over the warp carried into the next trip,
    and reciprocal and root steps (and a tensor-memory drain), calibrated as group 2's. A case's `source` says what serves it
    (`l2`, `hbm`); its cycles are L2 or HBM work counted in SM cycles at the lock.
+6. THE REGISTER MMA CARRY (`diag_register.cuh`): a warp that expands a small dense tile, contracts it at once by warp MMAs
+   (`mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32`) and updates a persistent f32 state in tensor memory or reduces its
+   output from registers. THE WARP MMA (`g6.rmma.*`): 1, 4, 8 and 12 warps a CTA alone on its SM, one dependent chain, and nine
+   independent N8 groups (M16 N72, 36 f32 a thread) sharing one A, each its own B, at one K16 step a group a trip (a fold) and
+   two (a readout's K32), five groups (N40) and the f16 control (the card's `tensor` row's instruction) beside: warp MMAs a cycle
+   an SM and a warp's cycles a MMA, every fragment its own word of global memory read once (no copy of one register into
+   another), the loop its MMAs and its counter alone (the build holds its instructions exactly), every accumulator held. The
+   assembler issues a K32 trip as the nine first steps, then the nine second ones (each group's two steps nine apart), the
+   order a compiled readout gets; the chain is the dependent form. THE WIDE ROUND TRIP (`g6.tmem.*`): four warps, each its lane
+   quarter's 8 stripes of 16 rows x 72 f32 (the two 16-lane halves in four 128-column slabs, disjoint, a rotation of 8 trips,
+   `tcgen05.wait::st` before a stripe is loaded again), moved by `tcgen05.ld.sync.aligned.16x256b.x8.b32` and the `.x1` at
+   column + 64 and one `wait::ld`, stored by the matching `tcgen05.st` pair: the loads alone (every word folded), the stores
+   alone, the round trip with every word + 1.0, and with a K16 x N72 bf16 burst (nine MMAs whose C is the loaded words, the
+   `.16x256b` layout being the m16n8 accumulator's: group g's registers 4 g to + 3); one live stripe against the next stripe's
+   load issued before the current one is consumed (the loads alone and the burst); and THE FIRST USE, a chain of pairs each
+   addressed by the last's first use (a word of each load), so a trip is the pair's latency, its one wait and a first dependent
+   use; N40 (`.x4` and `.x1` at + 32) beside. The `.x1` is issued first: the assembler keeps tensor-memory loads in order but
+   places each as late as its first reader allows, so an `.x1` after the `.x8` issued only once a reader had the `.x8`'s first
+   words; ahead of it, both loads are in flight before any reader (held in the listing). Every word of the 512 columns is held
+   after the last launch (each stripe's update times its visits, every untouched column and lane its first word), a load's
+   sums against the layout's words; cycles a trip of the four warps and bytes a cycle each way. THE COEXISTENCE (`g6.mix.*`):
+   one CTA of 512 threads, FOLD warps 0-3 (the N72 round trip with a K16 A in registers, eight value octets of B by
+   `ldmatrix.sync.aligned.m8n8.x2.trans.shared.b16`, the ninth B bf16 ones, a second K16 burst on the live accumulators where the
+   schedule says) and READOUT warps 4-11 (strips of K32 x N72, two A fragments in registers, 18 octets by the same `ldmatrix`,
+   each 256 contiguous bytes: no bank conflict, nine f32 groups), each role its own stream, no rendezvous inside the span: an
+   epoch of the sparse reference is 32 fold round trips (8 a fold warp), 46 K16 bursts (14 second contributions) and 23 strips,
+   the dense control 32 round trips of two bursts and 24 strips, ownership rotated each epoch, 512 epochs. The readout's
+   epilogue LOCAL (its 36 words into the thread's totals) or RED (16 `red.global.add.v2.f32` a warp a strip and two mass
+   `red.global.add.f32` from the first lane of each four-lane group, which the assembler branches around: its convergence
+   region the case's cost; a `fence.acq_rel.gpu` before the readout's end), its rows a CTA's own or every CTA's one (SHARED).
+   Each role alone and both together, the same kernel, registers, work and dependencies: the whole span, each role's last warp's
+   end, and the whole over max(alone) and over sum(alone), every sample; tensor memory, the rows and masses, or the totals held
+   after each. No case of the group claims anything of a kernel's latency.
 
 ### What is omitted
 
@@ -146,7 +180,8 @@ started` or `unkillable` and every case left `skipped`; a process that fails aft
 summary (`process_failures`); a case the pass lost (its line's `how`) is not run again, its line saying so; past the
 runner's deadline (the action's timeout less 300 seconds) the cases left are written `skipped`. Nothing is dropped and
 nothing judged: `diagnostics.json` sums up what the run did (each case's file and how it was lost where it was, the cases no
-line names, the failed processes), and the runner exits 0 with it (no manifest: a summary that says so). `--read DIR...`
+line names, the failed processes), and the runner exits 0 with it (no manifest: a summary that says so). A session of some groups alone takes
+`--groups G...` (the pass and the run of those groups' cases; its summary names them). `--read DIR...`
 judges and prints, the directories in any order, a case's full-run line over its pass line but never a lost line (`how`,
 no series) over an observation (the pass's kept, the full run's loss named beside it):
 group 1's cycles a step by width and depth, a
@@ -191,6 +226,14 @@ whatever it ended with (`;`, never `&&`), within the box's idle hold:
     bazel build --gpu_work --keep_going //probes/record:b200_check.store //probes/record:b200_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_check/<run>/b200_check <records>/warpline/probes/record/b200_diagnostics/<run>/b200_diagnostics
 
+THE B200's REGISTER-MMA SESSION is group 6 alone (`:b200_register_check` and `:b200_register_diagnostics`, `groups = [6]`), on
+the same box (affinity `b200`, `card_b200`) at the same lock (1500 MHz), its pass and its run each their own sample and store,
+depending on no lock and no other diagnostic; its worst case is its timeouts, 600 + 900 = 1,500 s, 0.42 h, about $1.4 at
+$3.3/h before the box's start:
+
+    bazel build --gpu_work --keep_going //probes/record:b200_register_check.store //probes/record:b200_register_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_register_check/<run>/b200_register_check <records>/warpline/probes/record/b200_register_diagnostics/<run>/b200_register_diagnostics
+
 `//probes:sm100a_check` holds every diagnostic kernel to the SASS rules, its own declarations in
 `probes/common/sm_100a.declarations.json` (its stamps, the dealloc's calls, a single issuer's joins); `//probes/record:test_diagnose`
 holds the manifest (every case once, every group's core, the hand-off's widths run at the same N, the restricted widths isolated
@@ -229,3 +272,8 @@ Blake (2026-12-14), on the fourth reviews (an action on the box ends only when e
 process the driver holds fails it whatever the runner writes): raw data is never blocked by judging it, the stores take what
 completed, and the card first, so a diagnostic cannot cost the card: one failed action costs only itself (a store a lock, the
 pass's and the run's their own) and the diagnostics depend on no lock (the session two commands in order).
+
+Blake (2026-12-15), evaluating a register-MMA form of the carry (a warp expands a small dense tile, contracts it at once by bf16
+warp MMAs and updates its f32 state in tensor memory or reduces its output from registers): the B200's register probes, the
+warp MMA's bf16 rate and dependence, the wide tensor-memory round trip and the fold and the readout on one SM with and without
+the global reductions, in one session of their own; diagnostics of the card, which claim nothing of FSLA's latency.
