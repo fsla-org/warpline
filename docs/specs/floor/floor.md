@@ -587,9 +587,9 @@ checkers](../checker/manifest.md)). The bound holds the time and every counter; 
 
 A KERNEL'S TIME is a TIMING SESSION'S OUTPUT, a build output: the sample directory fsla-devtools' `device_session` writes as its
 action's output (or the `session.json` in it), read by `floor.timed`: the session's one member's median GPU time over its timed
-calls (its `pooled` `gpu_ms`) and the SM clock it ran at, the median of its calls' own clocks (`pooled` `sm_ghz`), or the mean of
+calls (its `pooled` `gpu_ms`, the span of a CUDA graph replay of its call) and the SM clock it ran at, the median of its calls' own clocks (`pooled` `sm_ghz`), or the mean of
 the session's clock readings before and after where its calls read none. A session of other than one member, a failed member, one
-that traced nothing (no GPU time) and one that read no clock are refused by name. `floor --timing TIMING` takes it, the time and
+whose member holds no GPU time and one that read no clock are refused by name. `floor --timing TIMING` takes it, the time and
 its clock at once.
 
 A KERNEL'S TIME IS JUDGED BY TWO TESTS, each over build outputs alone; neither reads a store, which is a record of what was run,

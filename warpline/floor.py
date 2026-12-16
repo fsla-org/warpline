@@ -893,11 +893,11 @@ TIMING_FILE = "session.json"
 def timed(path: str) -> dict:
     """A KERNEL'S TIME, read from a TIMING SESSION'S OUTPUT (docs/specs/floor/floor.md#a-kernels-time): the sample directory
     fsla-devtools' `device_session` writes as its action's output, or the `session.json` in it -- a build output, never a
-    store's. The session's one member's median GPU time over its timed calls (its `pooled` `gpu_ms`, the stopwatch's device
-    time of its kernels), in nanoseconds, and the SM clock it ran at, GHz: the median of its timed calls' own clocks (`pooled`
+    store's. The session's one member's median GPU time over its timed calls (its `pooled` `gpu_ms`, the span of a CUDA graph
+    replay of its call), in nanoseconds, and the SM clock it ran at, GHz: the median of its timed calls' own clocks (`pooled`
     `sm_ghz`), or, where its calls read none, the mean of the session's clock readings before and after. `{"ns", "clock_ghz",
-    "run", "member"}`. Refused by name: a session of other than one member, a failed member, one that traced nothing
-    (`trace = []`: no GPU time), one that read no clock."""
+    "run", "member"}`. Refused by name: a session of other than one member, a failed member, one whose member holds no
+    GPU time, one that read no clock."""
     given = Path(path)
     file = given / TIMING_FILE if given.is_dir() else given
     try:
@@ -914,7 +914,7 @@ def timed(path: str) -> dict:
         raise FloorError(f"{file}: its member {member.get('owner')} failed: {member.get('error')}")
     pooled = member.get("pooled") or {}
     if pooled.get("gpu_ms") is None:
-        raise FloorError(f"{file}: its member holds no GPU time (a session that traced nothing, `trace = []`, has none)")
+        raise FloorError(f"{file}: its member holds no GPU time")
     clock = session.get("clock") or {}
     ghz = pooled.get("sm_ghz")
     if ghz is None and clock.get("before") and clock.get("after"):
