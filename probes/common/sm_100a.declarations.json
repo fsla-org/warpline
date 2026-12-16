@@ -226,7 +226,7 @@
   {"kernel": "^void probes::tmem_wide<\\(int\\)2, \\(int\\)5, \\(bool\\)0>\\(", "check": "bound", "figure": "loops/(diag_register\\.cuh/1|loop 1)/class/float", "exactly": 160,
    "reason": "TRIP at N40: a rotation's 8 stripes of 20 words, each + 1.0"},
   {"kernel": "^void probes::tmem_wide<\\(int\\)[0234], \\(int\\)[59], \\(bool\\)0>\\(", "rule": "tensor_load_in_trip", "allow": 17,
-   "reason": "the ROUND TRIP is its trip: each stripe's load pair waited for and its words used in the trip that loads it (one live stripe; FIRST a dependent chain by design), 16 loads a rotation; the one more is the dump's after the span (`tm_dump`, untimed)"},
+   "reason": "the ROUND TRIP is its trip: each stripe's load pair waited for and its words used in the trip that loads it, 16 loads a rotation (ONE LIVE STRIPE, held not by the wait, which is no instruction, but by what the next pair needs: LOAD's is addressed by the sum of the last's words masked by a runtime zero, a round trip's issues after the last's store (both asm volatile), FIRST's is addressed by the last's first use); the one more is the dump's after the span (`tm_dump`, untimed)"},
   {"kernel": "^void probes::tmem_wide<\\(int\\)[03], \\(int\\)[59], \\(bool\\)1>\\(", "rule": "tensor_load_in_trip", "allow": 15,
    "reason": "PREFETCH: each stripe's pair is loaded a trip ahead, but the trips of a rotation are one loop trip (unrolled), so its loads are read in the loop trip that issues them, all but the last trip's (read by the next rotation): 14; the one more is the dump's after the span"},
   {"kernel": "^void probes::tmem_wide<\\(int\\)1, \\(int\\)[59], \\(bool\\)0>\\(", "rule": "tensor_load_in_trip", "allow": 1,

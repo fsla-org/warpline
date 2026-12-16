@@ -20,9 +20,11 @@
 // stores alone), TRIP (load, every word + 1.0, store), TRIP_MMA (load, a K16 x N(8 G) bf16 burst: one MMA a group, C the loaded
 // words, store) and FIRST (a chain of pairs, each addressed by the last's first use: a word of each of its loads, masked by a
 // runtime zero, so a trip is the pair's latency, its one wait and a first dependent use). PRE (LOAD and TRIP_MMA): the next
-// stripe's load issued before the current one is consumed (two stripes' registers), against one live stripe; in the listing the
-// next stripe's pair issues before the current stripe's store (one live stripe: after it), the assembler interleaving the two
-// stripes' MMAs. The register a word is in is the `.16x256b` layout (diag_tmem.cuh's HYPOTHESIS H, repetition r of an `.xN` at
+// stripe's load issued before the current one is consumed (two stripes' registers), against one live stripe (LOAD's next pair
+// addressed by the sum of the last's words, masked by the runtime zero: `wait::ld` is no instruction, so without it the
+// assembler issues the next pair among the last's readers); in the listing the next stripe's pair issues before the current
+// stripe's store (one live stripe: after it), the assembler interleaving the two stripes' MMAs, but in a rotation's last trip
+// after the store and the rotation's one wait::st. The register a word is in is the `.16x256b` layout (diag_tmem.cuh's HYPOTHESIS H, repetition r of an `.xN` at
 // columns 8 r: register 4 g + j at lane `h_lane(t, j)`, column 8 g + `h_col(t, j)`), which is the m16n8 accumulator's: group
 // g's C fragment, so TRIP_MMA's MMAs read and write the loaded registers in place, and its increments (`wide_a`, `wide_b`: A by
 // row and k half, B by column and k half) land where the layout says, every word of the 512 columns held after the last launch
@@ -274,7 +276,8 @@ __device__ __forceinline__ void stripe_update(uint32_t (&r)[4 * G], float one, c
 }
 
 //: ONE TRIP of stripe I: one live stripe (`cur`), or (PRE) the next stripe's load issued into `nxt` before `cur` is consumed (the
-//: last trip of the launch issues none: `more`). The first trip's load is issued before the loop
+//: last trip of the launch issues none: `more`; a round trip's last trip of a rotation issues it after its store and the
+//: rotation's wait::st). The first trip's load is issued before the loop
 template <int MODE, int G, bool PRE, int I>
 __device__ __forceinline__ void wide_trip(uint32_t base, int w, uint32_t (&cur)[4 * G], uint32_t (&nxt)[4 * G], bool more, float one,
                                           const uint32_t (&a)[4], const uint32_t (&b)[G][2], const uint32_t (&tag)[4 * G], uint32_t& sum,
@@ -294,14 +297,24 @@ __device__ __forceinline__ void wide_trip(uint32_t base, int w, uint32_t (&cur)[
     sum += chain;
 #pragma unroll
     for (int q = 0; q < 4 * G; ++q) sum += cur[q];
+  } else if constexpr (PRE && J == 0 && MODE != kWLoad) {
+    //: THE ROTATION'S LAST TRIP (PRE, a round trip): its stripe updated and stored first, then ONE wait::st for the rotation's 8
+    //: stores, then the next stripe's load: each of the 8 is waited for before it is loaded again (the next stripe, the rotation's
+    //: first, at once; this one six trips on), so no prefetch reads a stripe whose store is in flight
+    wait_ld();
+    stripe_update<MODE, G>(cur, one, a, b);
+    stripe_st<G>(at, cur);
+    tm_wait_st();
+    if (more) stripe_ld<G>(at_next, nxt);
   } else {
     if constexpr (PRE) {
       wait_ld();
-      //: the next stripe is this rotation's first again: its stores waited for before it is loaded (its conflicting reuse)
-      if constexpr (J == 0 && MODE != kWLoad) tm_wait_st();
       if (more) stripe_ld<G>(at_next, nxt);
     } else {
-      stripe_ld<G>(at, cur);
+      //: ONE LIVE STRIPE: LOAD's pair is addressed by the sum of every word of the last (masked by the runtime zero), so it issues
+      //: only once the last stripe is wholly consumed (`wait::ld` is a scoreboard, no instruction of its own: nothing else keeps
+      //: the next pair behind the last's readers); a round trip's pair follows the last's store (both `asm volatile`)
+      stripe_ld<G>(MODE == kWLoad ? at + (sum & zero) : at, cur);
       wait_ld();
     }
     if constexpr (MODE == kWLoad) {
@@ -346,8 +359,8 @@ __global__ void __launch_bounds__(kWarpgroup, 1) tmem_wide(int rotations, float 
   if constexpr (PRE) stripe_ld<G>(base + (stripe_lane(w, 0) << 16) + stripe_col(0), r0);
 #pragma unroll 1
   for (int rot = 0; rot < rotations; ++rot) {
-    //: a rotation's first stripe is the last's first again: its stores waited for before it is loaded or stored (PRE waits before
-    //: its prefetch, in the trip before)
+    //: a rotation's first stripe is the last's first again: its stores waited for before it is loaded or stored (PRE waits in the
+    //: trip before, after that trip's store and before its prefetch)
     if (!PRE && MODE != kWLoad && MODE != kWFirst && rot > 0) tm_wait_st();
     const bool more = rot + 1 < rotations;
     wide_trip<MODE, G, PRE, 0>(base, w, r0, r1, true, one, a, b, tag, sum, chain, zero);

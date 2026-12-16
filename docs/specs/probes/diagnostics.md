@@ -133,11 +133,13 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    another), the loop its MMAs and its counter alone (the build holds its instructions exactly), every accumulator held. The
    assembler issues a K32 trip as the nine first steps, then the nine second ones (each group's two steps nine apart), the
    order a compiled readout gets; the chain is the dependent form. THE WIDE ROUND TRIP (`g6.tmem.*`): four warps, each its lane
-   quarter's 8 stripes of 16 rows x 72 f32 (the two 16-lane halves in four 128-column slabs, disjoint, a rotation of 8 trips,
-   `tcgen05.wait::st` before a stripe is loaded again), moved by `tcgen05.ld.sync.aligned.16x256b.x8.b32` and the `.x1` at
-   column + 64 and one `wait::ld`, stored by the matching `tcgen05.st` pair: the loads alone (every word folded), the stores
-   alone, the round trip with every word + 1.0, and with a K16 x N72 bf16 burst (nine MMAs whose C is the loaded words, the
-   `.16x256b` layout being the m16n8 accumulator's: group g's registers 4 g to + 3); one live stripe against the next stripe's
+   quarter's 8 stripes of 16 rows x 72 f32 (the two 16-lane halves in four 128-column slabs, disjoint, a rotation of 8 trips, one
+   `tcgen05.wait::st` a rotation, after its last store and before any of its stripes is loaded again), moved by
+   `tcgen05.ld.sync.aligned.16x256b.x8.b32` and the `.x1` at column + 64 and one `wait::ld`, stored by the matching `tcgen05.st`
+   pair: the loads alone (every word folded), the stores alone, the round trip with every word + 1.0, and with a K16 x N72 bf16
+   burst (nine MMAs whose C is the loaded words, the `.16x256b` layout being the m16n8 accumulator's: group g's registers 4 g
+   to + 3); one live stripe (the loads alone: the next pair addressed by the sum of the last's words, masked by a runtime zero,
+   since `wait::ld` is no instruction and nothing else keeps the next pair behind the last's readers) against the next stripe's
    load issued before the current one is consumed (the loads alone and the burst); and THE FIRST USE, a chain of pairs each
    addressed by the last's first use (a word of each load), so a trip is the pair's latency, its one wait and a first dependent
    use; N40 (`.x4` and `.x1` at + 32) beside. The `.x1` is issued first: the assembler keeps tensor-memory loads in order but
