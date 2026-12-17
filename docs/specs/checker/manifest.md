@@ -138,6 +138,17 @@ The same figures are in the file, in each kernel's `figures`:
   (`HGMMA.64x16x16.F32.BF16`), each form the kernel holds -- what a `sum` adds: the instructions of an opcode at any form
   (`kernel/forms/LDG.*`), of either of two spellings of one operation (`kernel/forms/(IADD3|IMAD\.IADD).*`), or none of them
   (`exactly: 0`, a sum over no field).
+- <a id="mbarriers"></a>`kernel/mbarriers/<address>/...`: each shared-memory barrier the kernel's code initializes at a constant
+  shared address (`0x408`, the address the code names it by: the CTA's window plus a constant, a kernel's first shared byte at
+  0x400 on `sm_90` and `sm_100`), present only where it initializes one (`warpline/checker/mbarriers.py`): `count`, the count its
+  first initialization stores (`mbarrier.init`'s, read off the first state it writes, `SYNCS.EXCH.64` or `STS.64` of
+  `(0x100000 - count) << 1` and `<< 11`), `inits`, its initializations, and `arrive_sites`, the instructions that arrive on it
+  (`SYNCS.ARRIVE...`, `UTCBAR`, `ARRIVES.LDGSTSBAR`). How many threads reach an arrival a phase is no fact of the code: the kernel
+  declares its barrier's arrivals a phase as a bound, `{"check": "bound", "figure": "kernel/mbarriers/0x408/count", "exactly": 8,
+  "reason": "seven readers' arrivals and the issuer's commit"}`, which refuses a barrier initialized with another count (a C++ port's
+  image release barrier, `mbar_init(..., 1)` where eight arrive: `0x408 count 1, arrive_sites 3`) and a barrier the code no longer
+  initializes at that address (a figure that matches no field). A barrier at an address the code forms otherwise (a per-thread
+  address, a pointer loaded from memory) has no field.
 - A LOOP is a natural loop ([the model](model.md)). Its key holds no source line and no instruction address, because a
   line moves when code above it is edited and an address moves with every edit, and a hash over loop figures must not fire on
   an edit that changed nothing. The listing with source marks (`--lines`) gives, for an instruction, a file and a line (and for

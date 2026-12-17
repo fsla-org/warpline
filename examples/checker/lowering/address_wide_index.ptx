@@ -1,0 +1,42 @@
+// examples/checker/lowering/address_wide_index.ptx -- `address_unfused` fires (2): a loop that forms two element addresses as a
+// 64-bit row offset (`mul.wide.u32` of the row by its stride, a pair) shifted by the element's two bytes (`shl.b64`) and added to a
+// 64-bit base. The assembler multiplies into a pair with no addend and shifts it onto the base with a carry (`IMAD.WIDE.U32 R4, R4,
+// R13, RZ`; `LEA R8, P1, R4, R10, 0x1`; `LEA.HI.X R9, R4, R11, R5, 0x1, P1`): three instructions where one `IMAD.WIDE.U32` by the
+// stride in bytes with the base as its addend forms it.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry address_wide_index(.param .u64 base, .param .u32 trips, .param .u32 stride)
+{
+.reg .b32 %n, %s, %lane, %smem, %row, %a, %b, %i;
+.reg .pred %more;
+.reg .b64 %base, %ta, %tb, %pa, %pb;
+.reg .b16 %ha, %hb;
+.shared .align 16 .b8 rows[4096];
+ld.param.u64 %base, [base];
+ld.param.u32 %n, [trips];
+ld.param.u32 %s, [stride];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, rows;
+mad.lo.u32 %row, %lane, 4, %smem;
+mov.b32 %i, 0;
+LOOP:
+ld.shared.b32 %a, [%row];
+ld.shared.b32 %b, [%row+128];
+mul.wide.u32 %ta, %a, %s;
+shl.b64 %ta, %ta, 1;
+add.s64 %pa, %base, %ta;
+mul.wide.u32 %tb, %b, %s;
+shl.b64 %tb, %tb, 1;
+add.s64 %pb, %base, %tb;
+ld.global.b16 %ha, [%pa];
+ld.global.b16 %hb, [%pb];
+cvt.u32.u16 %a, %ha;
+cvt.u32.u16 %b, %hb;
+add.u32 %a, %a, %b;
+st.shared.b32 [%row+256], %a;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

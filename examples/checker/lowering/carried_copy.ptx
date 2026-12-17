@@ -1,0 +1,37 @@
+// examples/checker/lowering/carried_copy.ptx -- `back_edge_transfers` fires: a loop that prefetches the next trip's eight words while
+// it reads this trip's (`next` loaded, `current` summed, then `current = next`). One set of registers cannot be both, so the assembler
+// copies the eight words round the loop: a run of `IMAD.MOV.U32 Rd, RZ, RZ, Rs` before the back edge.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry carried_copy(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %n, %i, %lane, %smem, %c<8>, %x<8>, %s;
+.reg .pred %more;
+.reg .b64 %src, %p;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mad.lo.u32 %smem, %lane, 4, %smem;
+mul.wide.u32 %p, %lane, 32;
+add.s64 %p, %p, %src;
+ld.global.v4.b32 {%c0, %c1, %c2, %c3}, [%p];
+ld.global.v4.b32 {%c4, %c5, %c6, %c7}, [%p+16];
+mov.b32 %i, 1;
+mov.b32 %s, 0;
+LOOP:
+add.s64 %p, %p, 1024;
+ld.global.v4.b32 {%x0, %x1, %x2, %x3}, [%p];
+ld.global.v4.b32 {%x4, %x5, %x6, %x7}, [%p+16];
+add.u32 %s, %s, %c0; xor.b32 %s, %s, %c1; add.u32 %s, %s, %c2; xor.b32 %s, %s, %c3;
+add.u32 %s, %s, %c4; xor.b32 %s, %s, %c5; add.u32 %s, %s, %c6; xor.b32 %s, %s, %c7;
+st.shared.b32 [%smem], %s;
+mov.b32 %c0, %x0; mov.b32 %c1, %x1; mov.b32 %c2, %x2; mov.b32 %c3, %x3;
+mov.b32 %c4, %x4; mov.b32 %c5, %x5; mov.b32 %c6, %x6; mov.b32 %c7, %x7;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

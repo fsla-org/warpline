@@ -1,0 +1,41 @@
+// examples/checker/lowering/carried_banks.ptx -- `back_edge_transfers` quiet: `carried_copy.ptx` with two banks of registers, the loop
+// unrolled by two so each half prefetches into the bank the other half reads (`a` while `b` is summed, then `b` while `a` is): nothing
+// is copied round the loop.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry carried_banks(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %n, %i, %lane, %smem, %a<8>, %b<8>, %s;
+.reg .pred %more;
+.reg .b64 %src, %p;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mad.lo.u32 %smem, %lane, 4, %smem;
+mul.wide.u32 %p, %lane, 32;
+add.s64 %p, %p, %src;
+ld.global.v4.b32 {%a0, %a1, %a2, %a3}, [%p];
+ld.global.v4.b32 {%a4, %a5, %a6, %a7}, [%p+16];
+mov.b32 %i, 2;
+mov.b32 %s, 0;
+LOOP:
+add.s64 %p, %p, 1024;
+ld.global.v4.b32 {%b0, %b1, %b2, %b3}, [%p];
+ld.global.v4.b32 {%b4, %b5, %b6, %b7}, [%p+16];
+add.u32 %s, %s, %a0; xor.b32 %s, %s, %a1; add.u32 %s, %s, %a2; xor.b32 %s, %s, %a3;
+add.u32 %s, %s, %a4; xor.b32 %s, %s, %a5; add.u32 %s, %s, %a6; xor.b32 %s, %s, %a7;
+st.shared.b32 [%smem], %s;
+add.s64 %p, %p, 1024;
+ld.global.v4.b32 {%a0, %a1, %a2, %a3}, [%p];
+ld.global.v4.b32 {%a4, %a5, %a6, %a7}, [%p+16];
+add.u32 %s, %s, %b0; xor.b32 %s, %s, %b1; add.u32 %s, %s, %b2; xor.b32 %s, %s, %b3;
+add.u32 %s, %s, %b4; xor.b32 %s, %s, %b5; add.u32 %s, %s, %b6; xor.b32 %s, %s, %b7;
+st.shared.b32 [%smem], %s;
+add.u32 %i, %i, 2;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

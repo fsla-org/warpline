@@ -21,6 +21,7 @@ py_library(
         "held.py",
         "loops.py",
         "manifest.py",
+        "mbarriers.py",
         "model.py",
         "ncu.py",
         "notices.py",

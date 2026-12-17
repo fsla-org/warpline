@@ -36,7 +36,7 @@ ARCHITECTURE ([below](#the-opcode-table)). The graph's instruction offsets must 
 | `marks` | instruction address -> `Marks(reads, writes)`, the registers it reads and writes by the life-range listing ([below](#register-pressure)); empty where none was given (then `kernel.registers_of(instruction)` is its operands'), and not part of what makes two kernels equal |
 | `frames` | instruction address -> its inline chain, `(source file, line)` the innermost first and each line it was inlined at after it (`readers.inline_frames` of the same listing as `lines`); empty where none was given, and not part of what makes two kernels equal |
 | `marked` | the kernel's MARKED REGIONS: each `@region` name to its spans (`regions.Span`), the markers of the sources its `frames` name, read under the sources' root (`--source-root`, `regions.with_sources`); empty where they mark none, None where no sources were given; not part of what makes two kernels equal. The rule [`region_marks`](../../guides/writing-a-rule.md#region_marks) reads it |
-| `controls` | instruction address -> its SCHEDULING CONTROL, the fields of its high encoding word (`readers.control`: `stall`, `yield`, `wr` and `rd` the scoreboard barriers it sets, 0 to 5 and 7 for none, `wait` the mask of those it waits on, `reuse`), read from the encoding words `cuobjdump -sass` prints after each instruction (`readers.sass_encodings`); empty for a listing that prints none (one cut by hand); not part of what makes two kernels equal. The scoreboard figures read it ([the scoreboard flow](../../guides/writing-a-rule.md#the-scoreboard-flow): `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`, `tmem_load_waits`) |
+| `controls` | instruction address -> its SCHEDULING CONTROL, the fields of its high encoding word (`readers.control`: `stall`, `yield`, `wr` and `rd` the scoreboard barriers it sets, 0 to 5 and 7 for none, `wait` the mask of those it waits on, `reuse`), read from the encoding words `cuobjdump -sass` prints after each instruction (`readers.sass_encodings`); empty for a listing that prints none (one cut by hand); not part of what makes two kernels equal. The scoreboard figures read it ([the scoreboard flow](../../guides/writing-a-rule.md#the-scoreboard-flow): `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`, `tmem_load_waits`), and `tensor_election_in_loop` its stalls |
 | `architecture` | the architecture its listing names (`code for sm_100a`, `readers.sass_architectures`), as the hardware facts name it (`sm_100`), whose table read it; None where the listing names none; not part of what makes two kernels equal |
 
 `kernel.async_steps` is the steps of kind `async`. `kernel.source_line(address)` is an instruction's SOURCE LINE as a finding
@@ -58,7 +58,10 @@ entry (a write kills a register's earlier definitions, a predicated write kills 
 that reach each instruction, for a rule that asks which instruction made the value a register holds; `model.predicate_defs(instruction)`
 and `model.predicate_uses(instruction)` are the predicates an instruction writes and reads (a compare's first two operands, the
 leading predicate operands of the rest, an add's carry-outs and a barrier reduction's result, `B2R.RESULT RZ, P1`), what a flow over
-predicates passes to `reaching` as its `writes`. `kernel.live_in()` is [register liveness](#register-liveness).
+predicates passes to `reaching` as its `writes`. `model.transfer(opcode, operands)` is whether an instruction is a TRANSFER, a move
+that does no arithmetic (`MOV`, `UMOV`, `R2UR`, `P2R`, `R2P`, `IMAD.MOV.U32 Rd, RZ, RZ, Rs`, an `IMAD` whose factors are `RZ`, `CS2R
+Rd, SRZ`), what a comparison of loops or listings counts apart from integer work; the instruction tables' classes do not change.
+`kernel.live_in()` is [register liveness](#register-liveness).
 
 ### Register liveness
 

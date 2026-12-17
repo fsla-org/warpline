@@ -1,0 +1,39 @@
+// examples/checker/lowering/scale_pairs.ptx -- `paired_scale` fires (4) and `reduction_ftz` fires (4): a loop that scales four pairs of
+// partial sums by one factor and adds each pair to global memory with a two-word reduction. Each value is scaled by its own scalar
+// `mul.rn.f32`, so the assembler issues two `FMUL`s a pair where one packed multiply (`FMUL2`) serves; and `red.global.add.v2.f32`
+// without `.noftz` flushes subnormals: `REDG.E.ADD.F32x2.FTZ`.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry scale_pairs(.param .u64 out, .param .u32 n, .param .f32 s)
+{
+.reg .b32 %n, %i, %lane, %smem, %row;
+.reg .f32 %s, %a<8>, %b<8>;
+.reg .b64 %out, %p;
+.reg .pred %more;
+.shared .align 16 .b8 rows[4096];
+ld.param.u64 %out, [out];
+ld.param.u32 %n, [n];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, rows;
+mad.lo.u32 %row, %lane, 32, %smem;
+mul.wide.u32 %p, %lane, 32;
+add.s64 %p, %p, %out;
+mov.b32 %i, 0;
+LOOP:
+ld.shared.f32 %s, [%smem+4000];
+ld.shared.v4.f32 {%a0, %a1, %a2, %a3}, [%row];
+ld.shared.v4.f32 {%a4, %a5, %a6, %a7}, [%row+16];
+mul.rn.f32 %b0, %a0, %s; mul.rn.f32 %b1, %a1, %s;
+mul.rn.f32 %b2, %a2, %s; mul.rn.f32 %b3, %a3, %s;
+mul.rn.f32 %b4, %a4, %s; mul.rn.f32 %b5, %a5, %s;
+mul.rn.f32 %b6, %a6, %s; mul.rn.f32 %b7, %a7, %s;
+red.global.add.v2.f32 [%p], {%b0, %b1};
+red.global.add.v2.f32 [%p+8], {%b2, %b3};
+red.global.add.v2.f32 [%p+16], {%b4, %b5};
+red.global.add.v2.f32 [%p+24], {%b6, %b7};
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

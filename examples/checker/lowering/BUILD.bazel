@@ -1,6 +1,7 @@
 """THE LOWERING FIGURES' KERNELS (docs/guides/writing-a-rule.md#the-lowering-figures): one kernel a file, PTX the assembler reads as
-written, where `address_unfused`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`
-and `tmem_load_waits` report a figure and where the same kernel in the form each figure's fix names reports a smaller one, compiled for
+written, where `address_unfused`, `uniform_moves`, `copy_zero_fill`, `scoreboard_shared`, `load_write_after_write`, `test_branch_stall`,
+`tmem_load_waits`, `tensor_election_in_loop`, `back_edge_transfers`, `zero_in_loop`, `paired_scale`, `copy_predicate_rebuilt` and
+`reduction_ftz` report a figure and where the same kernel in the form each figure's fix names reports a smaller one, compiled for
 `sm_100a`."""
 
 load("//bazel/private:cuda.bzl", "kernel_outputs_each")

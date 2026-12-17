@@ -81,9 +81,17 @@ class Normalization(unittest.TestCase):
         body = [i("LDL R9, [R1]"), i("STL [R1], R9"), i("STS [R0], R9"), i("LDS R4, [R0]"), i("BAR.SYNC.DEFER_BLOCKING 0x0"),
                 i("LDG.E.128 R20, [R2.64]"), i("EXIT")]
         old = diff(listing({"k": BASE}), listing({"k": body}))["functions"]["k"]["totals"]
-        self.assertEqual(old["new"], {"instructions": 7, "registers": 21, "uniform_registers": 0, "spills": 2, "shared": 2, "barriers": 1,
-                                      "dummies": 0})
+        self.assertEqual(old["new"], {"instructions": 7, "transfers": 0, "registers": 21, "uniform_registers": 0, "spills": 2, "shared": 2,
+                                      "barriers": 1, "dummies": 0})
         self.assertEqual(old["old"]["spills"], 0)
+
+    def test_a_transfer_is_counted_apart_from_integer_work(self):
+        # the moves a two-bank copy leaves at a back edge: counted as transfers, never as IMAD; a multiply written IMAD.U32 stays one
+        moved = BASE[:3] + [i("IMAD.MOV.U32 R7, RZ, RZ, R6"), i("IMAD.U32 R8, RZ, RZ, UR4"), i("UMOV UR5, UR4"), i("CS2R R10, SRZ"),
+                            i("IMAD.U32 R9, R4, 0x10000, RZ")] + BASE[3:]
+        found = diff(listing({"k": BASE}), listing({"k": moved}))["functions"]["k"]
+        self.assertEqual(found["opcodes"], {"transfer": 4, "IMAD": 1})
+        self.assertEqual((found["totals"]["old"]["transfers"], found["totals"]["new"]["transfers"]), (0, 4))
 
 
 class Dummies(unittest.TestCase):

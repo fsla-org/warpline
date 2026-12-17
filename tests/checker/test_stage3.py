@@ -252,11 +252,12 @@ class Bounds(unittest.TestCase):
         self.assertEqual((refusal.count, refusal.allowed, refusal.reason), (2560, 2559, "the design's bound"))
         self.assertEqual(lines, [])
 
-    def test_the_fifteen_bound_rules(self):
+    def test_the_twenty_one_bound_rules(self):
         self.assertEqual(sorted(n for n, r in R.items() if r.bound),
-                         ["address_unfused", "constant_reload_in_loop", "copy_zero_fill", "function_size", "load_write_after_write",
-                          "loop_held", "scoreboard_shared", "step_density", "step_gap", "step_port", "step_work", "test_branch_stall",
-                          "tmem_load_waits", "uniform_moves", "uniform_waterfall"])
+                         ["address_unfused", "back_edge_transfers", "constant_reload_in_loop", "copy_predicate_rebuilt", "copy_zero_fill",
+                          "function_size", "load_write_after_write", "loop_held", "paired_scale", "reduction_ftz", "scoreboard_shared",
+                          "step_density", "step_gap", "step_port", "step_work", "tensor_election_in_loop", "test_branch_stall",
+                          "tmem_load_waits", "uniform_moves", "uniform_waterfall", "zero_in_loop"])
 
     def test_a_count_rule_is_refused_with_no_declaration(self):
         (refusal,), _ = self.check("load_in_trip", "read_in_trip")
@@ -336,7 +337,9 @@ class Toolkit(unittest.TestCase):
                                "tensor_load_in_trip": 0,
                                "wait_all_with_work": 1, **{n: 0 for n in R if n.startswith("expansion_")},
                                "address_unfused": 0, "copy_zero_fill": 0, "scoreboard_shared": 0, "uniform_moves": 6,
-                               "uniform_waterfall": 0, "load_write_after_write": 0, "test_branch_stall": 13, "tmem_load_waits": 0})
+                               "uniform_waterfall": 0, "load_write_after_write": 0, "test_branch_stall": 13, "tmem_load_waits": 0,
+                               "back_edge_transfers": 0, "copy_predicate_rebuilt": 0, "paired_scale": 0, "reduction_ftz": 0,
+                               "tensor_election_in_loop": 0, "zero_in_loop": 0})
 
 
 class NaturalLoopsAgainstSpans(unittest.TestCase):

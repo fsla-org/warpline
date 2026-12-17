@@ -28,7 +28,11 @@ class Figures(unittest.TestCase):
         for rule, fixture, count in (("address_unfused", "address_parts", 3), ("uniform_waterfall", "reduced_ticket", 2),
                                      ("uniform_moves", "issue_predicated", 23), ("copy_zero_fill", "copy_size_guarded", 1),
                                      ("scoreboard_shared", "three_banks", 1), ("load_write_after_write", "reload_predicated", 1),
-                                     ("test_branch_stall", "test_at_branch", 48), ("tmem_load_waits", "tmem_two_waits", 1)):
+                                     ("test_branch_stall", "test_at_branch", 48), ("tmem_load_waits", "tmem_two_waits", 1),
+                                     ("tensor_election_in_loop", "elect_in_loop", 39), ("back_edge_transfers", "carried_copy", 8),
+                                     ("zero_in_loop", "zero_before_fetch", 2), ("paired_scale", "scale_pairs", 4),
+                                     ("reduction_ftz", "scale_pairs", 4), ("copy_predicate_rebuilt", "copy_size_nested", 4),
+                                     ("address_unfused", "address_wide_index", 2)):
             with self.subTest(rule=rule):
                 found = declare.compare(collection.collect([kernel(rule, fixture)], R), [])
                 self.assertFalse([r for r in found.refusals if r.rule == rule])
@@ -43,6 +47,14 @@ class Address(unittest.TestCase):
                       outside.what)
         self.assertIn("in the loop headed at 0x00d0: IMAD.WIDE.U32 R4, R4, R9, RZ at 0x00f0, its product added to a base by IADD3 at "
                       "0x0110 and IADD3.X at 0x0130", loop.what)
+
+    def test_a_wide_products_shift_onto_a_base_is_a_site(self):
+        (site,) = sites("address_unfused", "address_wide_index")
+        self.assertEqual((site.where, site.count), ("0x00e0", 2))
+        self.assertIn("LEA at 0x00e0 and LEA.HI.X R9, R4, R11.reuse, R5, 0x1, P1 at 0x0100 over the product of IMAD.WIDE.U32 R4, R4, "
+                      "R13, RZ at 0x00c0", site.what)
+        k = kernel("address_unfused", "address_wide_scaled")
+        self.assertEqual([i.operands for i in k.instructions if i.opcode == "IMAD.WIDE.U32"], ["R2, R3, UR5, R6", "R4, R5, UR5, R6"])
 
     def test_the_fused_form_is_one_wide_multiply_add(self):
         k = kernel("address_unfused", "address_fused")
@@ -176,6 +188,80 @@ class TensorMemory(unittest.TestCase):
 
     def test_one_wait_after_both_groups_leaves_none(self):
         self.assertEqual(sites("tmem_load_waits", "tmem_one_wait"), ())
+
+
+class Election(unittest.TestCase):
+    def test_each_election_loop_weighs_its_trip_and_set_up_and_names_its_stalls(self):
+        (site,) = sites("tensor_election_in_loop", "elect_in_loop")
+        self.assertEqual((site.where, site.count), ("0x01a0", 39))
+        self.assertIn("in the loop headed at 0x00a0: @P3 ELECT at 0x01a0 for UTCHMMA at 0x01b0: an election loop of 5 instructions a trip "
+                      "(1+12+2+11+5 = 31 stall cycles), closed by BRA.U.ANY at 0x01e0, set up by 3 (2+1+1 = 4 stall cycles): PLOP3.LUT at "
+                      "0x00c0, VOTEU.ANY at 0x0130, VOTEU.ANY at 0x0140", site.what)
+        self.assertIn("@P1 ELECT at 0x0460 for UTCBAR at 0x0470", site.what)
+
+    def test_one_election_at_entry_leaves_none(self):
+        k = kernel("tensor_election_in_loop", "elect_at_entry")
+        self.assertEqual([(i.address, k.loop_of(i)) for i in k.instructions if i.base == "ELECT"], [(0x0030, None)])
+        self.assertEqual(sites("tensor_election_in_loop", "elect_at_entry"), ())
+
+
+class Transfers(unittest.TestCase):
+    def test_the_copies_at_the_back_edge_are_a_run(self):
+        (site,) = sites("back_edge_transfers", "carried_copy")
+        self.assertEqual((site.where, site.count), ("0x01d0", 8))
+        self.assertIn("8 transfers from 0x01d0 to the back edge BRA at 0x0250: IMAD.MOV.U32, MOV,", site.what)
+
+    def test_two_banks_copy_nothing(self):
+        self.assertEqual(sites("back_edge_transfers", "carried_banks"), ())
+
+    def test_a_transfer_is_a_move_and_never_arithmetic(self):
+        from warpline.checker.model import transfer
+        self.assertEqual([transfer(o, a) for o, a in (("IMAD.MOV.U32", "R1, RZ, RZ, R2"), ("IMAD.U32", "R2, RZ, RZ, UR4"),
+                                                       ("UMOV", "UR4, 0x1"), ("R2UR", "UR4, R2"), ("P2R", "R3, PR, RZ, 0x1"),
+                                                       ("CS2R", "R4, SRZ"))], [True] * 6)
+        self.assertEqual([transfer(o, a) for o, a in (("IMAD.U32", "R5, R4, 0x10000, RZ"), ("CS2R", "R4, SR_CLOCKLO"),
+                                                       ("IMAD.WIDE.U32", "R2, RZ, RZ, R4"), ("IADD3", "R1, R2, R3, RZ"))], [False] * 4)
+
+
+class Zeros(unittest.TestCase):
+    def test_a_zero_overwritten_on_every_feasible_path_is_a_site(self):
+        (site,) = sites("zero_in_loop", "zero_before_fetch")
+        self.assertEqual((site.where, site.count), ("0x00f0", 2))
+        self.assertIn("CS2R R8, SRZ at 0x00f0 (R8, R9 read on no feasible path before they are written)", site.what)
+        # the copy that reads R8 runs only past @P0 EXIT, and @!P0 LDG R8 wrote it on every such path
+        at = {i.address: i for i in kernel("zero_in_loop", "zero_before_fetch").instructions}
+        self.assertEqual([(at[a].predicate, at[a].opcode) for a in (0x0150, 0x01b0)], [("@!P0", "LDG.E.128"), ("@P0", "EXIT")])
+
+    def test_a_partial_fetch_reads_its_zeroes(self):
+        self.assertEqual(sites("zero_in_loop", "zero_needed"), ())
+
+
+class Scale(unittest.TestCase):
+    def test_a_pair_of_one_factors_products_and_its_flushing_reduction(self):
+        (pairs,) = sites("paired_scale", "scale_pairs")
+        self.assertIn("REDG.E.ADD.F32x2.FTZ.RN.STRONG.GPU at 0x0170 adds R8 and R9, made by FMUL at 0x00e0 and FMUL at 0x00f0, both by R12",
+                      pairs.what)
+        (flushed,) = sites("reduction_ftz", "scale_pairs")
+        self.assertEqual((flushed.where, flushed.count), ("0x0170", 4))
+
+    def test_two_factors_and_the_packed_form_are_quiet(self):
+        for fixture in ("scale_rows", "scale_packed"):
+            with self.subTest(fixture=fixture):
+                self.assertEqual((sites("paired_scale", fixture), sites("reduction_ftz", fixture)), ((), ()))
+        k = kernel("paired_scale", "scale_packed")
+        self.assertEqual(sum(i.base == "FMUL2" for i in k.instructions), 4)
+
+
+class CopyPredicate(unittest.TestCase):
+    def test_the_predicate_rebuilt_from_two_selects_is_named(self):
+        (site,) = sites("copy_predicate_rebuilt", "copy_size_nested")
+        self.assertIn("LDGSTS.E.BYPASS.128 at 0x01f0 takes P6, rebuilt by ISETP.NE.U32.AND at 0x0160 from the size SEL at 0x0140 of SEL "
+                      "at 0x0130", site.what)
+
+    def test_the_ignore_source_operand_is_the_compares_predicate(self):
+        k = kernel("copy_predicate_rebuilt", "copy_ignore_source")
+        self.assertEqual([i.operands.split(",")[-1].strip() for i in k.instructions if i.base == "LDGSTS"], ["!P3", "!P2", "!P1", "!P0"])
+        self.assertEqual(sites("copy_predicate_rebuilt", "copy_ignore_source"), ())
 
 
 class Notes(unittest.TestCase):

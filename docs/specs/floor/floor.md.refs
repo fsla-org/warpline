@@ -4,7 +4,7 @@
 {"pinned_at": "a4bedbcca68f", "reviewed": true, "sha256": "b903666aaeb62975", "target": "docs/guides/run-layer.md#a-session"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "d0df38aea1a1fa07", "target": "docs/guides/stamping.md#5-coarse-first-then-one-detail-merged-on-anchors"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
-{"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "a51fedd1e642afc4", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
+{"pinned_at": "3053e1731770", "reviewed": true, "sha256": "10da8e0dd62e5c29", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/facts/hardware-facts.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "cb3910ffa4b06325", "target": "docs/specs/facts/hardware-facts.md#a-card"}
 {"pinned_at": "58eb354fa908", "reviewed": true, "sha256": "bf4fb95935a03e86", "target": "docs/specs/facts/hardware-facts.md#the-rates"}

@@ -1,0 +1,41 @@
+// examples/checker/lowering/zero_before_fetch.ptx -- `zero_in_loop` fires: a loop that zeroes the next trip's four words (`next{}`)
+// before it fetches them on every trip but the last (`if (!last) next = fetch()`) and copies them into the words the next trip reads
+// only when there is a next trip, the same test. On the path that fetches, the zeroes are overwritten before any read; on the last trip
+// the copy is skipped: no feasible path reads them, but the assembler cannot see the two branches test one value and keeps them.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry zero_before_fetch(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %n, %i, %j, %lane, %smem, %c<4>, %x<4>, %s;
+.reg .pred %more;
+.reg .b64 %src, %p;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mad.lo.u32 %smem, %lane, 4, %smem;
+mul.wide.u32 %p, %lane, 16;
+add.s64 %p, %p, %src;
+ld.global.v4.b32 {%c0, %c1, %c2, %c3}, [%p];
+mov.b32 %i, 0;
+mov.b32 %s, 0;
+LOOP:
+add.u32 %j, %i, 1;
+setp.lt.u32 %more, %j, %n;
+mov.b32 %x0, 0; mov.b32 %x1, 0; mov.b32 %x2, 0; mov.b32 %x3, 0;
+@!%more bra.uni CONSUME;
+add.s64 %p, %p, 512;
+ld.global.v4.b32 {%x0, %x1, %x2, %x3}, [%p];
+CONSUME:
+add.u32 %s, %s, %c0; xor.b32 %s, %s, %c1; add.u32 %s, %s, %c2; xor.b32 %s, %s, %c3;
+st.shared.b32 [%smem], %s;
+setp.lt.u32 %more, %j, %n;
+@!%more bra.uni DONE;
+mov.b32 %c0, %x0; mov.b32 %c1, %x1; mov.b32 %c2, %x2; mov.b32 %c3, %x3;
+mov.b32 %i, %j;
+bra.uni LOOP;
+DONE:
+ret;
+}

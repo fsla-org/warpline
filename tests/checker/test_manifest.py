@@ -23,6 +23,9 @@ HASH_LIVE_MANY = "542bb89656d16a52"        # the values of `loops/.*/live` of th
 HASH_LIVE_FEW = "4b5af159aba37f3c"         # ... of the `few` kernel
 
 
+BARRIERS = str(Path(__file__).parent / "fixtures" / "mbarriers" / "mbarrier_counts" / "kernel")
+
+
 def nested() -> model.Kernel:
     """An outer loop (`O` through `E`) holding R2, R3 and its counter R7, around an inner loop `I` with its own counter R8."""
     code = [
@@ -62,6 +65,31 @@ def run(stem, *entries, coverage=None, strict=None):
 
 def refusals(stem, *entries, **kw):
     return [r.lines() for r in run(stem, *entries, **kw).refusals]
+
+
+class Barriers(unittest.TestCase):
+    """A kernel's mbarriers (`checker/mbarriers.py`): each barrier its code initializes at a constant shared address, the count it is
+    initialized with, and the instructions that arrive on it; a kernel declares the arrivals a phase and the bound holds the count."""
+
+    def test_each_barrier_its_count_and_its_arrival_sites(self):
+        m = collection.of_kernel(next(iter(runner.kernels_of_files(BARRIERS).values())))
+        self.assertEqual(m["kernel"]["mbarriers"], {"0x400": {"arrive_sites": 1, "count": 1, "inits": 1},
+                                                    "0x408": {"arrive_sites": 1, "count": 8, "inits": 1},
+                                                    "0x410": {"arrive_sites": 2, "count": 1, "inits": 1}})
+
+    def test_a_declared_arrival_count_refuses_a_barrier_initialized_with_another(self):
+        def got(count):
+            doc = json.dumps({"declarations": [{"kernel": "mbarrier_counts", "check": "bound", "figure": "kernel/mbarriers/0x410/count",
+                                                "exactly": count, "reason": "a commit and a copy arrive a phase"}]})
+            return [r.lines()[0] for r in declare.compare(manifest_of(BARRIERS), declare.load_declarations(doc, registry(),
+                                                          collection.rule_names()), None, checkers.load(doc)).refusals
+                    if "mbarriers" in r.lines()[0]]
+        self.assertEqual(got(1), [])
+        (refused,) = got(2)
+        self.assertIn("kernel/mbarriers/0x410/count is 1", refused)
+
+    def test_a_kernel_with_no_barrier_has_no_field(self):
+        self.assertNotIn("mbarriers", collection.of_kernel(next(iter(runner.kernels_of_files(MANY).values())))["kernel"])
 
 
 class Describing(unittest.TestCase):
@@ -335,7 +363,7 @@ class Coverage(unittest.TestCase):
     def test_an_uncovered_field_is_refused_by_name(self):
         (r,) = refusals(MANY, coverage=True)
         self.assertEqual(r[0], "held_many(const float *, const float *, float *, int): coverage: "
-                               "71 field(s) neither covered by a checker nor waived")
+                               "77 field(s) neither covered by a checker nor waived")
         fields = r[1:-1]
         self.assertIn("  kernel/registers", fields)
         self.assertIn("  loops/held_many.cu/1/live", fields)
@@ -344,9 +372,10 @@ class Coverage(unittest.TestCase):
         self.assertIn("  kernel/forms/LDG.E", fields)
         self.assertIn("  code", fields)
         self.assertEqual([f for f in fields if "rules/" in f], [f"  rules/{n}" for n in (          # the bound rules with no bound:
-            "address_unfused", "constant_reload_in_loop", "copy_zero_fill", "function_size", "load_write_after_write",  # shown,
-            "loop_held", "scoreboard_shared", "step_density", "step_gap", "step_port", "step_work",                  # never refused
-            "test_branch_stall", "tmem_load_waits", "uniform_moves", "uniform_waterfall")])
+            "address_unfused", "back_edge_transfers", "constant_reload_in_loop", "copy_predicate_rebuilt",  # shown, never refused
+            "copy_zero_fill", "function_size", "load_write_after_write", "loop_held", "paired_scale", "reduction_ftz",
+            "scoreboard_shared", "step_density", "step_gap", "step_port", "step_work", "tensor_election_in_loop", "test_branch_stall",
+            "tmem_load_waits", "uniform_moves", "uniform_waterfall", "zero_in_loop")])
         self.assertNotIn("  rules/stack_memory", fields)                          # a rule of default 0 is covered by its default
         self.assertIn("fix:", r[-1])
 
@@ -355,7 +384,7 @@ class Coverage(unittest.TestCase):
                     entry(check="hash", fields="loops/.*/(copies|live|read|instructions)", hash="x", reason="r"),
                     entry(rule="function_size", allow=999, reason="r"), entry(rule="loop_held", allow=99, reason="r"),
                     entry(rule="constant_reload_in_loop", allow=0, reason="r"), self.waive("loops/.*/branches"),
-                    self.waive("rules/(step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits)"), self.waive("code"),
+                    self.waive("rules/(step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits|back_edge_transfers|copy_predicate_rebuilt|paired_scale|reduction_ftz|tensor_election_in_loop|zero_in_loop)"), self.waive("code"),
                     self.waive("loops/.*/class/.*"), self.waive("loops/.*/(global|shared)_.*")]
         got = refusals(MANY, *covering, coverage=True)
         self.assertEqual([r for r in got if r[0].split(": ")[1] == "coverage"], [])
@@ -366,7 +395,7 @@ class Coverage(unittest.TestCase):
 
     def test_waiving_the_rest_makes_it_quiet_and_the_waiver_carries_its_reason(self):
         got = run(MANY, self.waive("kernel/.*"), self.waive("code"), self.waive("loops/.*"),
-                  self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits)", "a figure"), coverage=True)
+                  self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits|back_edge_transfers|copy_predicate_rebuilt|paired_scale|reduction_ftz|tensor_election_in_loop|zero_in_loop)", "a figure"), coverage=True)
         self.assertEqual(got.refusals, [])
         with self.assertRaises(checkers.CheckerError):
             checkers.load(json.dumps({"declarations": [self.waive("x", reason="")]}))
@@ -377,7 +406,7 @@ class Coverage(unittest.TestCase):
         rules = {**place.rules, "wgmma_arrive_injected": manifest.RuleFindings(1, (), "m", "f", default=None)}
         f = manifest.Manifest((replace(place, rules=rules),))
         text = json.dumps({"declarations": [BASE, self.waive("kernel/.*"), self.waive("code"), self.waive("loops/.*"),
-                                            self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits)")],
+                                            self.waive("rules/(constant_reload_in_loop|function_size|loop_held|step_.*|address_unfused|copy_zero_fill|scoreboard_shared|uniform_.*|load_write_after_write|test_branch_stall|tmem_load_waits|back_edge_transfers|copy_predicate_rebuilt|paired_scale|reduction_ftz|tensor_election_in_loop|zero_in_loop)")],
                            "coverage": True})
         decls = declare.load_declarations(text, registry(), [*collection.rule_names()])
         got = declare.compare(f, decls, None, checkers.load(text)).refusals
@@ -389,7 +418,7 @@ class Coverage(unittest.TestCase):
 
     def test_a_kernel_with_no_loop_still_has_its_fields_to_cover(self):
         (r,) = refusals(NONE, coverage=True)
-        self.assertIn("coverage: 36 field(s)", r[0])
+        self.assertIn("coverage: 42 field(s)", r[0])
 
 
 class Presences(unittest.TestCase):
@@ -466,7 +495,7 @@ class Command(unittest.TestCase):
     def test_coverage_through_the_command_and_a_stale_checker(self):
         status, out, _ = self.check({"declarations": [BASE, entry(kernel="^gone", check="waive", fields=".*")], "coverage": True})
         self.assertEqual(status, 1)
-        self.assertIn("coverage: 71 field(s)", out)
+        self.assertIn("coverage: 77 field(s)", out)
         self.assertIn("note: the waive declaration for '^gone' names no kernel", out)
 
     def test_a_bad_checker_is_exit_2(self):

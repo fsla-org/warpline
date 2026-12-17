@@ -136,15 +136,16 @@ def region_of(kernel: Kernel, ins: Instruction) -> Loop | None:
 
 
 def by_region(kernel: Kernel, sites: list[tuple[Instruction, str]], what: str,
-              weight: Callable[[Instruction], int] | None = None) -> list[Finding]:
-    """One finding a region (`region_of`; the sites outside every loop one more), sited at its first site's address, its count the
-    region's sites (with `weight`, the sum of its sites' weights: the stall cycles they carry) and its text `what` and each site's
-    text."""
+              weight: Callable[[Instruction], int] | None = None,
+              region: Callable[[Instruction], Loop | None] | None = None) -> list[Finding]:
+    """One finding a region (`region_of`, or `region` where a site's region is another: an election loop's is the loop around it;
+    the sites outside every loop one more), sited at its first site's address, its count the region's sites (with `weight`, the sum
+    of its sites' weights: the stall cycles or the instructions they carry) and its text `what` and each site's text."""
     groups: dict[int | None, list[tuple[Instruction, str]]] = {}
     for ins, text in sorted(sites, key=lambda s: s[0].address):
         if ins.dead or kernel.block(ins.block).cold:
             continue
-        lp = region_of(kernel, ins)
+        lp = (region or (lambda i: region_of(kernel, i)))(ins)
         groups.setdefault(lp.address if lp else None, []).append((ins, text))
     found = []
     for header, group in sorted(groups.items(), key=lambda g: g[1][0][0].address):

@@ -1,0 +1,39 @@
+// examples/checker/lowering/address_wide_scaled.ptx -- `address_unfused` stays quiet: `address_wide_index.ptx` with the stride in
+// bytes made once before the loop (`shl.b32 s2, s, 1`, for a stride below 2^31): each address is `mul.wide.u32` by it and `add.s64`,
+// one `IMAD.WIDE.U32` with the base as its addend.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry address_wide_scaled(.param .u64 base, .param .u32 trips, .param .u32 stride)
+{
+.reg .b32 %n, %s, %s2, %lane, %smem, %row, %a, %b, %i;
+.reg .pred %more;
+.reg .b64 %base, %ta, %tb, %pa, %pb;
+.reg .b16 %ha, %hb;
+.shared .align 16 .b8 rows[4096];
+ld.param.u64 %base, [base];
+ld.param.u32 %n, [trips];
+ld.param.u32 %s, [stride];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, rows;
+mad.lo.u32 %row, %lane, 4, %smem;
+shl.b32 %s2, %s, 1;
+mov.b32 %i, 0;
+LOOP:
+ld.shared.b32 %a, [%row];
+ld.shared.b32 %b, [%row+128];
+mul.wide.u32 %ta, %a, %s2;
+add.s64 %pa, %base, %ta;
+mul.wide.u32 %tb, %b, %s2;
+add.s64 %pb, %base, %tb;
+ld.global.b16 %ha, [%pa];
+ld.global.b16 %hb, [%pb];
+cvt.u32.u16 %a, %ha;
+cvt.u32.u16 %b, %hb;
+add.u32 %a, %a, %b;
+st.shared.b32 [%row+256], %a;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

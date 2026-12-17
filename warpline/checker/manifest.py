@@ -61,6 +61,7 @@ from dataclasses import replace
 from .. import declare
 from ..manifest import KEYS, Finding, Manifest, Place, RuleFindings, RunPart
 from . import held as held_mod
+from . import mbarriers as mbarriers_mod
 from . import ncu
 from . import notices as notices_mod
 from .model import INSTRUCTION_CLASSES, Kernel, Loop, loop_body, loop_branches
@@ -179,7 +180,8 @@ def of_kernel(kernel: Kernel, spilled: tuple[int, int] | None = None) -> dict:
                    "local_loads": sum(a.kind == "load" for a in local), "local_stores": sum(a.kind == "store" for a in local),
                    "local_in_loops": in_loops,
                    **({"spill_stores": spilled[0], "spill_loads": spilled[1]} if spilled is not None else {}),
-                   "forms": dict(sorted(forms.items()))},
+                   "forms": dict(sorted(forms.items())),
+                   **({"mbarriers": found} if (found := mbarriers_mod.barriers(kernel)) else {})},
         **({"code": int(kernel.code[:CODE_DIGITS], 16)} if kernel.code else {}),
         "loops_keyed_by": KEYS[0] if keyed is not None else KEYS[1],
         "loops": dict(sorted(loops.items())),

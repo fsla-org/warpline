@@ -585,6 +585,27 @@ _OPERAND_PREDICATE = re.compile(r"^!?U?P(?:T|[0-9]+)$")
 _COPY = re.compile(r"^(MOV|IMAD\.MOV(\.U32)?)$")
 
 
+#: the opcodes that move a value and do no arithmetic: a copy, a uniform copy, a vector register into a uniform one, predicates into
+#: a register and back
+_MOVES = ("MOV", "UMOV", "R2UR", "P2R", "R2P")
+
+
+def transfer(opcode: str, operands: str) -> bool:
+    """A TRANSFER: an instruction that moves a value between registers, or sets one to a constant, and does no arithmetic, whatever
+    unit issues it: `MOV`, `UMOV`, `R2UR`, `P2R`, `R2P`; the integer multiply-add written as a move (`IMAD.MOV.U32 Rd, RZ, RZ, Rs`, a
+    register, a constant or zero; `IMAD.U32 Rd, RZ, RZ, URs` and any `IMAD` whose two factors are `RZ`: a uniform register into a
+    vector one); and a pair zeroed (`CS2R Rd, SRZ`). A comparison of loops or listings counts these apart from integer work: an
+    `IMAD.U32 R5, R4, 0x10000, RZ` is a multiply, `CS2R R4, SR_CLOCKLO` a clock read."""
+    base = opcode.split(".")[0]
+    ops = [o.strip() for o in operands.split(",")]
+    if base in _MOVES:
+        return True
+    if base == "IMAD":
+        mods = opcode.split(".")[1:]
+        return "MOV" in mods or (not {"WIDE", "HI", "X", "IADD", "SHL"} & set(mods) and ops[1:3] == ["RZ", "RZ"])
+    return base == "CS2R" and ops[-1:] == ["SRZ"]
+
+
 _PREDICATE_TOKEN = re.compile(r"\bU?P\d+\b")
 _COMPARE = re.compile(r"U?(?:[IFDH]SETP2?|PSETP|PLOP3)")
 #: the opcodes that write a predicate after their destination: an add's carry-out (`IADD3 R4, P0, R2, R3, RZ`), a barrier

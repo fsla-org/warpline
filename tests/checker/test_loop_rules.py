@@ -34,6 +34,9 @@ class Window(unittest.TestCase):
         from warpline import declare
         sites = place("shared_window_in_loop", "window_in_loop_sm100a").rules["shared_window_in_loop"].sites
         self.assertEqual(sum(s.count for s in sites), 2)
+        # the read names the trip's instructions that re-form the base from it (the port's `UMOV UR36, 0x400; UIADD3; ULEA`)
+        self.assertIn("S2R R2, SR_CgaCtaId at 0x0de0 in the loop headed at 0x0de0: the CTA's shared window read each trip, the base "
+                      "re-formed from it by MOV at 0x0df0, LEA at 0x0e10", sites[0].what)
         found = declare.compare(self.manifest("window_in_loop_sm100a"), [])
         self.assertFalse([r for r in found.refusals if r.rule == "shared_window_in_loop"])
         self.assertTrue(any("shared_window_in_loop: 2 (no bound declared)" in f for f in found.figures))

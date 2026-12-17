@@ -257,7 +257,7 @@ under `@!PT` is not counted. Each finding is sited at its instruction's address,
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
-| `shared_window_in_loop` (a figure on `sm_100a`) | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA. A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted. A count on `sm_90a`, where the toolkit holds the window and a re-form is the measured cost (a trip 289 to 276 us); a figure on `sm_100a`, where the re-form is the toolkit's normal output (161 reads in 131 of the 443 probe kernels) and its cost is unmeasured: reported, refused only above a declared bound. A measurement of the re-form's cost on a B200 reopens that | 1 a read | `window_in_loop` 2, `window_in_loop_sm100a` 2; quiet: `window_hoisted`, `retry`, `cold` |
+| `shared_window_in_loop` (a figure on `sm_100a`) | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA; the finding names the trip's instructions that re-form the base from the read (`S2UR UR38, SR_CgaCtaId` then `UMOV UR36, 0x400`, `UIADD3 UR36, ..., 0x28c0`, `ULEA UR36, UR38, UR36, 0x18`). A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted. A count on `sm_90a`, where the toolkit holds the window and a re-form is the measured cost (a trip 289 to 276 us); a figure on `sm_100a`, where the re-form is the toolkit's normal output (161 reads in 131 of the 443 probe kernels) and its cost is unmeasured: reported, refused only above a declared bound. A measurement of the re-form's cost on a B200 reopens that | 1 a read | `window_in_loop` 2, `window_in_loop_sm100a` 2; quiet: `window_hoisted`, `retry`, `cold` |
 | `branch_around_access` | a forward conditional branch inside a loop whose skipped instructions are exactly one store, reduction or atomic that writes no register (`STS`, `STG`, `ST`, `RED`, `REDG`, an atomic into `RZ`), `NOP`s aside; the finding names the convergence region (`BSSY` ... `BSYNC`) around it where there is one, and for a global reduction (`RED`, `REDG`) the fix: the reduction unguarded, a dead lane's address aliased to a live row's (one the warp already adds to) and its value an exact zero, the data checked that the zero add changes nothing. A branch every thread takes alike is counted: it still costs the branch | 1 a guarded access, sited at the branch | `red_predicated` 1, `red_predicated_sm100a` 1; quiet: `store_predicated` |
 | `constant_reload_in_loop` (bound) | a load of the kernel-parameter bank at a fixed offset (`LDC`, `LDCU`, `ULDC` of `c[0x0][imm]`) inside a loop: a parameter loaded again each trip. A figure, because the toolkit does it on purpose to free a register; an operand that names the bank (`c[0x0][0x0]` in an `IMAD`) is no load | loads, a finding each | `param_reload` 1; `param_held` 0 |
 
@@ -290,7 +290,7 @@ trip (`constant_reload_in_loop`'s shared half: whether another warp writes the w
 
 <a id="the-lowering-figures"></a>
 
-Eight bound rules over patterns the assembler emits for a PTX form it cannot lower better, each a FIGURE: reported, and refused only
+Fourteen bound rules over patterns the assembler emits for a PTX form it cannot lower better, each a FIGURE: reported, and refused only
 above a declared bound, never undeclared, until the pattern's cost is priced against a profile's counters. Each finding's text names
 the CAUSE and the rule's `fix` the FIX. They share `warpline/checker/rules/_lowering.py`: a lowering figure's sites are grouped BY
 REGION, one finding for each innermost natural loop that holds sites (a barrier's retry loop is no region: its sites are its
@@ -299,7 +299,7 @@ of cycles, the sum of its sites' weights; code a converged warp never runs and `
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
-| `address_unfused` | a 64-bit address formed in parts: `IMAD.WIDE[.U32] Rd, Ra, Rb, RZ` whose low word an add with a carry-out (`IADD3 Rd, P0, ...`) adds to a base and whose high word the carry's add (`IMAD.X`, `IADD3.X`) completes, or `LEA Rd, P0, Ra, Rbase, s` and `LEA.HI.X` over a 32-bit index (its high word `RZ`, or `.SX32`); the uniform forms alike | sites, a finding a region | `address_parts` 3; `address_fused` 0 |
+| `address_unfused` | a 64-bit address formed in parts: `IMAD.WIDE[.U32] Rd, Ra, Rb, RZ` whose low word an add with a carry-out (`IADD3 Rd, P0, ...`) adds to a base and whose high word the carry's add (`IMAD.X`, `IADD3.X`) completes, or `LEA Rd, P0, Ra, Rbase, s` and `LEA.HI.X` over a 32-bit index (its high word `RZ`, or `.SX32`) or over the pair of such a wide multiply with no addend; the uniform forms alike | sites, a finding a region | `address_parts` 3, `address_wide_index` 2; `address_fused` 0, `address_wide_scaled` 0 |
 | `uniform_waterfall` | a value the assembler could not prove warp-uniform where it may be uniform by design: each WATERFALL, a loop closed by `BRA.U.ANY` (its `R2UR` takes one distinct value of a per-thread register at a time for an instruction that needs a uniform operand), and each convergence region whose divergent branch is taken on a barrier reduction's result or a register several definitions reach; the finding names the instruction that controls it | 1 a waterfall or a region, a finding each | `reduced_ticket` 2; `voted_ticket` 0 |
 | `uniform_moves` | the `UMOV`s each innermost loop that holds one executes a trip; the text adds the most uniform registers held across one of its instructions (`flow.pressure`) | `UMOV`s, a finding a loop | `issue_predicated` 23, `issue_one_guard` 9 |
 | `copy_zero_fill` | an asynchronous copy with a per-thread source size (`LDGSTS....ZFILL`); the text names the instructions before it in its block under its own guard (the size's arithmetic) | sites, a finding a region | `copy_size_guarded` 1; `copy_size_select` 0 |
@@ -307,6 +307,25 @@ of cycles, the sum of its sites' weights; code a converged warp never runs and `
 | `load_write_after_write` | a variable-latency load that waits on a barrier where another outstanding load writes a register it writes and does not read; the text names every other setter the wait drains with it | sites, a finding a region | `reload_predicated` 1; `reload_after_exit` 0 |
 | `test_branch_stall` | a conditional branch in a loop whose instruction just before it in its block writes the predicate it is taken on (a compare, a vote) with a stall of 9 cycles or more (`STALL`): the test's latency spent with nothing to issue | the tests' stall cycles, a finding a loop | `test_at_branch` 48, `test_early` 26; `banks_one_block` 0 |
 | `tmem_load_waits` | a tensor-memory load (`LDTM`) that waits on a barrier an outstanding `LDTM` set: the `tcgen05.wait::ld` between two groups, which is no instruction but this wait; the text says whether it overwrites registers of that group | sites, a finding a region | `tmem_two_waits` 1; `tmem_one_wait` 0 |
+| `tensor_election_in_loop` | an `ELECT` in a loop that issues a tensor command (a step of kind `mbarrier`, `UTCHMMA` and its kinds, or its commit `UTCBAR`), or one a `BRA.U.ANY` branches back to: the ELECTION LOOP a command issued under a per-thread predicate gets (`@P5 ELECT P4`, the command, `@P4 PLOP3 P5`, `PLOP3 P4`, `@P5 BRA.U.ANY` back), with its SET-UP in the straight-line code before it (each `VOTEU.ANY` and `PLOP3` of its guard and elected predicate, followed back); the text gives each loop's and set-up's stall cycles (`Kernel.controls`); a site's region is the loop around its election loop | the elections' instructions (loop trip and set-up), a finding a region | `elect_in_loop` 39; `elect_at_entry` 0 |
+| `back_edge_transfers` | a run of four or more TRANSFERS (`model.transfer`) ending at a branch back to a loop's header, walked back through its block, one other instruction between two of them allowed: a value copied round the loop | transfers, a finding a loop | `carried_copy` 8; `carried_banks` 0 |
+| `zero_in_loop` | a zero in a loop (`CS2R Rd, SRZ`, a pair; `IMAD.MOV.U32 Rd, RZ, RZ, RZ`, `MOV Rd, RZ`, `UMOV URd, URZ`) whose registers no FEASIBLE path reads before an unpredicated write: along a path every predicate an unpredicated compare made, its operands unchanged, takes one value, so two tests of one condition agree, a predicated write kills where its guard holds and a predicated exit ends the paths it takes; a test of any other predicate goes both ways | zeros, a finding a region | `zero_before_fetch` 2; `zero_needed` 0 |
+| `paired_scale` | a two-word float reduction (`REDG.E.ADD.F32x2`, `RED`) whose two data registers are each made by one scalar `FMUL` (the only definition that reaches it), the two sharing a factor (a register with one definition reaching both, or a constant): two multiplies where one `FMUL2` scales the pair; two factors, a word no multiply made, a scalar reduction are none | sites, a finding a region | `scale_pairs` 4; `scale_rows` 0, `scale_packed` 0 |
+| `copy_predicate_rebuilt` | an asynchronous copy (`LDGSTS`) whose predicate operand one compare of a register with zero made (`ISETP.NE.U32.AND P3, PT, R4, RZ, PT`), read by nothing else, its register made by a `SEL` (the selects behind it named): a predicate rebuilt from a selected source size | sites, a finding a region | `copy_size_nested` 4; `copy_ignore_source` 0 |
+| `reduction_ftz` | a reduction or atomic of 32-bit floats into memory with `.FTZ` (`REDG.E.ADD.F32.FTZ`, `...F32x2.FTZ`, `ATOMG...F32.FTZ`; `RED`, `ATOM`, `ATOMS`): subnormals flushed where the arithmetic before it kept them | sites, a finding a region | `scale_pairs` 4; `scale_rows` 0, `scale_packed` 0 |
+
+A parameter loaded in a loop and the shared window's base re-formed in a loop are the [loop rules](#the-loop-rules)'
+`constant_reload_in_loop` and `shared_window_in_loop` (on `sm_100a` both figures): `LDCU UR23, c[0x0][0x720]` in a strip's loop, and
+`S2UR UR38, SR_CgaCtaId; UMOV UR36, 0x400; UIADD3 UR36, ..., 0x28c0; ULEA UR36, UR38, UR36, 0x18` each trip, are their sites.
+
+<a id="transfers"></a>
+
+TRANSFERS (`model.transfer`): an instruction that moves a value between registers, or sets one to a constant or zero, and does no
+arithmetic, whatever unit issues it: `MOV`, `UMOV`, `R2UR`, `P2R`, `R2P`, the integer multiply-add written as a move
+(`IMAD.MOV.U32 Rd, RZ, RZ, Rs`, `IMAD.U32 Rd, RZ, RZ, URs`, any `IMAD` whose two factors are `RZ`) and `CS2R Rd, SRZ`. They are no
+class of the instruction tables (an `IMAD.MOV` is issued as an `IMAD` is, and a loop's `class/` figures count it so); a comparison of
+loops or listings counts them apart from integer work: `sass-diff` names them `transfer` in its opcode deltas and counts them in a
+function's totals and a matched loop's line ([the command](commands.md#the-checkers-sass-diff)), and `back_edge_transfers` reads them.
 
 <a id="the-scoreboard-flow"></a>
 
@@ -334,12 +353,19 @@ per-thread data alone is a divergent branch by design.
 THE SIGNATURES, each with its cause, its fix and the forms that show it (the pinned toolkit, 13.5, `sm_100a`):
 
 - `address_unfused`. CAUSE: PTX's `mad.wide.u32 d, a, b, c`, which the assembler does not fuse with its addend even when `c` is a
-  64-bit register, and 64-bit values built from two 32-bit halves at each use (`mov.b64 d, {lo, hi}`), whose base is no register
-  pair. FIX: each 64-bit quantity in one `.reg .b64`, an address formed as `mul.wide.u32` then `add.s64`.
+  64-bit register, 64-bit values built from two 32-bit halves at each use (`mov.b64 d, {lo, hi}`), whose base is no register
+  pair, and a wide product shifted before its add (`shl.b64` of a row offset by an element's size: a C++ `base + row * stride` on a
+  `T*` whose index is 64-bit). FIX: each 64-bit quantity in one `.reg .b64`, an address formed as `mul.wide.u32` by the stride in
+  bytes (made once, before the loop) then `add.s64`.
 
       Bad   mad.wide.u32 %pa, %a, %s, %base;          ->  IMAD.WIDE.U32 R4, R4, R9, RZ ; IADD3 R4, P1, PT, R4, UR8, RZ ; IADD3.X R5, ...
             mad.wide.u32 %pc, %lane, 4, %base;        ->  LEA R2, P0, R0, UR8, 0x2 ; LEA.HI.X R3, R0, UR9, RZ, 0x2, P0
+            mul.wide.u32 %t, %a, %s; shl.b64 %t, %t, 1; add.s64 %pa, %base, %t;  ->  IMAD.WIDE.U32 R4, R4, R13, RZ ;
+                                                       LEA R8, P1, R4, R10, 0x1 ; LEA.HI.X R9, R4, R11, R5, 0x1, P1
+                                                       (the C++ port's writer: 0x101e0 IMAD.WIDE.U32 R2, R2, UR6, RZ; 0x10200 LEA;
+                                                       0x10230 LEA.HI.X R5, R2, R35, R3, 0x1, P5, fourteen a strip)
       Good  mul.wide.u32 %pa, %a, %s; add.s64 %pa, %pa, %base;  ->  IMAD.WIDE.U32 R2, R2, R11, R6
+            shl.b32 %s2, %s, 1 (once); mul.wide.u32 %t, %a, %s2; add.s64 %pa, %base, %t;  ->  IMAD.WIDE.U32 R2, R3, UR5, R6
 
 - `uniform_waterfall`. CAUSE: a barrier reduction's result (`bar.red.or.pred`) is the same for every thread but the assembler does not
   take it as uniform, so a loop whose back edge it decides makes every loop-carried value per-thread (a ring slot, hence the barrier
@@ -422,10 +448,66 @@ THE SIGNATURES, each with its cause, its fix and the forms that show it (the pin
       Good  8 x x8 + x1 into registers of their own; one wait::ld  ->  the LDTMs back to back (tmem_one_wait: 0x00a0 W0, 0x00b0 W1,
                                                                    no LDTM waits on another)
 
+- `tensor_election_in_loop`. CAUSE: the issuer's predicate made from a per-thread value the assembler cannot prove one lane holds
+  (`threadIdx.x % 32 == 0`, `%tid.x & 31`), or an integer the command's inline PTX tests: it elects one lane of those the predicate
+  holds, issues, retires it and goes round again, an election loop a command on a single issuer's serial path. FIX: elect once at
+  the role's entry (`elect.sync` into a predicate the role keeps) and issue each command under it and its own test.
+
+      Bad   setp.eq.u32 %issuer, %tid.x & 31, 0; @%p0 tcgen05.mma ... (each command)  ->  @P3 ELECT P5, URZ, PT ; @UP1 UTCHMMA ... ;
+                                                       @P5 PLOP3.LUT P3 ; PLOP3.LUT P5 ; @P3 BRA.U.ANY back: S01+S12+S02+S11+S05 a
+                                                       trip, behind VOTEU.ANY x2 and a PLOP3 (elect_in_loop: five loops, 39; the C++
+                                                       port's issuer 0x94c0-0x9500, eleven loops, the same 31 cycles each)
+      Good  elect.sync _|%issuer, 0xffffffff; (once, at entry)  ->  ELECT P0 at 0x0030, outside the loop; @UP0 UTCHMMA under a
+                                                       VOTEU.ANY each, UTCBAR unguarded (elect_at_entry)
+
+- `back_edge_transfers`. CAUSE: a value carried from one trip to the next in the registers the next trip reads (`current = next`
+  after `next` is fetched for the trip after): one set of registers cannot be both, so the assembler copies the set at the back
+  edge. FIX: two banks, the loop unrolled by two so each half fetches into the bank the other half reads.
+
+      Bad   ld next; sum current; mov current, next (eight words)  ->  0x01d0..0x0240 IMAD.MOV.U32 / MOV x8, then BRA back (carried_copy;
+                                                       the C++ port's reader 0xe4b0-0xe5a0, 14 transfers before 0xe5b0 BRA 0xb8f0)
+      Good  ld b; sum a; ld a; sum b (unrolled by two)  ->  no transfer before the back edge (carried_banks)
+
+- `zero_in_loop`. CAUSE: a value cleared before the branch that fills it (`T next{}; if (!last) next = fetch();`) and read only past a
+  later test of the same condition: the assembler does not see that the two tests agree and keeps the zeroes on the path that
+  fetches. FIX: no zero where every path that reads the value writes it first (`T next;`), or the fetch and its use under one test.
+
+      Bad   mov %x0..3, 0; @!more bra C; ld %x; C: ...; @!more bra DONE; mov %c, %x  ->  CS2R R8, SRZ ; CS2R R10, SRZ ; @!P0 LDG.E.128 R8 ;
+                                                       @P0 EXIT ; MOV R4, R8 (zero_before_fetch; the C++ port's reader 0xbf20-0xbfa0:
+                                                       CS2R R22, R64, R66, IMAD.MOV R68, UMOV UR22, UR23, each overwritten or unread on
+                                                       every path past UISETP.GT.U32.AND UP0, UPT, UR18, UR19 tested twice)
+      Good  the fetch partial, a lane's own test  ->  the zeroes are what the lanes that do not load copy (zero_needed; the port's
+                                                       CS2R R70, R72, kept for a partial fetch, are no site)
+
+- `paired_scale`. CAUSE: each word scaled by its own scalar `mul.rn.f32` (a C++ `a * s` a word), which the assembler does not pair
+  even when both feed one two-word reduction. FIX: the pair scaled by one `mul.rn.f32x2` of the pair and the factor twice.
+
+      Bad   mul.rn.f32 %b0, %a0, %s; mul.rn.f32 %b1, %a1, %s; red.global.add.v2.f32 [%p], {%b0, %b1}  ->  FMUL R8, R12, R8 ; FMUL R9,
+                                                       R12, R9 ; REDG.E.ADD.F32x2... R8 (scale_pairs: four; the C++ port's readout from
+                                                       0xdb30, FMUL R52, R103, R52 ..., thirty pairs)
+      Good  mov.b64 %ss, {%s, %s}; mov.b64 %x, {%a0, %a1}; mul.rn.f32x2 %x, %x, %ss  ->  FMUL2 R8, R8.F32x2.HI_LO, R12.F32 (scale_packed)
+
+- `copy_predicate_rebuilt`. CAUSE: a copy's source size selected twice (a helper that takes a size handed one already selected):
+  the assembler cannot fold two selects into the copy's predicate, so it keeps the size and compares it with zero for each copy.
+  FIX: the copy's predicate passed as its ignore-source operand, the tests combined where it is made.
+
+      Bad   selp.u32 %full, 0, 16, %oob; selp.u32 %s0, %full, 0, %c0; cp.async... 16, %s0  ->  SEL R0, RZ, 0x10, P4 ; SEL R2, R0, RZ,
+                                                       P0 ; ISETP.NE.U32.AND P6, PT, R2, RZ, PT ; LDGSTS ..., P6 (copy_size_nested; the
+                                                       C++ port's writer 0x10160-0x101c0, sixteen copies)
+      Good  setp.ge.or.u32 %q0, 0, %chunks, %oob; cp.async.cg.shared.global [%d], [%g], 16, %q0  ->  ISETP.GE.U32.OR P3 ; LDGSTS ..., !P3
+                                                       (copy_ignore_source)
+
+- `reduction_ftz`. CAUSE: PTX's `red.add.f32` (and `.v2.f32`, `atom.add.f32`) flushes subnormals unless it says `.noftz` (PTX ISA
+  9.4), unlike `add.f32` and `mul.f32`. FIX: `.noftz`.
+
+      Bad   red.global.add.v2.f32 [%p], {%b0, %b1}  ->  REDG.E.ADD.F32x2.FTZ.RN.STRONG.GPU (scale_pairs; the C++ port's readout, 32)
+      Good  red.global.add.noftz.v2.f32 [%p], {%b0, %b1}  ->  REDG.E.ADD.F32x2.RN.STRONG.GPU (scale_packed, scale_rows)
+
 The fixtures are the toolkit's own output of PTX: `examples/checker/lowering/<kernel>.ptx` (`sm_100a`; `kernel_outputs` takes a `.ptx`
 as it takes a `.cu`, nvcc handing it to the assembler as written), laid out under `tests/checker/fixtures/rules/<rule>/<kernel>/` by
 `//tests/checker/fixtures:built`; `banks_*` and `test_*` are the assembler probes of the scoreboard and branch-test causes, their
-addresses as the assembler places them. `uniform_waterfall`'s two are listings cut by hand from the assembler's output of a ring's ticket
+addresses as the assembler places them; `elect_*`, `carried_*`, `zero_*`, `scale_*`, `copy_size_nested`, `copy_ignore_source` and
+`address_wide_*` reduce the forms the C++ port of a carry kernel showed (the Bad listings above name its addresses) to a kernel each. `uniform_waterfall`'s two are listings cut by hand from the assembler's output of a ring's ticket
 loop (13.5, `sm_100a`, no encoding words): `reduced_ticket`, the reduction's result deciding the back edge (one waterfall, one region
 controlled by `B2R.RESULT`), and `voted_ticket`, the same voted. `tests/checker/test_lowering.py` holds what each finding names.
 
@@ -437,7 +519,10 @@ load may release its barrier at once), and whether a test could be formed earlie
 every path, so a site may wait only on some. A barrier's retry loop the model reads as a spin loop (`Loop.spin`) holds no region of
 its own; a retry written with an inline vote (`VOTE.ALL` after the try-wait) is a loop of its own, so its vote's stall is a
 `test_branch_stall` finding of its own. A listing without encoding words (`cuobjdump -sass` prints them; one cut by hand does not)
-has no site of the four scoreboard figures.
+has no site of the four scoreboard figures. An election loop's cost is a trip's, its trips a phase the lanes its predicate holds
+(one, by design); `zero_in_loop` follows only compares the path can name (a vote, or a predicate several definitions reach, may go
+either way, so a zero it needs is never called unread) and gives up on a zero whose paths it cannot settle (`_STATES`); `paired_scale`
+and `reduction_ftz` do not know whether a subnormal ever reaches the reduction.
 
 ## Facts of the pinned toolkit
 

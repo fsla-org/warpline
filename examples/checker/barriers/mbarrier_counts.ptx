@@ -1,0 +1,47 @@
+// examples/checker/barriers/mbarrier_counts.ptx -- a kernel's mbarriers (`kernel/mbarriers/<address>` in the manifest): three
+// barriers at shared 0x400, 0x408 and 0x410 (the window's first 1 KB the toolkit's), initialized by lane 0 with counts 1, 8 and 1. In
+// the loop lane 0 arrives on the first, every lane on the second (`mbarrier.arrive`, `SYNCS.ARRIVE.TRANS64.A1T0`), a tensor commit
+// (`tcgen05.commit`, `UTCBAR`) and an asynchronous copy's arrival (`cp.async.mbarrier.arrive`, `ARRIVES.LDGSTSBAR`) on the third:
+// one arrival site each on the first two, two on the third. The counts are what the code says; how many threads reach each site a
+// phase is not.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry mbarrier_counts(.param .u64 src, .param .u32 n)
+{
+.reg .b32 %a, %b, %c, %n, %i, %lane, %ph, %dst;
+.reg .b64 %src;
+.reg .pred %p, %first, %more;
+.shared .align 8 .b64 bars[3];
+.shared .align 16 .b8 ring[512];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [n];
+mov.u32 %a, bars;
+add.u32 %b, %a, 8;
+add.u32 %c, %a, 16;
+mov.u32 %dst, ring;
+mov.u32 %lane, %laneid;
+shl.b32 %i, %lane, 4;
+add.u32 %dst, %dst, %i;
+setp.eq.u32 %first, %lane, 0;
+@%first mbarrier.init.shared::cta.b64 [%a], 1;
+@%first mbarrier.init.shared::cta.b64 [%b], 8;
+@%first mbarrier.init.shared::cta.b64 [%c], 1;
+bar.sync 0;
+mov.u32 %i, 0;
+mov.u32 %ph, 0;
+LOOP:
+@%first mbarrier.arrive.shared::cta.b64 _, [%a];
+mbarrier.arrive.shared::cta.b64 _, [%b];
+cp.async.cg.shared.global [%dst], [%src], 16;
+cp.async.mbarrier.arrive.noinc.shared::cta.b64 [%c];
+@%first tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%c];
+WAIT:
+mbarrier.try_wait.parity.shared::cta.b64 %p, [%b], %ph;
+@!%p bra WAIT;
+xor.b32 %ph, %ph, 1;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

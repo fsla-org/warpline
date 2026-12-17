@@ -1,0 +1,40 @@
+// examples/checker/lowering/zero_needed.ptx -- `zero_in_loop` quiet: `zero_before_fetch.ptx` with the fetch partial, only the lanes
+// whose test holds load (`@p ld.global`), the test the lane's own: on the lanes that do not load, the zeroes are what the copy reads.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry zero_needed(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %n, %i, %j, %lane, %smem, %c<4>, %x<4>, %s;
+.reg .pred %more, %whole;
+.reg .b64 %src, %p;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mad.lo.u32 %smem, %lane, 4, %smem;
+mul.wide.u32 %p, %lane, 16;
+add.s64 %p, %p, %src;
+ld.global.v4.b32 {%c0, %c1, %c2, %c3}, [%p];
+mov.b32 %i, 0;
+mov.b32 %s, 0;
+LOOP:
+add.u32 %j, %i, 1;
+setp.lt.u32 %more, %j, %n;
+mov.b32 %x0, 0; mov.b32 %x1, 0; mov.b32 %x2, 0; mov.b32 %x3, 0;
+@!%more bra.uni CONSUME;
+add.s64 %p, %p, 512;
+setp.lt.u32 %whole, %lane, 16;
+@%whole ld.global.v4.b32 {%x0, %x1, %x2, %x3}, [%p];
+CONSUME:
+add.u32 %s, %s, %c0; xor.b32 %s, %s, %c1; add.u32 %s, %s, %c2; xor.b32 %s, %s, %c3;
+st.shared.b32 [%smem], %s;
+setp.lt.u32 %more, %j, %n;
+@!%more bra.uni DONE;
+mov.b32 %c0, %x0; mov.b32 %c1, %x1; mov.b32 %c2, %x2; mov.b32 %c3, %x3;
+mov.b32 %i, %j;
+bra.uni LOOP;
+DONE:
+ret;
+}

@@ -1,0 +1,42 @@
+// examples/checker/lowering/elect_in_loop.ptx -- `tensor_election_in_loop` fires (5 election loops): a loop that issues four tensor
+// steps and a commit, each under the issuer's predicate made from the thread's index (`%tid.x & 31 == 0`, as `threadIdx.x % 32 == 0`
+// writes it) and the step's own test. The assembler cannot know one lane at most holds it, so it wraps each command in an ELECTION
+// LOOP: `ELECT`, the command, the two `PLOP3`s that retire the elected lane and `BRA.U.ANY` back while a lane is left, behind the
+// `VOTEU.ANY` pair and the `PLOP3` that set it up.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry elect_in_loop(.param .u32 n, .param .u64 b)
+{
+.reg .b32 %n, %i, %lane, %d, %a, %w<4>, %slots, %inst, %bar;
+.reg .b64 %b;
+.reg .pred %issuer, %p<4>, %more;
+.shared .align 16 .b8 slots[64];
+.shared .align 8 .b64 ring;
+ld.param.u32 %n, [n];
+ld.param.u64 %b, [b];
+mov.u32 %lane, %tid.x;
+and.b32 %lane, %lane, 31;
+setp.eq.u32 %issuer, %lane, 0;
+mov.u32 %slots, slots;
+mov.u32 %bar, ring;
+mov.u32 %inst, 0x8100490;
+mov.u32 %i, 0;
+LOOP:
+ld.shared.v4.u32 {%w0, %w1, %w2, %w3}, [%slots];
+shl.b32 %d, %w0, 7;
+add.u32 %a, %w1, %i;
+setp.ne.and.u32 %p0, %w0, 0, %issuer;
+setp.ne.and.u32 %p1, %w1, 0, %issuer;
+setp.ne.and.u32 %p2, %w2, 0, %issuer;
+setp.ne.and.u32 %p3, %w3, 0, %issuer;
+@%p0 tcgen05.mma.cta_group::1.kind::f16 [%d], [%a], %b, %inst, 1;
+@%p1 tcgen05.mma.cta_group::1.kind::f16 [%d], [%a+8], %b, %inst, 1;
+@%p2 tcgen05.mma.cta_group::1.kind::f16 [%d], [%a+16], %b, %inst, 1;
+@%p3 tcgen05.mma.cta_group::1.kind::f16 [%d], [%a+24], %b, %inst, 1;
+@%issuer tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%bar];
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

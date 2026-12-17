@@ -14,9 +14,11 @@ instruction is in `other`.
 
 THE TEXT, a function at a time (`--function REGEX` narrows, `--region NAME` narrows):
 
-- the function's opcode deltas (`+6 LDS  -4 IMAD`: the opcode without its modifiers, the largest change first);
-- its totals old -> new: instructions, registers (the highest `R` and `UR` named, wide operands counted: what the listing shows of
-  the allocation, a floor of it), spills (`LDL` and `STL`), shared-memory instructions (`LDS`, `STS`, `LDSM`, `STSM`, `ATOMS`,
+- the function's opcode deltas (`+6 LDS  -4 IMAD`: the opcode without its modifiers, the largest change first; a TRANSFER,
+  `model.transfer`, counted as `transfer` and never as its opcode: `IMAD.MOV.U32 R1, RZ, RZ, R2`, `IMAD.U32 R2, RZ, RZ, UR4`, `UMOV`,
+  `R2UR`, `P2R`, `R2P`, `MOV` and `CS2R Rd, SRZ` move values and do no integer work);
+- its totals old -> new: instructions, transfers among them, registers (the highest `R` and `UR` named, wide operands counted: what
+  the listing shows of the allocation, a floor of it), spills (`LDL` and `STL`), shared-memory instructions (`LDS`, `STS`, `LDSM`, `STSM`, `ATOMS`,
   `LDGSTS`) and barriers (`BAR`, `SYNCS`, `ARRIVES`);
 - each region with a change: its opcode deltas, then its normalized unified diff, `--context N` lines around a change, the whole of
   a function's diffs cut at `--max-lines N` (the rest counted), each line with its source `file:line` where both listings carry
@@ -77,6 +79,13 @@ class Norm:
     address: int = 0
     #: the toolkit's dummy it is (`dummy`): `dead` or `nop`; empty for an instruction that does work
     dummy: str = ""
+    #: a TRANSFER (`model.transfer`: a move, a constant or zero set, a register into a uniform one), counted apart from integer work
+    transfer: bool = False
+
+    @property
+    def counted(self) -> str:
+        """What the opcode deltas count it as: `transfer` for a transfer (an `IMAD.MOV.U32` is no `IMAD`), else its base opcode."""
+        return "transfer" if self.transfer else self.base
 
 
 @dataclass(frozen=True)
@@ -188,7 +197,8 @@ def normalize(function: graph_mod.Function) -> Side:
         consts = " ".join(_MENTION.sub("#", ins.operands).split())
         shape = ins.opcode + ("@" if ins.predicate not in ("", "@PT") else "")
         out.append(Norm(text, ins.opcode.split(".")[0], raw, where, chain, ins.encoding, bool(_LABEL.search(ins.operands)),
-                        keys.get(ins.address, text), shape, consts, distance, ins.address, dummy(ins, following.get(ins.address))))
+                        keys.get(ins.address, text), shape, consts, distance, ins.address, dummy(ins, following.get(ins.address)),
+                        model.transfer(ins.opcode, ins.operands)))
     inside: dict[tuple[str, ...], tuple[Norm, ...]] = {}
     if graph is not None:
         by_address = {n.address: n for n in out}
@@ -200,10 +210,11 @@ def normalize(function: graph_mod.Function) -> Side:
 
 
 def totals(side: Side) -> dict[str, int]:
-    """A function's figures: its instructions (the toolkit's dummies netted out), the registers it names, its spills, shared-memory
-    instructions and barriers, and its dummies."""
+    """A function's figures: its instructions (the toolkit's dummies netted out), its transfers among them, the registers it names, its
+    spills, shared-memory instructions and barriers, and its dummies."""
     ops = Counter(n.base for n in side.body)
-    return {"instructions": len(side.body), "registers": side.registers.get("R", 0), "uniform_registers": side.registers.get("UR", 0),
+    return {"instructions": len(side.body), "transfers": sum(n.transfer for n in side.body),
+            "registers": side.registers.get("R", 0), "uniform_registers": side.registers.get("UR", 0),
             "spills": sum(ops[o] for o in SPILLS), "shared": sum(ops[o] for o in SHARED), "barriers": sum(ops[o] for o in BARRIERS),
             "dummies": len(side.dummies)}
 
@@ -215,8 +226,9 @@ def dummies(side: Side, addresses: set[int] | None = None) -> dict[str, int]:
 
 
 def deltas(old: list[Norm] | tuple[Norm, ...], new: list[Norm] | tuple[Norm, ...]) -> dict[str, int]:
-    """The change of each base opcode's count (those that changed), the largest change first."""
-    a, b = Counter(n.base for n in old), Counter(n.base for n in new)
+    """The change of each base opcode's count (those that changed), the largest change first; the transfers counted as `transfer`, never
+    as their opcode (`Norm.counted`: an `IMAD.MOV.U32` is no integer multiply-add)."""
+    a, b = Counter(n.counted for n in old), Counter(n.counted for n in new)
     found = {op: b[op] - a[op] for op in a.keys() | b.keys() if b[op] != a[op]}
     return dict(sorted(found.items(), key=lambda kv: (-abs(kv[1]), kv[0])))
 
@@ -335,7 +347,7 @@ def _observed(rows: dict | None, side: Side, lp: graph_mod.Natural) -> dict | No
 
 def compare_loop(a: Side, x: graph_mod.Natural, b: Side, y: graph_mod.Natural, context: int, encoding: bool, both: bool,
                  rows: tuple[dict | None, dict | None]) -> dict:
-    """One matched loop of two builds: its instructions a trip, its opcode deltas, `classify`'s split, its bounded diff and each
+    """One matched loop of two builds: its instructions a trip, its own transfers, its opcode deltas, `classify`'s split, its bounded diff and each
     build's OWN observed counters (never carried across: they are side by side, two measurements of two binaries)."""
     before, after = list(a.inside[x.key]), list(b.inside[y.key])
     text, _ = compare_region(before, after, context, False, both)
@@ -344,6 +356,7 @@ def compare_loop(a: Side, x: graph_mod.Natural, b: Side, y: graph_mod.Natural, c
     trip = lambda side, lp: {i.address for b in side.graph.blocks if b.id in lp.blocks and not b.cold for i in b.instructions}
     out = {"name": y.name, "key": list(y.key), "depth": y.depth, "old_key": list(x.key),
            "instructions": {"old": len(work(a, x)), "new": len(work(b, y))},
+           "transfers": {"old": sum(n.transfer for n in before), "new": sum(n.transfer for n in after)},
            "own": {"old": len(work(a, x, True)), "new": len(work(b, y, True))},
            "dummies": {"old": dummies(a, trip(a, x)), "new": dummies(b, trip(b, y))},
            "opcodes": deltas(before, after),
@@ -495,7 +508,8 @@ def report(result: dict, max_lines: int = 60) -> str:
         for lp in loops["matched"]:
             pad = "   "
             out.append(f"{pad}loop {lp['name']}  (depth {lp['depth']})  per trip {_total(lp['instructions']['old'], lp['instructions']['new'])} "
-                       f"instructions, own {_total(lp['own']['old'], lp['own']['new'])}  {_ops(lp['opcodes'])}")
+                       f"instructions, own {_total(lp['own']['old'], lp['own']['new'])}, transfers "
+                       f"{_total(lp['transfers']['old'], lp['transfers']['new'])}  {_ops(lp['opcodes'])}")
             out += _dummies(lp["dummies"], pad + "  ")
             work = lp["extra_work"]
             if work["added"] or work["removed"]:
