@@ -265,6 +265,11 @@ class Kernel:
     #: the architecture its listing names, as the hardware facts name it (`sm_90`; `isa.architecture`), whose instruction
     #: table read it; None where the listing names none (every table together). Not part of what makes two kernels equal.
     architecture: str | None = field(default=None, compare=False)
+    #: instruction address -> its SCHEDULING CONTROL, the fields of its high encoding word (`readers.control`: `stall`, `yield`, `wr`
+    #: and `rd` the scoreboard barriers it sets, 0 to 5, 7 for none, `wait` the mask of those it waits on, `reuse`), where the
+    #: listing prints the encoding words (`cuobjdump -sass` does); empty where it does not (a listing cut by hand). Not part of
+    #: what makes two kernels equal.
+    controls: Mapping[int, Mapping[str, int]] = field(default_factory=dict, compare=False)
 
     def source_line(self, address: int) -> str | None:
         """An instruction's SOURCE LINE as a finding names it (`manifest.Finding.line`): its innermost `file:line`, then, for
@@ -580,6 +585,41 @@ _OPERAND_PREDICATE = re.compile(r"^!?U?P(?:T|[0-9]+)$")
 _COPY = re.compile(r"^(MOV|IMAD\.MOV(\.U32)?)$")
 
 
+_PREDICATE_TOKEN = re.compile(r"\bU?P\d+\b")
+_COMPARE = re.compile(r"U?(?:[IFDH]SETP2?|PSETP|PLOP3)")
+#: the opcodes that write a predicate after their destination: an add's carry-out (`IADD3 R4, P0, R2, R3, RZ`), a barrier
+#: reduction's result (`B2R.RESULT RZ, P1`)
+_AFTER_DESTINATION = ("IADD3", "UIADD3", "LEA", "ULEA", "IMAD", "UIMAD", "B2R")
+
+
+def predicate_defs(ins: Instruction) -> frozenset[str]:
+    """The predicates an instruction writes: the first two operands of a compare (`ISETP.GE.AND P0, PT, R1, R2, PT`), the leading
+    predicate operands of the rest (`LOP3.LUT P0, R6, ...`, `SHFL.IDX PT, R3, ...`), and those after the destination of an add (its
+    carry-outs, `IADD3 R4, P0, R2, R3, RZ`) and of a barrier reduction's result (`B2R.RESULT RZ, P1`). `PT` is none."""
+    if ins.dead or ins.base in ins.isa.no_destination:
+        return frozenset()
+    ops = [o.strip() for o in ins.operands.split(",")]
+    if _COMPARE.fullmatch(ins.base):
+        return frozenset(o for o in ops[:2] if _PREDICATE_TOKEN.fullmatch(o))
+    named = lambda o: bool(_PREDICATE_TOKEN.fullmatch(o.lstrip("!"))) or o in ("PT", "UPT")
+    found, at = [], 0
+    while at < len(ops) and named(ops[at]):
+        found.append(ops[at])
+        at += 1
+    if ins.base in _AFTER_DESTINATION and at == 0:
+        at = 1
+        while at < len(ops) and named(ops[at]):
+            found.append(ops[at])
+            at += 1
+    return frozenset(o for o in found if o not in ("PT", "UPT"))
+
+
+def predicate_uses(ins: Instruction) -> frozenset[str]:
+    """The predicates an instruction reads: its guard and every predicate operand it does not write."""
+    named = set(_PREDICATE_TOKEN.findall(f"{ins.predicate} {ins.operands}"))
+    return frozenset(named) - predicate_defs(ins) if not ins.dead else frozenset()
+
+
 def conditional_branch(ins: Instruction) -> bool:
     """A `BRA` (or uniform `BRA.U`) under a predicate, before it (`@!P0 BRA`) or as its first operand (`BRA.U !UP0, ...`); not
     the convergence guards `BRA.DIV` and `BRA.CONV`, and not one under `@!PT` (dead code)."""
@@ -748,6 +788,7 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
     lines, graphs, usage = readers.sass_functions(sass), readers.cfg_functions(cfg), readers.res_usage(res)
     archs = readers.sass_architectures(sass)
     code = readers.sass_code(sass)
+    encodings = readers.sass_encodings(sass)
     pretty = readers.demangled(names, list(lines)) if names is not None else {}
     places = readers.source_lines(lines_text) if lines_text is not None else {}
     chains = readers.inline_frames(lines_text) if lines_text is not None else {}
@@ -761,5 +802,6 @@ def kernels_from_text(sass: str, cfg: str, res: str, names: str | None = None, l
         kernels[name] = replace(build_kernel(name, body, graphs[name], usage[name], pretty.get(name), places.get(name),
                                              ranges[name] if ranges is not None else None, arch or archs.get(name)),
                                 code=code.get(name),
-                                frames=dict(chains.get(name, {})))
+                                frames=dict(chains.get(name, {})),
+                                controls={a: readers.control(w[1]) for a, w in encodings.get(name, {}).items()})
     return kernels

@@ -1,0 +1,35 @@
+// examples/checker/lowering/address_fused.ptx -- `address_unfused` stays quiet: `address_parts.ptx` with each address formed as
+// `mul.wide.u32` and `add.s64`, which the assembler fuses into one `IMAD.WIDE.U32` with the base as its addend.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry address_fused(.param .u64 base, .param .u32 trips, .param .u32 stride)
+{
+.reg .b32 %n, %s, %lane, %smem, %row, %a, %b, %c, %i;
+.reg .pred %more;
+.reg .b64 %base, %pa, %pb, %pc;
+.shared .align 16 .b8 rows[4096];
+ld.param.u64 %base, [base];
+ld.param.u32 %n, [trips];
+ld.param.u32 %s, [stride];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, rows;
+mad.lo.u32 %row, %lane, 4, %smem;
+mov.b32 %i, 0;
+LOOP:
+ld.shared.b32 %a, [%row];
+ld.shared.b32 %b, [%row+128];
+mul.wide.u32 %pa, %a, %s; add.s64 %pa, %pa, %base;
+mul.wide.u32 %pb, %b, %s; add.s64 %pb, %pb, %base;
+mul.wide.u32 %pc, %lane, 4; add.s64 %pc, %pc, %base;
+ld.global.b32 %a, [%pa];
+ld.global.b32 %b, [%pb];
+ld.global.b32 %c, [%pc];
+add.u32 %a, %a, %b;
+add.u32 %a, %a, %c;
+st.shared.b32 [%row+256], %a;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

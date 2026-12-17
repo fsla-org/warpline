@@ -254,7 +254,8 @@ figure on `sm_100a`): the place's rule is a bound rule when the binary's archite
 that every numeric field of every kernel, the rule counts included, be COVERED or WAIVED. A field is covered by a `bound` whose
 figure matches it, a `sum` whose figure matches it, a `hash` whose fields match it, or, for `rules/<rule>`, a `violations` entry for the rule at the kernel or the
 rule's default. The default covers a rule that is refused above it: not a notice accepted by default (a null default) and not a
-bound rule (`function_size`, `step_work`, `step_port`, `step_density`, `step_gap`, `loop_held`: a figure shown and never refused),
+bound rule (`function_size`, `step_work`, `step_port`, `step_density`, `step_gap`, `loop_held`, `constant_reload_in_loop` and the
+[lowering figures](../../guides/writing-a-rule.md#the-lowering-figures): a figure shown and never refused),
 which need an entry. An uncovered, unwaived field is refused by name:
 
     held_many(...): coverage: 33 field(s) neither covered by a checker nor waived

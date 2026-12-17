@@ -22,6 +22,12 @@ THE TEXT, a function at a time (`--function REGEX` narrows, `--region NAME` narr
   a function's diffs cut at `--max-lines N` (the rest counted), each line with its source `file:line` where both listings carry
   line info.
 
+THE TOOLKIT'S DUMMIES are netted out before anything is compared or counted, and reported on a line of their own (old -> new, by
+kind), so a listing the assembler made compares honestly with a hand target that never had them: `dead`, an instruction under the
+always-false predicate (`@!PT LDS RZ, [RZ]`, three before a block's first `LDGSTS`; `@!UPT UIADD3 URZ, ...` after a burst of `HMMA`),
+which never executes; and `nop`, a `NOP` that is no convergence region's landing (the `NOP` before a `BSYNC` is the region's cost and
+stays): the ones around `ARRIVES.LDGSTSBAR`, the one a `bar.warp.sync` or a tensor-memory fence leaves, the padding.
+
 `--json` prints the same as data. `--encoding` also reads each instruction whose normalized text is the same on both sides and
 whose ENCODING WORDS differ: the high word's top bits are the scheduling control (stall count, yield, the write and read scoreboard
 barriers, the wait mask, the reuse flags), so a change there alters the timing with no visible change of instruction. `control`:
@@ -56,7 +62,7 @@ class Norm:
     its inline chain, its encoding words and whether it names a label; its `key`, what MATCHES it across builds (the opcode, its
     constants and, for each register it reads, what made the value: `dataflow_keys`), its `shape` (the opcode with its modifiers and
     whether a guard predicate holds it), its constants (`consts`: the operands with their registers taken out), its `distance` to its
-    branch target in instructions and its address."""
+    branch target in instructions (the toolkit's dummies not counted) and its address."""
     text: str
     base: str
     raw: str
@@ -69,6 +75,8 @@ class Norm:
     consts: str = ""
     distance: int | None = None
     address: int = 0
+    #: the toolkit's dummy it is (`dummy`): `dead` or `nop`; empty for an instruction that does work
+    dummy: str = ""
 
 
 @dataclass(frozen=True)
@@ -80,6 +88,8 @@ class Side:
     has_lines: bool
     graph: graph_mod.Graph | None = None
     inside: dict[tuple[str, ...], tuple[Norm, ...]] = field(default_factory=dict)
+    #: the toolkit's dummies, netted out of `body` and `inside` (`dummy`)
+    dummies: tuple[Norm, ...] = ()
 
 
 def _wide(ins: readers.SassLine) -> dict[str, int]:
@@ -127,6 +137,21 @@ def dataflow_keys(graph: graph_mod.Graph) -> dict[int, str]:
     return {a: render(p.ins) for a, p in graph.placed.items()}
 
 
+#: the toolkit's dummies by kind, as the text names them
+DUMMIES = {"dead": "under @!PT or @!UPT", "nop": "NOP outside a convergence landing"}
+
+
+def dummy(ins: readers.SassLine, after: readers.SassLine | None) -> str:
+    """The toolkit's DUMMY an instruction is, `after` the one that follows it in the listing: `dead` (under the always-false
+    predicate, `@!PT` or `@!UPT`: never executed), `nop` (a `NOP` that is no convergence region's landing, the `NOP` before a
+    `BSYNC`), or empty."""
+    if ins.predicate in ("@!PT", "@!UPT"):
+        return "dead"
+    if ins.opcode == "NOP" and not (after is not None and after.opcode.split(".")[0] == "BSYNC"):
+        return "nop"
+    return ""
+
+
 def normalize(function: graph_mod.Function) -> Side:
     """A function normalized: registers and labels renamed by first use, addresses dropped, each instruction placed in its region and
     named by its dataflow key (`dataflow_keys`, the text where the listing is too short for a graph), the loops' instructions
@@ -143,7 +168,12 @@ def normalize(function: graph_mod.Function) -> Side:
 
     graph = function.graph
     keys = dataflow_keys(graph) if graph is not None else {}
-    index = {ins.address: k for k, (ins, _, _) in enumerate(function.placed)}
+    following = {ins.address: nxt for (ins, _, _), (nxt, _, _) in zip(function.placed, function.placed[1:])}
+    #: an instruction's place among those that do work (the toolkit's dummies not counted), what a branch's distance is measured in
+    index, k = {}, 0
+    for ins, _, _ in function.placed:
+        index[ins.address] = k
+        k += not dummy(ins, following.get(ins.address))
     registers: dict[str, int] = {}
     out = []
     for ins, chain, where in function.placed:
@@ -158,20 +188,30 @@ def normalize(function: graph_mod.Function) -> Side:
         consts = " ".join(_MENTION.sub("#", ins.operands).split())
         shape = ins.opcode + ("@" if ins.predicate not in ("", "@PT") else "")
         out.append(Norm(text, ins.opcode.split(".")[0], raw, where, chain, ins.encoding, bool(_LABEL.search(ins.operands)),
-                        keys.get(ins.address, text), shape, consts, distance, ins.address))
+                        keys.get(ins.address, text), shape, consts, distance, ins.address, dummy(ins, following.get(ins.address))))
     inside: dict[tuple[str, ...], tuple[Norm, ...]] = {}
     if graph is not None:
         by_address = {n.address: n for n in out}
         for lp in graph.loops:
-            inside[lp.key] = tuple(by_address[i.address] for b in graph.blocks if b.id in lp.own for i in b.instructions)
-    return Side(tuple(out), registers, function.has_lines, graph, inside)
+            inside[lp.key] = tuple(n for b in graph.blocks if b.id in lp.own for i in b.instructions
+                                   if not (n := by_address[i.address]).dummy)
+    return Side(tuple(n for n in out if not n.dummy), registers, function.has_lines, graph, inside,
+                tuple(n for n in out if n.dummy))
 
 
 def totals(side: Side) -> dict[str, int]:
-    """A function's figures: its instructions, the registers it names, its spills, shared-memory instructions and barriers."""
+    """A function's figures: its instructions (the toolkit's dummies netted out), the registers it names, its spills, shared-memory
+    instructions and barriers, and its dummies."""
     ops = Counter(n.base for n in side.body)
     return {"instructions": len(side.body), "registers": side.registers.get("R", 0), "uniform_registers": side.registers.get("UR", 0),
-            "spills": sum(ops[o] for o in SPILLS), "shared": sum(ops[o] for o in SHARED), "barriers": sum(ops[o] for o in BARRIERS)}
+            "spills": sum(ops[o] for o in SPILLS), "shared": sum(ops[o] for o in SHARED), "barriers": sum(ops[o] for o in BARRIERS),
+            "dummies": len(side.dummies)}
+
+
+def dummies(side: Side, addresses: set[int] | None = None) -> dict[str, int]:
+    """The toolkit's dummies of a side (those at `addresses` alone, where given) by kind, every kind named."""
+    found = Counter(n.dummy for n in side.dummies if addresses is None or n.address in addresses)
+    return {k: found[k] for k in DUMMIES}
 
 
 def deltas(old: list[Norm] | tuple[Norm, ...], new: list[Norm] | tuple[Norm, ...]) -> dict[str, int]:
@@ -300,9 +340,12 @@ def compare_loop(a: Side, x: graph_mod.Natural, b: Side, y: graph_mod.Natural, c
     before, after = list(a.inside[x.key]), list(b.inside[y.key])
     text, _ = compare_region(before, after, context, False, both)
     split = classify(before, after, encoding)
+    work = lambda side, lp, own=False: [p for p in side.graph.trip(lp, own=own) if p.ins.address not in _dummy(side)]
+    trip = lambda side, lp: {i.address for b in side.graph.blocks if b.id in lp.blocks and not b.cold for i in b.instructions}
     out = {"name": y.name, "key": list(y.key), "depth": y.depth, "old_key": list(x.key),
-           "instructions": {"old": len(a.graph.trip(x)), "new": len(b.graph.trip(y))},
-           "own": {"old": len(a.graph.trip(x, own=True)), "new": len(b.graph.trip(y, own=True))},
+           "instructions": {"old": len(work(a, x)), "new": len(work(b, y))},
+           "own": {"old": len(work(a, x, True)), "new": len(work(b, y, True))},
+           "dummies": {"old": dummies(a, trip(a, x)), "new": dummies(b, trip(b, y))},
            "opcodes": deltas(before, after),
            "extra_work": {"added": [n.raw for n in split["added"]], "removed": [n.raw for n in split["removed"]]},
            "diff": text, "observed": {"old": _observed(rows[0], a, x), "new": _observed(rows[1], b, y)}}
@@ -313,8 +356,14 @@ def compare_loop(a: Side, x: graph_mod.Natural, b: Side, y: graph_mod.Natural, c
     return out
 
 
+def _dummy(side: Side) -> set[int]:
+    """The addresses of a side's dummies."""
+    return {n.address for n in side.dummies}
+
+
 def _loop_summary(side: Side, lp: graph_mod.Natural) -> dict:
-    return {"name": lp.name, "key": list(lp.key), "depth": lp.depth, "instructions": len(side.graph.trip(lp)),
+    return {"name": lp.name, "key": list(lp.key), "depth": lp.depth,
+            "instructions": len([p for p in side.graph.trip(lp) if p.ins.address not in _dummy(side)]),
             "opcodes": deltas((), side.inside[lp.key])}
 
 
@@ -380,7 +429,8 @@ def diff(old_text: str, new_text: str, root: Path, known: Callable[[list[str]], 
                 same_regions.append(r)
         moved = bool(parts or loops["matched"] or loops["added"] or loops["removed"])
         found[name] = {"status": "changed" if moved else "identical", "name": shown, "opcodes": deltas(a.body, b.body),
-                       "totals": {"old": totals(a), "new": totals(b)}, "loops": loops, "regions": parts,
+                       "totals": {"old": totals(a), "new": totals(b)}, "dummies": {"old": dummies(a), "new": dummies(b)},
+                       "loops": loops, "regions": parts,
                        "unchanged": {"loops": unchanged_loops, "regions": same_regions}}
     return {"functions": found}
 
@@ -411,6 +461,15 @@ def _cat(title: str, items: list[dict], out: list[str], pad: str, limit: int = 3
         out.append(f"{pad}  ... {len(items) - limit} more")
 
 
+def _dummies(found: dict[str, dict[str, int]], pad: str) -> list[str]:
+    """The toolkit's dummies line, old -> new by kind (none where neither side has one)."""
+    old, new = found["old"], found["new"]
+    if not any(old.values()) and not any(new.values()):
+        return []
+    return [f"{pad}dummies  netted out, not counted above: {_total(sum(old.values()), sum(new.values()))}  "
+            + "  ".join(f"{DUMMIES[k]} {_total(old[k], new[k])}" for k in DUMMIES)]
+
+
 def report(result: dict, max_lines: int = 60) -> str:
     """The text of `diff`'s result: a function at a time, its opcode deltas and totals, then its LOOPS (each matched loop's trip
     and what changed in it, split as `classify` does, each build's own counters side by side; loops added and removed), then the code
@@ -425,16 +484,19 @@ def report(result: dict, max_lines: int = 60) -> str:
             continue
         if f["status"] == "identical":
             out += ["", f"== {f['name']}: identical after normalization ({f['totals']['new']['instructions']} instructions)"]
+            out += _dummies(f["dummies"], "   ")
             continue
         old, new = f["totals"]["old"], f["totals"]["new"]
         out += ["", f"== {f['name']}", f"   opcodes  {_ops(f['opcodes'])}",
                 "   totals   " + "  ".join(f"{k.replace('_', ' ')} {_total(old[k], new[k])}" for k in old)]
+        out += _dummies(f["dummies"], "   ")
         budget = max_lines
         loops = f["loops"]
         for lp in loops["matched"]:
             pad = "   "
             out.append(f"{pad}loop {lp['name']}  (depth {lp['depth']})  per trip {_total(lp['instructions']['old'], lp['instructions']['new'])} "
                        f"instructions, own {_total(lp['own']['old'], lp['own']['new'])}  {_ops(lp['opcodes'])}")
+            out += _dummies(lp["dummies"], pad + "  ")
             work = lp["extra_work"]
             if work["added"] or work["removed"]:
                 out.append(f"{pad}  extra work a trip: +{len(work['added'])} -{len(work['removed'])}")

@@ -95,6 +95,24 @@ def sass_functions(text: str) -> dict[str, list[SassLine]]:
     return found
 
 
+def sass_encodings(text: str) -> dict[str, dict[int, tuple[int, int]]]:
+    """Every function of a `cuobjdump -sass` listing: each instruction's address to its two encoding words (low, high), the low word
+    printed after the instruction's `;` and the high word on the line after it; a function whose listing prints none (a listing cut by
+    hand) maps to an empty dict. The high word's top bits are the scheduling control (`control`)."""
+    found: dict[str, dict[int, tuple[int, int]]] = {}
+    current, pending = None, None
+    for line in text.splitlines():
+        if m := FUNCTION.match(line):
+            current, pending = found.setdefault(m.group(1), {}), None
+        elif current is not None and (m := INSTRUCTION.match(line)):
+            low = _LOW_WORD.search(line)
+            pending = (int(m.group(1), 16), int(low.group(1), 16)) if low else None
+        elif current is not None and pending is not None and ENCODING.match(line):
+            current[pending[0]] = (pending[1], int(line.strip()[2:-2].strip(), 16))
+            pending = None
+    return found
+
+
 #: `cuobjdump -sass`'s header of the code of one architecture: `code for sm_100a`
 CODE_FOR = re.compile(r"^\s*code for (sm_\d+[a-z]?)\s*$")
 

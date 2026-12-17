@@ -1,0 +1,46 @@
+// examples/checker/lowering/three_banks.ptx -- `scoreboard_shared` fires (1): a three-bank prefetch, each bank's next loads issued
+// before the next bank's reader. The assembler gives the first two banks one scoreboard barrier, so the first bank's reader waits
+// for the second bank's reloads, issued after its own; the third bank has a barrier of its own.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry three_banks(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %lane, %smem, %i, %n, %s, %a0, %b0, %a1, %b1, %a2, %b2;
+.reg .pred %more;
+.reg .b64 %src, %t, %g0, %g1, %g2;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mul.wide.u32 %t, %lane, 4;
+add.s64 %g0, %src, %t;
+add.s64 %g1, %g0, 4096;
+add.s64 %g2, %g0, 8192;
+ld.global.b32 %a0, [%g0];
+ld.global.b32 %b0, [%g0+128];
+ld.global.b32 %a1, [%g1];
+ld.global.b32 %b1, [%g1+128];
+mov.b32 %i, 0;
+LOOP:
+ld.global.b32 %a2, [%g2];
+ld.global.b32 %b2, [%g2+128];
+add.u32 %s, %a0, %b0;
+st.shared.b32 [%smem], %s;
+add.s64 %g0, %g0, 32768;
+ld.global.b32 %a0, [%g0];
+ld.global.b32 %b0, [%g0+128];
+add.u32 %s, %a1, %b1;
+st.shared.b32 [%smem+128], %s;
+add.s64 %g1, %g1, 32768;
+ld.global.b32 %a1, [%g1];
+ld.global.b32 %b1, [%g1+128];
+add.u32 %s, %a2, %b2;
+st.shared.b32 [%smem+256], %s;
+add.s64 %g2, %g2, 32768;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

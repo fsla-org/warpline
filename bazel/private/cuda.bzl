@@ -127,7 +127,7 @@ def _kernel_outputs_impl(ctx):
 _kernel_outputs = rule(
     implementation = _kernel_outputs_impl,
     attrs = _TOOL_ATTRS | {
-        "src": attr.label(mandatory = True, allow_single_file = [".cu"]),
+        "src": attr.label(mandatory = True, allow_single_file = [".cu", ".ptx"]),
         "hdrs": attr.label_list(allow_files = True),
         "arch": attr.string(mandatory = True),
         "includes": attr.string_list(),
@@ -166,7 +166,7 @@ def _kernel_outputs_macro_impl(name, visibility, src, arch, lines, life, inline,
 kernel_outputs = macro(
     implementation = _kernel_outputs_macro_impl,
     attrs = {
-        "src": attr.label(mandatory = True, allow_single_file = [".cu"], configurable = False),
+        "src": attr.label(mandatory = True, allow_single_file = [".cu", ".ptx"], configurable = False),
         "arch": attr.string(mandatory = True, configurable = False),
         "lines": attr.bool(default = False, configurable = False, doc = "compile with line information: `<name>.lines`"),
         "life": attr.bool(default = False, configurable = False, doc = "`<name>.life`: nvdisasm's life ranges"),
@@ -175,7 +175,8 @@ kernel_outputs = macro(
         "includes": attr.string_list(configurable = False, doc = "the directories they are found under"),
         "tags": attr.string_list(configurable = False),
     },
-    doc = "The checker's saved tool outputs of one example kernel, regenerated: `<name>.cubin` (the binary `warpline_check` reads), " +
+    doc = "The checker's saved tool outputs of one example kernel (a `.cu`, or a `.ptx` nvcc hands the assembler as written), " +
+          "regenerated: `<name>.cubin` (the binary `warpline_check` reads), " +
           "`.sass`, `.cfg.dot`, `.res`, `.names` and `.ptxas` (the same recipe docs/specs/checker/model.md gives by hand).",
 )
 
@@ -243,7 +244,7 @@ host_and_device_binary = macro(
 def _kernel_outputs_each_impl(name, visibility, srcs, arch, lines, hdrs, includes, tags):
     for src in srcs:
         kernel_outputs(
-            name = "%s.%s" % (name, src.name.rsplit("/", 1)[-1].removesuffix(".cu")),
+            name = "%s.%s" % (name, src.name.rsplit("/", 1)[-1].rsplit(".", 1)[0]),
             src = src,
             arch = arch,
             lines = lines,
@@ -256,7 +257,7 @@ def _kernel_outputs_each_impl(name, visibility, srcs, arch, lines, hdrs, include
 kernel_outputs_each = macro(
     implementation = _kernel_outputs_each_impl,
     attrs = {
-        "srcs": attr.label_list(mandatory = True, allow_files = [".cu"], configurable = False, doc = "the kernels' sources, each its own `kernel_outputs` named `<name>.<the file's stem>`"),
+        "srcs": attr.label_list(mandatory = True, allow_files = [".cu", ".ptx"], configurable = False, doc = "the kernels' sources (CUDA or PTX), each its own `kernel_outputs` named `<name>.<the file's stem>`"),
         "arch": attr.string(mandatory = True, configurable = False),
         "lines": attr.bool(default = False, configurable = False),
         "hdrs": attr.label_list(allow_files = True, configurable = False),

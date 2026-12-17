@@ -161,11 +161,16 @@ reads the two files outside the graph and stores nothing) prints the NORMALIZED 
 kernel's SASS, without rereading either. The functions are paired by name; one on a single side is listed as added or removed. Instructions are
 MATCHED by their dataflow, not their register numbers: an instruction's key is its opcode, its constants and, for each register it reads, the
 opcode of the instruction that made the value (the graph of [`cfg`](#the-checkers-cfg)), so a renumbering, or an inserted instruction that takes
-a fresh register, shows nothing; the lines shown are the new side's registers renamed by first use. For each function: its opcode deltas
-(`+6 LDS  -4 IMAD`, the largest first), its totals old -> new, then its LOOPS first, then the code outside every loop a region at a time (the
+a fresh register, shows nothing; the lines shown are the new side's registers renamed by first use. THE TOOLKIT'S DUMMIES are netted out before anything is
+compared or counted and reported on a line of their own, old -> new by kind, so a compiled listing compares honestly with a hand target that
+never had them: `dead`, an instruction under the always-false predicate (`@!PT LDS RZ, [RZ]`, three before a block's first `LDGSTS`;
+`@!UPT UIADD3 URZ, ...` after a burst of `HMMA`), and `nop`, a `NOP` that is no convergence region's landing (those around
+`ARRIVES.LDGSTSBAR`, the one a `bar.warp.sync` or a tensor-memory fence leaves, the padding; the `NOP` before a `BSYNC` is the region's cost
+and is counted). For each function: its opcode deltas
+(`+6 LDS  -4 IMAD`, the largest first), its totals old -> new (its dummies among them, its instructions without them), its dummies' line, then its LOOPS first, then the code outside every loop a region at a time (the
 sources' `@region` markers), the diff `--context N` lines around a change and at most `--max-lines N` lines a function. Loops are matched across
 the builds by the source line of the header and the nesting, then by line and depth, then by depth and opcode shape; a loop on one side only
-is listed. For a matched loop: its instructions a trip, its opcode deltas and the changes SPLIT by what they are: extra work (instructions a
+is listed. For a matched loop: its instructions a trip (its dummies a line of their own), its opcode deltas and the changes SPLIT by what they are: extra work (instructions a
 trip runs that the other build does not), relocated branches (the same branch, another number of instructions to its target), renamed registers
 (the same operation on the same values, counted), changed dependencies (a read now comes from another instruction), changed operands (other
 constants), and scheduling controls. Loops and regions that did not change are summarized in a line. `--encoding` reads the encoding words

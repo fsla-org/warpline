@@ -1,0 +1,29 @@
+digraph f {
+subgraph "cluster__ZN6sample6ticketEv" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"_ZN6sample6ticketEv"
+[label="{<entry>0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l0010:\ \ \ IMAD.MOV.U32\ R23,\ RZ,\ RZ,\ RZ\ ;\l0020:\ \ \ IMAD.MOV.U32\ R24,\ RZ,\ RZ,\ 0x400\ ;\l|<exit0>0030:\ \ \ BSSY.RECONVERGENT\ B0,\ 0x140\ ;\l}"]
+"_ZN6sample6ticketEv":exit0:e -> "H":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"H"
+[label="{<entry>0040:\ \ \ LOP3.LUT\ R29,\ R23,\ 0x1,\ RZ,\ 0xc0,\ !PT\ ;\l0050:\ \ \ IMAD\ R52,\ R29,\ 0x30,\ R24\ ;\l0060:\ \ \ ISETP.NE.U32.AND\ P1,\ PT,\ R50,\ RZ,\ PT\ ;\l0070:\ \ \ BAR.RED.OR.DEFER_BLOCKING\ R22,\ 0x40,\ P1\ ;\l0080:\ \ \ B2R.RESULT\ RZ,\ P1\ ;\l|<exit0>0090:\ \ \ PLOP3.LUT\ P0,\ PT,\ PT,\ PT,\ PT,\ 0x80,\ 0x8\ ;\l}"]
+"H":exit0:e -> "W":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"W"
+[label="{<entry>00a0:\ \ \ PLOP3.LUT\ P4,\ PT,\ P4,\ P0,\ PT,\ 0xf2,\ 0x2f\ ;\l00b0:\ \ \ @P0\ R2UR\ P4,\ UR5,\ R52\ ;\l00c0:\ \ \ @P0\ PLOP3.LUT\ P0,\ PT,\ P4,\ PT,\ PT,\ 0x80,\ 0x8\ ;\l00d0:\ \ \ @!P4\ ARRIVES.LDGSTSBAR.64.ARVCNT\ \[UR5+0x8\]\ ;\l|<exit0>00e0:\ \ \ @P0\ BRA.U.ANY\ 0xa0\ ;\l}"]
+"W":exit0:e -> "W":entry:n [style=solid];
+"W":exit0:e -> "T":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"T"
+[label="{<entry>00f0:\ \ \ NOP\ ;\l0100:\ \ \ VIADD\ R23,\ R23,\ 0x1\ ;\l|<exit0>0110:\ \ \ @P1\ BRA\ 0x40\ ;\l}"]
+"T":exit0:e -> "H":entry:n [style=solid];
+"T":exit0:e -> "S":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"S"
+[label="{<entry>0120:\ \ \ NOP\ ;\l|<exit0>0130:\ \ \ BSYNC.RECONVERGENT\ B0\ ;\l}"]
+"S":exit0:e -> "X":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"X"
+[label="{<entry>|<exit0>0140:\ \ \ EXIT\ ;\l}"]
+}
+}

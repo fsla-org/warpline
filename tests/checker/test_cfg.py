@@ -273,10 +273,15 @@ class LoopDiff(unittest.TestCase):
         self.assertEqual(([p["new"] for p in lp["changed_operands"]], lp["changed_dependencies"]), (["IADD3 R3, R3, 0x2, RZ"], []))
 
     def test_a_relocated_branch_is_its_own_kind(self):
-        new = ONE_LOOP[:3] + [("NOP", 10)] + ONE_LOOP[3:]
+        new = ONE_LOOP[:3] + [("IMAD.MOV.U32 R9, RZ, RZ, RZ", 10)] + ONE_LOOP[3:]
         lp = self.diff(ONE_LOOP, new)["loops"]["matched"][0]
         self.assertEqual([p["distance"] for p in lp["relocated_branches"]], [[-4, -5]])
-        self.assertEqual(lp["extra_work"]["added"], ["NOP"])
+        self.assertEqual(lp["extra_work"]["added"], ["IMAD.MOV.U32 R9, RZ, RZ, RZ"])
+
+    def test_a_toolkit_dummy_moves_no_branch(self):
+        new = ONE_LOOP[:3] + [("NOP", 10)] + ONE_LOOP[3:]
+        found = self.diff(ONE_LOOP, new)
+        self.assertEqual((found["status"], found["dummies"]["new"]["nop"]), ("identical", 1))
 
     def test_a_loop_on_one_side_only_is_added_or_removed(self):
         found = self.diff(ONE_LOOP, NESTED)["loops"]

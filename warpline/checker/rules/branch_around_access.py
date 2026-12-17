@@ -8,12 +8,21 @@ PTX's `@p red.global.add` included, on `sm_90a` and `sm_100a` alike (`examples/c
 C++ under the same condition it predicates. A branch every thread takes alike is counted too: it still costs the branch.
 
 A loop is a natural loop that is no barrier's retry (`Loop.spin`); the branch is in a block a converged warp runs, not under
-`@!PT`. A finding an access, sited at the branch; its text names the convergence region where there is one."""
+`@!PT`. A finding an access, sited at the branch; its text names the convergence region where there is one, and for a global
+reduction (`RED`, `REDG`) the fix: the reduction unguarded, a dead lane's address aliased to a live row's at a value of exact zero."""
 from __future__ import annotations
 
 from ..model import Instruction, Kernel, conditional_branch
 from ...manifest import Finding
 from ..rule import Fixture, Rule
+
+
+#: a global reduction, which the toolkit never predicates
+_REDUCTIONS = ("RED", "REDG")
+#: the fix of a guarded reduction
+_UNGUARDED = ("make the reduction unguarded: point a dead lane's address at a live row's (its own row aliased to one the warp "
+              "already adds to) and make its value an exact zero (the scale zero), so the zero add changes nothing; check the "
+              "data that the zero is exact (a row's sum starts at +0)")
 
 
 def _guarded(kernel: Kernel, ins: Instruction) -> Instruction | None:
@@ -43,9 +52,11 @@ def check(kernel: Kernel) -> list[Finding]:
             region = next((i for i in block.instructions if i.base == "BSSY" and i.address < ins.address
                            and i.target is not None and i.target > access.address), None)
             joined = f" in the convergence region of the BSSY at {region.address:#06x}" if region is not None else ""
+            reduction = access.base in _REDUCTIONS
             found.append(Finding(f"{ins.address:#06x}", 1, f"{ins.predicate + ' ' if ins.predicate else ''}{ins.opcode} "
                                  f"{ins.operands} at {ins.address:#06x}{joined} guards {access.opcode} at "
-                                 f"{access.address:#06x} alone, in the loop headed at {lp.address:#06x}"))
+                                 f"{access.address:#06x} alone, in the loop headed at {lp.address:#06x}"
+                                 + (f"; {_UNGUARDED}" if reduction else "")))
     return found
 
 
@@ -55,8 +66,8 @@ RULE = Rule(
     check=check,
     refusal="a branch and a join a trip to guard one memory access: the loop pays the branch (and the convergence region's "
             "join) every trip where a predicate on the access would do",
-    fix="predicate the access itself (`@p` on a store; for a reduction the toolkit branches around even inline PTX's `@p red`, "
-        "so let every lane reduce, the unwanted ones a zero or into a dead place), or declare the guard at its line with why it "
-        "must branch",
+    fix="predicate the access itself (`@p` on a store); for a reduction, which the toolkit branches around even as inline PTX's "
+        "`@p red`, let every lane reduce: a dead lane's address aliased to a live row's and its value an exact zero, the data "
+        "checked that the zero add changes nothing; or declare the guard at its line with why it must branch",
     fixtures=(Fixture("red_predicated", 1), Fixture("red_predicated_sm100a", 1), Fixture("store_predicated", 0)),
 )

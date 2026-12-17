@@ -1,14 +1,14 @@
 {"python": "3.14"}
 {"pinned_at": "e2f8e922130c", "reviewed": true, "sha256": "c6e4ecab33b7e69f", "target": "docs/guides/commands.md#the-checkers-cfg"}
 {"pinned_at": "e2f8e922130c", "reviewed": true, "sha256": "a0a85254f720e907", "target": "docs/guides/commands.md#the-checkers-chain"}
-{"pinned_at": "e2f8e922130c", "reviewed": true, "sha256": "00c5995a7952575a", "target": "docs/guides/commands.md#the-checkers-sass-diff"}
+{"pinned_at": "a7ae4bee6a50", "reviewed": true, "sha256": "86a9735af8cb07f9", "target": "docs/guides/commands.md#the-checkers-sass-diff"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/declaring.md"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/run-layer.md"}
 {"pinned_at": "b5fdddb52c51", "reviewed": true, "sha256": "da8421635287c794", "target": "docs/guides/run-layer.md#one-kernels-sass-warpline-lines-with-no-profile"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/guides/writing-a-rule.md"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "943aa2752ffa849c", "target": "docs/guides/writing-a-rule.md#loop_held"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "60507140fdb708bd", "target": "docs/guides/writing-a-rule.md#region_marks"}
-{"pinned_at": "bc90a2aa7a70", "reviewed": true, "sha256": "ffc0bb6dc7874957", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
+{"pinned_at": "a7ae4bee6a50", "reviewed": true, "sha256": "1a3bbcee0ba31d57", "target": "docs/guides/writing-a-rule.md#the-stage-3-rules"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/manifest.md"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "ed5ef03daa428996", "target": "docs/specs/checker/manifest.md#as-build-actions"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/checker/model.md"}

@@ -1,0 +1,34 @@
+// examples/checker/lowering/copy_size_select.ptx -- `copy_zero_fill` stays quiet: `copy_size_guarded.ptx` with the select
+// unguarded, the guard on the copy alone: one `LDGSTS` with a zero-fill predicate.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry copy_size_select(.param .u64 src, .param .u32 trips, .param .u32 rows)
+{
+.reg .b32 %lane, %smem, %dst, %i, %n, %rows, %size, %row;
+.reg .pred %issue, %live, %more;
+.reg .b64 %src, %g, %t;
+.shared .align 16 .b8 ring[8192];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+ld.param.u32 %rows, [rows];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, ring;
+setp.lt.u32 %issue, %lane, 16;
+mov.b32 %i, 0;
+LOOP:
+add.u32 %row, %i, %lane;
+setp.lt.u32 %live, %row, %rows;
+mul.wide.u32 %t, %row, 16;
+add.s64 %g, %src, %t;
+shl.b32 %dst, %lane, 4;
+add.u32 %dst, %dst, %smem;
+selp.u32 %size, 16, 0, %live;
+@%issue cp.async.cg.shared.global [%dst], [%g], 16, %size;
+cp.async.commit_group;
+cp.async.wait_group 0;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

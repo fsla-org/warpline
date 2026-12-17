@@ -1,0 +1,37 @@
+// examples/checker/lowering/two_banks.ptx -- `scoreboard_shared` stays quiet: a two-bank prefetch, each bank's next loads issued
+// before the other bank's reader. The assembler gives each bank its own scoreboard barrier, so each reader waits for its own loads.
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry two_banks(.param .u64 src, .param .u32 trips)
+{
+.reg .b32 %lane, %smem, %i, %n, %a0, %a1, %b0, %b1, %s;
+.reg .pred %more;
+.reg .b64 %src, %ga, %gb, %t;
+.shared .align 16 .b8 out[4096];
+ld.param.u64 %src, [src];
+ld.param.u32 %n, [trips];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, out;
+mul.wide.u32 %t, %lane, 4;
+add.s64 %ga, %src, %t;
+add.s64 %gb, %ga, 4096;
+ld.global.b32 %a0, [%ga];
+ld.global.b32 %a1, [%ga+128];
+mov.b32 %i, 0;
+LOOP:
+ld.global.b32 %b0, [%gb];
+ld.global.b32 %b1, [%gb+128];
+add.u32 %s, %a0, %a1;
+st.shared.b32 [%smem], %s;
+add.s64 %ga, %ga, 8192;
+ld.global.b32 %a0, [%ga];
+ld.global.b32 %a1, [%ga+128];
+add.u32 %s, %b0, %b1;
+st.shared.b32 [%smem+128], %s;
+add.s64 %gb, %gb, 8192;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

@@ -1,0 +1,23 @@
+		Function : _ZN6sample6ticketEv
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   IMAD.MOV.U32 R23, RZ, RZ, RZ ;
+        /*0020*/                   IMAD.MOV.U32 R24, RZ, RZ, 0x400 ;
+        /*0030*/                   BSSY.RECONVERGENT B0, 0x140 ;
+        /*0040*/                   LOP3.LUT R29, R23, 0x1, RZ, 0xc0, !PT ;
+        /*0050*/                   IMAD R52, R29, 0x30, R24 ;
+        /*0060*/                   ISETP.NE.U32.AND P1, PT, R50, RZ, PT ;
+        /*0070*/                   BAR.RED.OR.DEFER_BLOCKING R22, 0x40, P1 ;
+        /*0080*/                   B2R.RESULT RZ, P1 ;
+        /*0090*/                   PLOP3.LUT P0, PT, PT, PT, PT, 0x80, 0x8 ;
+        /*00a0*/                   PLOP3.LUT P4, PT, P4, P0, PT, 0xf2, 0x2f ;
+        /*00b0*/                   @P0 R2UR P4, UR5, R52 ;
+        /*00c0*/                   @P0 PLOP3.LUT P0, PT, P4, PT, PT, 0x80, 0x8 ;
+        /*00d0*/                   @!P4 ARRIVES.LDGSTSBAR.64.ARVCNT [UR5+0x8] ;
+        /*00e0*/                   @P0 BRA.U.ANY 0xa0 ;
+        /*00f0*/                   NOP ;
+        /*0100*/                   VIADD R23, R23, 0x1 ;
+        /*0110*/                   @P1 BRA 0x40 ;
+        /*0120*/                   NOP ;
+        /*0130*/                   BSYNC.RECONVERGENT B0 ;
+        /*0140*/                   EXIT ;
+        /*0150*/                   BRA 0x150 ;

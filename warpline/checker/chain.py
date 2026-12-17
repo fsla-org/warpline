@@ -33,43 +33,8 @@ from pathlib import Path
 from . import counters as counters_mod, flow, graph as graph_mod, model, readers
 from .readers import ReaderError
 
-_PREDICATE_TOKEN = re.compile(r"\bU?P\d+\b")
-_COMPARE = re.compile(r"U?(?:[IFDH]SETP2?|PSETP|PLOP3)")
-_CARRY = ("IADD3", "UIADD3", "LEA", "ULEA", "IMAD", "UIMAD")
 _BARRIERS = 6
-
-
-def _operands(ins: model.Instruction) -> list[str]:
-    return [o.strip() for o in ins.operands.split(",")]
-
-
-def predicate_defs(ins: model.Instruction) -> frozenset[str]:
-    """The predicates an instruction writes: the first two operands of a compare (`ISETP.GE.AND P0, PT, R1, R2, PT`), the leading
-    predicate operands of the rest (`LOP3.LUT P0, R6, ...`, `SHFL.IDX PT, R3, ...`), and the carry-outs after the destination of an add
-    (`IADD3 R4, P0, R2, R3, RZ`). `PT` is none."""
-    if ins.dead or ins.base in ins.isa.no_destination:
-        return frozenset()
-    ops = _operands(ins)
-    if _COMPARE.fullmatch(ins.base):
-        return frozenset(o for o in ops[:2] if _PREDICATE_TOKEN.fullmatch(o))
-    named = lambda o: bool(_PREDICATE_TOKEN.fullmatch(o.lstrip("!"))) or o in ("PT", "UPT")
-    found, at = [], 0
-    while at < len(ops) and named(ops[at]):
-        found.append(ops[at])
-        at += 1
-    if ins.base in _CARRY and at == 0:
-        at = 1
-        while at < len(ops) and named(ops[at]):
-            found.append(ops[at])
-            at += 1
-    found = [o for o in found if o not in ("PT", "UPT")]
-    return frozenset(found)
-
-
-def predicate_uses(ins: model.Instruction) -> frozenset[str]:
-    """The predicates an instruction reads: its guard and every predicate operand it does not write."""
-    named = set(_PREDICATE_TOKEN.findall(f"{ins.predicate} {ins.operands}"))
-    return frozenset(named) - predicate_defs(ins) if not ins.dead else frozenset()
+predicate_defs, predicate_uses = model.predicate_defs, model.predicate_uses
 
 
 class Flow:

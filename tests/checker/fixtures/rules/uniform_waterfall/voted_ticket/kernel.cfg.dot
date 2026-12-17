@@ -1,0 +1,16 @@
+digraph f {
+subgraph "cluster__ZN6sample6ticketEv" {
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"_ZN6sample6ticketEv"
+[label="{<entry>0000:\ \ \ LDC\ R1,\ c\[0x0\]\[0x37c\]\ ;\l|<exit0>0010:\ \ \ UMOV\ UR4,\ URZ\ ;\l}"]
+"_ZN6sample6ticketEv":exit0:e -> "H":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"H"
+[label="{<entry>0020:\ \ \ ULOP3.LUT\ UR5,\ UR4,\ 0x1,\ URZ,\ 0xc0,\ !UPT\ ;\l0030:\ \ \ UIMAD\ UR5,\ UR5,\ 0x30,\ UR6\ ;\l0040:\ \ \ ISETP.NE.U32.AND\ P1,\ PT,\ R50,\ RZ,\ PT\ ;\l0050:\ \ \ BAR.RED.OR.DEFER_BLOCKING\ R22,\ 0x40,\ P1\ ;\l0060:\ \ \ B2R.RESULT\ RZ,\ P1\ ;\l0070:\ \ \ VOTE.ANY\ P1,\ P1\ ;\l0080:\ \ \ NOP\ ;\l0090:\ \ \ ARRIVES.LDGSTSBAR.64.ARVCNT\ \[UR5+0x8\]\ ;\l00a0:\ \ \ NOP\ ;\l00b0:\ \ \ UIADD3\ UR4,\ UPT,\ UPT,\ UR4,\ 0x1,\ URZ\ ;\l|<exit0>00c0:\ \ \ @P1\ BRA\ 0x20\ ;\l}"]
+"H":exit0:e -> "H":entry:n [style=solid];
+"H":exit0:e -> "X":entry:n [style=solid];
+node [fontname="Courier",fontsize=10,shape=Mrecord];
+"X"
+[label="{<entry>|<exit0>00d0:\ \ \ EXIT\ ;\l}"]
+}
+}

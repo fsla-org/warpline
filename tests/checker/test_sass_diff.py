@@ -81,8 +81,30 @@ class Normalization(unittest.TestCase):
         body = [i("LDL R9, [R1]"), i("STL [R1], R9"), i("STS [R0], R9"), i("LDS R4, [R0]"), i("BAR.SYNC.DEFER_BLOCKING 0x0"),
                 i("LDG.E.128 R20, [R2.64]"), i("EXIT")]
         old = diff(listing({"k": BASE}), listing({"k": body}))["functions"]["k"]["totals"]
-        self.assertEqual(old["new"], {"instructions": 7, "registers": 21, "uniform_registers": 0, "spills": 2, "shared": 2, "barriers": 1})
+        self.assertEqual(old["new"], {"instructions": 7, "registers": 21, "uniform_registers": 0, "spills": 2, "shared": 2, "barriers": 1,
+                                      "dummies": 0})
         self.assertEqual(old["old"]["spills"], 0)
+
+
+class Dummies(unittest.TestCase):
+    """The toolkit's dummies are netted out and reported on a line of their own: a hand target without them compares honestly."""
+
+    def test_dead_padding_and_nops_net_out(self):
+        padded = [i("@!PT LDS RZ, [RZ]")] * 3 + BASE[:4] + [i("NOP"), i("STS [R0], R6"), i("@!UPT UIADD3 URZ, UPT, UPT, URZ, URZ, URZ")] + BASE[5:]
+        found = diff(listing({"k": BASE}), listing({"k": padded}))["functions"]["k"]
+        self.assertEqual((found["status"], found["opcodes"]), ("identical", {}))
+        self.assertEqual(found["dummies"], {"old": {"dead": 0, "nop": 0}, "new": {"dead": 4, "nop": 1}})
+        self.assertEqual(found["totals"]["new"]["instructions"], found["totals"]["old"]["instructions"])
+        text = sass_diff.report(diff(listing({"k": BASE}), listing({"k": padded})))
+        self.assertIn("dummies  netted out, not counted above: 0 -> 5 (+5)  under @!PT or @!UPT 0 -> 4 (+4)  "
+                      "NOP outside a convergence landing 0 -> 1 (+1)", text)
+
+    def test_a_convergence_landing_nop_stays_work(self):
+        joined = [i("BSSY.RECONVERGENT B0, `(.L_x_2)")] + BASE[:5] + [i(".L_x_1:"), i("NOP"), i("BSYNC.RECONVERGENT B0"), i(".L_x_2:")] + BASE[6:]
+        plain = [i("BSSY.RECONVERGENT B0, `(.L_x_2)")] + BASE[:5] + [i(".L_x_1:"), i("BSYNC.RECONVERGENT B0"), i(".L_x_2:")] + BASE[6:]
+        found = diff(listing({"k": plain}), listing({"k": joined}))["functions"]["k"]
+        self.assertEqual(found["opcodes"], {"NOP": 1})
+        self.assertEqual(found["dummies"]["new"], {"dead": 0, "nop": 0})
 
 
 class Functions(unittest.TestCase):

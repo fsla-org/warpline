@@ -78,7 +78,7 @@ declared`) and never refused; a declaration's `allow` is the project's bound, an
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
-| `loop_convergence` | `BSSY`, `BSYNC` or `BRA.DIV` inside a natural loop | 1 an instruction | `in_loop` 2; quiet: `outside_loop`, `stub_return` |
+| `loop_convergence` | `BSSY`, `BSYNC` or `BRA.DIV` inside a natural loop; a `BSSY`'s finding names WHAT CONTROLS ITS REGION, each divergent branch the region holds and the instruction its predicate is made from ([what made a value](#what-made-a-value)): `BSSY at 0x0020 in the loop headed at 0x0020, controlled by @P0 BRA at 0x0040 on S2R at 0x0010` | 1 an instruction | `in_loop` 2; quiet: `outside_loop`, `stub_return` |
 | `load_in_trip` | a global load whose value an instruction reads that the same trip of an innermost loop reaches from it: forward over the loop's blocks a converged warp executes, never across the back edge (a `.64`/`.128` load writes a run of registers; a write of one ends that path). A read that precedes the load (the next trip's) and a read only in a cold fallback block (`BRA.DIV`'s, past a `BRA.CONV`, under `@!PT`) are not counted, and are not reported either: a finding carries no notes | 1 a load | `read_in_trip` 1, `wide_pair` 1, `cold_and_hot_reader` 1; quiet: `a_stage_ahead`, `outside_loop`, `cold_reader` |
 | `tensor_load_in_trip` | a tensor-memory load (`LDTM`) whose value an instruction reads that the same trip of an innermost loop reaches from it, as `load_in_trip` reads "the same trip"; a load writes a run (four registers a `16dp256bit` column, two a `16dp128bit`, one otherwise, times its `.xN`), a write of one ends that path. The assembler may schedule a reader of an early load between a burst's later loads, so a burst whose registers are read only in the next trip keeps every load in flight; a loop that means a load read in its trip (a dependent round trip, a dump) declares it | 1 a load | `read_in_trip` 1, `wide_reader` 1; quiet: `a_trip_late` |
 | <a id="load_behind_load"></a>`load_behind_load` | a global load issued after its trip has already waited for another global load's value, with an address that depends on no load: along the trip of each loop that holds a global load and no inner loop that does (a loop inside it that loads nothing is part of its body), a register is derived once a load of the trip, or an instruction that read a derived register, wrote it; the trip has waited once an instruction read one; a later load whose address reads none is counted. A chain (an address derived from a load) is not, nor is any load issued before the first read | 1 a load | `split` 1; `together` 0 |
@@ -258,7 +258,7 @@ under `@!PT` is not counted. Each finding is sited at its instruction's address,
 | rule | flags | count | fixtures |
 |---|---|---|---|
 | `shared_window_in_loop` (a figure on `sm_100a`) | a read of the CTA's shared-memory window, `S2R` or `S2UR` of `SR_CgaCtaId`, `SR_SWINHI` or `SR_SWINLO`, inside a loop: the toolkit re-forming a generic-to-shared conversion's base, a generic pointer's difference with a shared array, or a barrier's 32-bit shared address each trip, a value constant for the CTA. A read in a barrier's retry loop that holds nothing but the retry and the address's forming (the reads, moves and `LEA`s) is not counted. A count on `sm_90a`, where the toolkit holds the window and a re-form is the measured cost (a trip 289 to 276 us); a figure on `sm_100a`, where the re-form is the toolkit's normal output (161 reads in 131 of the 443 probe kernels) and its cost is unmeasured: reported, refused only above a declared bound. A measurement of the re-form's cost on a B200 reopens that | 1 a read | `window_in_loop` 2, `window_in_loop_sm100a` 2; quiet: `window_hoisted`, `retry`, `cold` |
-| `branch_around_access` | a forward conditional branch inside a loop whose skipped instructions are exactly one store, reduction or atomic that writes no register (`STS`, `STG`, `ST`, `RED`, `REDG`, an atomic into `RZ`), `NOP`s aside; the finding names the convergence region (`BSSY` ... `BSYNC`) around it where there is one. A branch every thread takes alike is counted: it still costs the branch | 1 a guarded access, sited at the branch | `red_predicated` 1, `red_predicated_sm100a` 1; quiet: `store_predicated` |
+| `branch_around_access` | a forward conditional branch inside a loop whose skipped instructions are exactly one store, reduction or atomic that writes no register (`STS`, `STG`, `ST`, `RED`, `REDG`, an atomic into `RZ`), `NOP`s aside; the finding names the convergence region (`BSSY` ... `BSYNC`) around it where there is one, and for a global reduction (`RED`, `REDG`) the fix: the reduction unguarded, a dead lane's address aliased to a live row's (one the warp already adds to) and its value an exact zero, the data checked that the zero add changes nothing. A branch every thread takes alike is counted: it still costs the branch | 1 a guarded access, sited at the branch | `red_predicated` 1, `red_predicated_sm100a` 1; quiet: `store_predicated` |
 | `constant_reload_in_loop` (bound) | a load of the kernel-parameter bank at a fixed offset (`LDC`, `LDCU`, `ULDC` of `c[0x0][imm]`) inside a loop: a parameter loaded again each trip. A figure, because the toolkit does it on purpose to free a register; an operand that names the bank (`c[0x0][0x0]` in an `IMAD`) is no load | loads, a finding each | `param_reload` 1; `param_held` 0 |
 
 The fixtures are the toolkit's own output (13.5, `sm_90a`, with line information): `examples/checker/loops/<kernel>.cu`, laid out
@@ -285,6 +285,92 @@ at its line and the loops' `branches` figure.
 WHAT THEY DO NOT DECIDE: whether holding the value would spill (a site where it would is declared at its line with that reason);
 whether a guarded store must not happen (a guard the program needs is declared); a ring's constants read from shared memory each
 trip (`constant_reload_in_loop`'s shared half: whether another warp writes the words is not in the code).
+
+## The lowering figures
+
+<a id="the-lowering-figures"></a>
+
+Five bound rules over patterns the assembler emits for a PTX form it cannot lower better, each a FIGURE: reported, and refused only
+above a declared bound, never undeclared, until the pattern's cost is priced against a profile's counters. Each finding's text names
+the CAUSE and the rule's `fix` the FIX. They share `warpline/checker/rules/_lowering.py`: a lowering figure's sites are grouped BY
+REGION, one finding for each innermost natural loop that holds sites (a barrier's retry loop is no region: its sites are its
+parent's) sited at the first site's address, and one for the sites outside every loop; code a converged warp never runs and `@!PT`
+code hold no site.
+
+| rule | flags | count | fixtures |
+|---|---|---|---|
+| `address_unfused` | a 64-bit address formed in parts: `IMAD.WIDE[.U32] Rd, Ra, Rb, RZ` whose low word an add with a carry-out (`IADD3 Rd, P0, ...`) adds to a base and whose high word the carry's add (`IMAD.X`, `IADD3.X`) completes, or `LEA Rd, P0, Ra, Rbase, s` and `LEA.HI.X` over a 32-bit index (its high word `RZ`, or `.SX32`); the uniform forms alike | sites, a finding a region | `address_parts` 3; `address_fused` 0 |
+| `uniform_waterfall` | a value the assembler could not prove warp-uniform where it may be uniform by design: each WATERFALL, a loop closed by `BRA.U.ANY` (its `R2UR` takes one distinct value of a per-thread register at a time for an instruction that needs a uniform operand), and each convergence region whose divergent branch is taken on a barrier reduction's result or a register several definitions reach; the finding names the instruction that controls it | 1 a waterfall or a region, a finding each | `reduced_ticket` 2; `voted_ticket` 0 |
+| `uniform_moves` | the `UMOV`s each innermost loop that holds one executes a trip; the text adds the most uniform registers held across one of its instructions (`flow.pressure`) | `UMOV`s, a finding a loop | `issue_predicated` 23, `issue_one_guard` 9 |
+| `copy_zero_fill` | an asynchronous copy with a per-thread source size (`LDGSTS....ZFILL`); the text names the instructions before it in its block under its own guard (the size's arithmetic) | sites, a finding a region | `copy_size_guarded` 1; `copy_size_select` 0 |
+| `scoreboard_shared` | a wait in a loop on a scoreboard barrier (`SB0`..`SB5`, read from the listing's encoding words, `Kernel.controls`) where an outstanding setter writes a register it reads and another, issued after it, writes none: the reader of one load group waits for an independent group tagged alike | sites, a finding a loop | `three_banks` 1; `two_banks` 0 |
+
+<a id="what-made-a-value"></a>
+
+WHAT MADE A VALUE (`_lowering.origin`), what `uniform_waterfall` and `loop_convergence` name: the definitions that reach a vector
+register or predicate an instruction reads (`flow.reaching_before`, predicates included: `model.predicate_defs`), followed back through
+the instructions that made them, a uniform register not followed (it is provably uniform), to a ROOT: `reduction`, a barrier
+reduction's result (`B2R.RESULT`); `merged`, a register several definitions reach (a loop-carried value, or one PTX register reused for
+two values); `data`, a load, a lane's special register or a shuffle; `made`, an instruction that reads nothing further (a vote, a
+constant), named only where no other root is. A region counts in `uniform_waterfall` where a root is `reduction` or `merged`; one on
+per-thread data alone is a divergent branch by design.
+
+THE SIGNATURES, each with its cause, its fix and the forms that show it (the pinned toolkit, 13.5, `sm_100a`):
+
+- `address_unfused`. CAUSE: PTX's `mad.wide.u32 d, a, b, c`, which the assembler does not fuse with its addend even when `c` is a
+  64-bit register, and 64-bit values built from two 32-bit halves at each use (`mov.b64 d, {lo, hi}`), whose base is no register
+  pair. FIX: each 64-bit quantity in one `.reg .b64`, an address formed as `mul.wide.u32` then `add.s64`.
+
+      Bad   mad.wide.u32 %pa, %a, %s, %base;          ->  IMAD.WIDE.U32 R4, R4, R9, RZ ; IADD3 R4, P1, PT, R4, UR8, RZ ; IADD3.X R5, ...
+            mad.wide.u32 %pc, %lane, 4, %base;        ->  LEA R2, P0, R0, UR8, 0x2 ; LEA.HI.X R3, R0, UR9, RZ, 0x2, P0
+      Good  mul.wide.u32 %pa, %a, %s; add.s64 %pa, %pa, %base;  ->  IMAD.WIDE.U32 R2, R2, R11, R6
+
+- `uniform_waterfall`. CAUSE: a barrier reduction's result (`bar.red.or.pred`) is the same for every thread but the assembler does not
+  take it as uniform, so a loop whose back edge it decides makes every loop-carried value per-thread (a ring slot, hence the barrier
+  address an `ARRIVES.LDGSTSBAR` needs uniform: the waterfall), and one PTX register reused for a per-lane value on one path and a
+  uniform one on another is one variable with mixed definitions. FIX: `vote.sync.any.pred` on the reduction's result before a branch
+  or a loop-carried value reads it, and one PTX register a value.
+
+      Bad   bar.red.or.pred %again, ...; @%again bra.uni TICKET;  ->  B2R.RESULT RZ, P1 ... @P0 R2UR P4, UR5, R52 ; @!P4 ARRIVES... ;
+                                                                       @P0 BRA.U.ANY ... inside BSSY.RECONVERGENT ... BSYNC
+      Good  bar.red.or.pred %again, ...; vote.sync.any.pred %again, %again, 0xffffffff;  ->  B2R.RESULT ; VOTE.ANY P1, P1 ;
+                                                                       ARRIVES.LDGSTSBAR.64.ARVCNT [UR5+0x8]
+
+- `uniform_moves`. CAUSE: many uniform tuples live at once (a tensor step's descriptor pairs and disable-mask quads held across a
+  burst), or a predicated `tcgen05.mma` whose operand pair is rebuilt under each command's predicate. FIX: hold fewer uniform values
+  and form a tuple at its use, keep a tuple the loop reads unchanged in one opaque vector (a mask quad loaded with
+  `ld.shared.v4.b32`), and issue a burst's commands under one guard where their predicates allow.
+
+      Bad   @%p tcgen05.mma ... (each command its own setp)    ->  @UP3 UMOV UR38, 0x0 ; @UP3 UMOV UR39, 0x4130490 ; ... 23 a trip
+      Good  the eight commands under one guard                 ->  9 a trip
+
+- `copy_zero_fill`. CAUSE: the copy's size selected under the copy's own guard (`@p selp.u32 n, 16, 0, q`): where the guard is
+  false the register keeps its old value, so the size is no select of two constants. FIX: the select unguarded, the guard on the
+  copy alone.
+
+      Bad   @%issue selp.u32 %size, 16, 0, %live; @%issue cp.async... 16, %size;  ->  @!P0 IADD3 ; @!P0 ISETP ; @!P0 LOP3 ;
+                                                                       @!P0 IADD3 ; @!P0 IMAD.X ; @!P0 LDGSTS.E.BYPASS.128.ZFILL
+      Good  selp.u32 %size, 16, 0, %live; @%issue cp.async... 16, %size;          ->  @!P0 LDGSTS.E.BYPASS.128 [R7], ..., !P1
+
+- `scoreboard_shared`. CAUSE: the assembler assigns the six barriers; with more load groups in flight than it keeps apart it gives
+  two groups one barrier, and the older group's reader waits for the newer group too. FIX: order the loads and their readers so the
+  waits split, or carry the prefetch on an asynchronous copy an mbarrier tracks (`cp.async` with an mbarrier arrival, a tensor-map
+  copy), which takes no warp scoreboard.
+
+      Bad   three banks: bank 0's and bank 1's reloads both SB5  ->  IMAD.IADD R12, R9, 0x1, R0 waits SB5 for bank 1's reloads too
+      Good  two banks: SB5 and SB2                               ->  each reader waits for its own bank's loads
+
+The fixtures are the toolkit's own output of PTX: `examples/checker/lowering/<kernel>.ptx` (`sm_100a`; `kernel_outputs` takes a `.ptx`
+as it takes a `.cu`, nvcc handing it to the assembler as written), laid out under `tests/checker/fixtures/rules/<rule>/<kernel>/` by
+`//tests/checker/fixtures:built`. `uniform_waterfall`'s two are listings cut by hand from the assembler's output of a ring's ticket
+loop (13.5, `sm_100a`, no encoding words): `reduced_ticket`, the reduction's result deciding the back edge (one waterfall, one region
+controlled by `B2R.RESULT`), and `voted_ticket`, the same voted. `tests/checker/test_lowering.py` holds what each finding names.
+
+WHAT THEY DO NOT DECIDE: whether a site is in a hot path (each is a figure a region; the profile prices it), whether a value is
+uniform by design (a `merged` root is a loop-carried value as often as a reused register: the finding names it, the author knows),
+whether a zero-filled copy's size is truly partial (a tail of a row needs the arithmetic), and a scoreboard wait's cost (a newer
+group that completes first costs nothing). A listing without encoding words (`cuobjdump -sass` prints them; one cut by hand does
+not) has no `scoreboard_shared` site.
 
 ## Facts of the pinned toolkit
 

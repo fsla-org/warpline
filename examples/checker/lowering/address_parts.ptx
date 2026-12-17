@@ -1,0 +1,37 @@
+// examples/checker/lowering/address_parts.ptx -- `address_unfused` fires (3): a loop that forms its global addresses with
+// `mad.wide.u32` on a 64-bit base. The pinned assembler (13.5) does not fuse the addend: it multiplies into a pair and adds the base
+// with a carry (`IMAD.WIDE.U32 ..., RZ`, `IADD3`, `IADD3.X`, twice in the loop), and for a power-of-two scale shifts and adds
+// (`LEA`, `LEA.HI.X` over the lane index, once before the loop).
+.version 9.0
+.target sm_100a
+.address_size 64
+.visible .entry address_parts(.param .u64 base, .param .u32 trips, .param .u32 stride)
+{
+.reg .b32 %n, %s, %lane, %smem, %row, %a, %b, %c, %i;
+.reg .pred %more;
+.reg .b64 %base, %pa, %pb, %pc;
+.shared .align 16 .b8 rows[4096];
+ld.param.u64 %base, [base];
+ld.param.u32 %n, [trips];
+ld.param.u32 %s, [stride];
+mov.u32 %lane, %laneid;
+mov.u32 %smem, rows;
+mad.lo.u32 %row, %lane, 4, %smem;
+mov.b32 %i, 0;
+LOOP:
+ld.shared.b32 %a, [%row];
+ld.shared.b32 %b, [%row+128];
+mad.wide.u32 %pa, %a, %s, %base;
+mad.wide.u32 %pb, %b, %s, %base;
+mad.wide.u32 %pc, %lane, 4, %base;
+ld.global.b32 %a, [%pa];
+ld.global.b32 %b, [%pb];
+ld.global.b32 %c, [%pc];
+add.u32 %a, %a, %b;
+add.u32 %a, %a, %c;
+st.shared.b32 [%row+256], %a;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

@@ -1,0 +1,16 @@
+		Function : _ZN6sample6ticketEv
+        /*0000*/                   LDC R1, c[0x0][0x37c] ;
+        /*0010*/                   UMOV UR4, URZ ;
+        /*0020*/                   ULOP3.LUT UR5, UR4, 0x1, URZ, 0xc0, !UPT ;
+        /*0030*/                   UIMAD UR5, UR5, 0x30, UR6 ;
+        /*0040*/                   ISETP.NE.U32.AND P1, PT, R50, RZ, PT ;
+        /*0050*/                   BAR.RED.OR.DEFER_BLOCKING R22, 0x40, P1 ;
+        /*0060*/                   B2R.RESULT RZ, P1 ;
+        /*0070*/                   VOTE.ANY P1, P1 ;
+        /*0080*/                   NOP ;
+        /*0090*/                   ARRIVES.LDGSTSBAR.64.ARVCNT [UR5+0x8] ;
+        /*00a0*/                   NOP ;
+        /*00b0*/                   UIADD3 UR4, UPT, UPT, UR4, 0x1, URZ ;
+        /*00c0*/                   @P1 BRA 0x20 ;
+        /*00d0*/                   EXIT ;
+        /*00e0*/                   BRA 0xe0 ;
