@@ -11,6 +11,8 @@
 //   sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...
 #include "common/diag_intra.cuh"
 #include "common/diag_observer.cuh"
+#include "common/diag_pipe.cuh"
+#include "common/diag_fed.cuh"
 #include "common/diag_producer.cuh"
 #include "common/diag_tensor.cuh"
 #include "common/diag_moves.cuh"
@@ -429,7 +431,7 @@ std::vector<DiagCase> sm100a_cases() {
   // ---- group 7: the intra's request: four i8 accumulators; the commit group; the score-to-weight fragment, the drain and the
   // staging copies alone and beside it; the bf16 Gram's exactness
   const std::string bf16_restricted = ": its bf16 steps M128 at an N CUTLASS refuses (not a multiple of 16), PTX-legal: isolated";
-  for (int depth : {64, 16, 32})
+  for (int depth : {64, 16, 32, 128, 256, 512})
     for (int n : {32, 64, 128})
       for (int tm : {0, 1}) {
         const std::string id = "g7.u8.c4.m128.n" + num(n) + (tm ? ".ts" : ".ss") + ".d" + num(depth);
@@ -515,6 +517,54 @@ std::vector<DiagCase> sm100a_cases() {
                         "\"copy\": \"cp.async.bulk.tensor.2d tile\", \"box\": \"64 x 128 bytes\", \"row_stride\": 512, \"swizzle\": \"128B\", \"source\": \"l2\"",
                         "a tile-mode tensor-map copy of a 64-row x 128-byte box at a row stride of 512 bytes, swizzle 128B", 0.4));
   isolate(true);
+  v.push_back(diag_case("g7.copy.read_block.16x2k", 7, Tier::core, intra_copy_case, {kCopyReadBlock, 2048, 16},
+                        "\"copy\": \"cp.async.bulk.tensor.4d tile\", \"layout\": \"u8 [tile][16 blocks][64 lines x 16 bytes]\", "
+                        "\"box\": \"1 block of 2 consecutive tiles (2 KiB)\", \"copies_a_level\": 16, \"levels_in_flight\": 2, "
+                        "\"swizzle\": \"none\", \"source\": \"l2\"",
+                        "THE READ BLOCK's copy: a tile-mode tensor-map copy, no swizzle, of a block of two consecutive tiles of the "
+                        "[tile][16 blocks][64 lines x 16 bytes] u8 layout, 16 a level from one lane, two levels in flight, every landed "
+                        "byte of the last two levels held",
+                        0.4));
+  isolate(true);
+  // ---- the intra's second request: the tile pair's pipeline (SS against TS, staged and resident, N72 and N136, NARROW, beside
+  // the scale fragment) and the read block's routes (tcgen05.cp, global -> registers -> tcgen05.st, the rank-4 tensor map)
+  const auto pipe_params = [&](bool wide, bool ts, int nb, int stages, int side, bool alone) {
+    return std::string("\"form\": \"") + (wide ? "wide" : "narrow") + "\", \"a\": \"" + (ts ? "tmem" : "smem") + "\", \"n\": " +
+           num(nb) + ", \"staging\": \"" + (stages ? "staged" : "resident") + "\", \"in_flight\": " + (stages ? num(stages) : "null") +
+           ", \"side\": \"" + kPipeSideNames[side] + "\", \"route_alone\": " + (alone ? "true" : "false");
+  };
+  const auto pipe_add = [&](const std::string& id, bool wide, bool ts, int nb, int stages, int side, bool alone, const std::string& words) {
+    v.push_back(diag_case(id, 7, Tier::core, intra_pipe_case, {wide, ts, nb, stages, side, alone},
+                          pipe_params(wide, ts, nb, stages, side, alone), words, 0.6));
+    isolate(true);
+  };
+  for (int ts : {0, 1})
+    for (int nb : {72, 136})
+      for (int stages : {0, 2, 3}) {
+        const std::string a = ts ? "ts" : "ss";
+        pipe_add("g7.pipe." + a + (stages ? ".staged.s" + num(stages) : std::string(".resident")) + ".n" + num(nb), true, ts, nb, stages,
+                 kPipeNone, false,
+                 "the tile pair's pipeline, the read block's A " + std::string(ts ? "in tensor memory" : "in shared memory") + ", N" +
+                     num(nb) + (stages ? ", its staging copies running, " + num(stages) + " stages in flight" : ", no copy (one stage written once)"));
+      }
+  for (int ts : {0, 1})
+    pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s2.narrow", false, ts, 72, 2, kPipeNone, false,
+             "NARROW: three 16-digit levels, 3 i8 steps a tile pair, a 3 KiB coefficient copy, 2 in flight");
+  for (int ts : {0, 1})
+    for (int stages : {2, 3})
+      pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s" + num(stages) + ".n72.beside_fragment", true, ts, 72, stages,
+               kPipeFrag, false, "the staged N72 pipeline beside the scale fragment (per level, 8 warps, 2 in flight)");
+  pipe_add("g7.route.tcgen05_cp.alone", true, true, 72, 2, kRouteCp, true,
+           "the read block shared -> tensor memory by tcgen05.cp.cta_group::1.128x256b, 16 slices a read block, alone");
+  pipe_add("g7.route.tcgen05_cp.beside_ts", true, true, 72, 2, kRouteCp, false,
+           "the tcgen05.cp route beside the TS staged N72 pipeline (2 in flight)");
+  pipe_add("g7.route.ld_st.alone", true, true, 72, 2, kRouteSt, true,
+           "the read block global -> registers -> tensor memory (two ld.global.cg a thread a slice, one tcgen05.st.32x32b.x8), alone");
+  pipe_add("g7.route.ld_st.beside_ts", true, true, 72, 2, kRouteSt, false, "the ld + st route beside the TS staged N72 pipeline");
+  pipe_add("g7.route.tensor_map.alone", true, false, 72, 2, kRouteMap, true,
+           "the read block's rank-4 tensor-map copy, 32 a term, 16 a level behind one barrier, two levels in flight, alone");
+  pipe_add("g7.route.tensor_map.beside_ss", true, false, 72, 2, kRouteMap, false,
+           "the tensor-map route beside the SS staged N72 pipeline (2 in flight)");
   for (int fill : {1, 0}) {
     v.push_back(diag_case(std::string("g7.bf16_gram.") + (fill ? "all255" : "mixed"), 7, Tier::optional, bf16_gram_case, {fill},
                           std::string("\"kind\": \"f16\", \"dtype\": \"bf16.f32\", \"m\": 128, \"n\": 64, \"k\": 16, \"steps\": 16, \"values\": \"") +
@@ -528,20 +578,31 @@ std::vector<DiagCase> sm100a_cases() {
   // ---- group 8: an observer under load (four observer warps, traffic warps beside them on all four sub-cores); THE MATCHED
   // L1-BYPASS CELLS first (16-byte cp.async .cg and .ca, adjacent and scattered over one address set, both working sets, the
   // idle and arithmetic controls, the BFLY and LDS observers), then the 4-byte copy, LDG and REDG, then the other observers
-  const auto obs_params = [&](int obs, int traffic, int T, int spread, int l1, int collide) {
+  //: a case's pace: the paced cells' traffic at 0.025 warp instructions a cycle an SM (8 accesses a trip), below every unpaced
+  //: scattered cell's (0.0277 to 0.0298 at T 4, 8 and 12 on 2026-12-17), so adjacent and scattered run at one rate; in its id as
+  //: thousandths (`paced25`)
+  constexpr int kPacedRate = 25000;
+  const auto obs_params = [&](int obs, int traffic, int T, int spread, int l1, int collide, int mode) {
     return std::string("\"observer\": \"") + kObsNames[obs] + "\", \"traffic\": \"" + kTrafficNames[traffic] + "\", \"spread\": " +
            (traffic <= kArith ? std::string("null") : "\"" + std::string(kSpreadNames[spread]) + "\"") + ", \"working_set\": " +
            (traffic <= kArith ? std::string("null") : l1 ? "\"l1\"" : "\"l2\"") + ", \"collide\": " + (collide ? "true" : "false") +
-           ", \"observer_warps\": 4, \"traffic_warps\": " + num(traffic == kIdle ? 0 : T);
+           ", \"observer_warps\": 4, \"traffic_warps\": " + num(traffic == kIdle ? 0 : T) + ", \"traffic_sms\": \"" +
+           (mode & kObsRemote ? "others" : "own") + "\", \"paced_rate\": " + (mode & kObsPaced ? "0.025" : "null");
   };
-  const auto obs_add = [&](int obs, int traffic, int T, int spread, int l1, int collide, Tier tier) {
+  const auto obs_add = [&](int obs, int traffic, int T, int spread, int l1, int collide, Tier tier, int mode = 0) {
     std::string id = std::string("g8.") + kObsNames[obs] + "." + kTrafficNames[traffic];
     if (traffic > kArith) id += std::string(".") + kSpreadNames[spread] + (l1 ? ".l1" : ".l2");
     if (collide) id += ".collide";
+    if (mode & kObsRemote) id += ".remote";
+    if (mode & kObsPaced) id += ".paced" + num(kPacedRate / 1000);
     id += ".t" + num(traffic == kIdle ? 0 : T);
-    v.push_back(diag_case(id, 8, tier, obs_case, {obs, traffic, T, spread, l1, collide}, obs_params(obs, traffic, T, spread, l1, collide),
+    v.push_back(diag_case(id, 8, tier, obs_case, {obs, traffic, T, spread, l1, collide, mode, mode & kObsPaced ? kPacedRate : 0},
+                          obs_params(obs, traffic, T, spread, l1, collide, mode),
                           std::string("4 observer warps' ") + kObsNames[obs] + " beside " +
-                              (traffic == kIdle ? std::string("idle neighbours") : num(T) + " warps of " + kTrafficNames[traffic]),
+                              (traffic == kIdle ? std::string("idle neighbours")
+                                                : num(T) + " warps of " + kTrafficNames[traffic] +
+                                                      (mode & kObsRemote ? " an SM on the other SMs alone" : "") +
+                                                      (mode & kObsPaced ? ", paced to 0.025 warp instructions a cycle an SM" : "")),
                           0.3));
   };
   for (int obs : {kObsBfly, kObsLds}) {
@@ -550,12 +611,29 @@ std::vector<DiagCase> sm100a_cases() {
     for (int traffic : {kCopyCg16, kCopyCa16})
       for (int spread : {kAdjacent, kScattered})
         for (int l1 : {0, 1}) obs_add(obs, traffic, 4, spread, l1, 0, Tier::core);
+    //: the copy engine's gather of the same elements, and the 16-byte copies from the other SMs alone
+    for (int spread : {kAdjacent, kScattered}) obs_add(obs, kGather4, 4, spread, 0, 0, Tier::core);
+    for (int traffic : {kCopyCg16, kCopyCa16})
+      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::core, kObsRemote);
+    //: THE MATCHED RATES: the paced arithmetic control, the paced 16-byte cells, the paced gather, the paced remote copies
+    obs_add(obs, kArith, 4, 0, 0, 0, Tier::core, kObsPaced);
+    for (int traffic : {kCopyCg16, kCopyCa16, kGather4})
+      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::core, kObsPaced);
+    for (int traffic : {kCopyCg16, kCopyCa16})
+      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::core, kObsRemote | kObsPaced);
   }
   for (int obs : {kObsBfly, kObsLds})
     for (int T : {8, 12}) {
       obs_add(obs, kArith, T, 0, 0, 0, Tier::sweep);
+      obs_add(obs, kArith, T, 0, 0, 0, Tier::sweep, kObsPaced);
       for (int traffic : {kCopyCg16, kCopyCa16})
-        for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, T, spread, 0, 0, Tier::sweep);
+        for (int spread : {kAdjacent, kScattered}) {
+          for (int l1 : {0, 1}) obs_add(obs, traffic, T, spread, l1, 0, Tier::sweep);
+          obs_add(obs, traffic, T, spread, 0, 0, Tier::sweep, kObsPaced);
+        }
+      if (T == 12)
+        for (int traffic : {kCopyCg16, kCopyCa16})
+          for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, T, spread, 0, 0, Tier::sweep, kObsRemote);
     }
   for (int obs : {kObsBfly, kObsLds}) {
     for (int traffic : {kCopyCa4, kLdg4, kRedg})
@@ -566,17 +644,15 @@ std::vector<DiagCase> sm100a_cases() {
   }
   for (int obs : {kObsIdx0, kObsIdx8, kObsIdx24}) {
     obs_add(obs, kIdle, 4, 0, 0, 0, Tier::sweep);
-    obs_add(obs, kArith, 4, 0, 0, 0, Tier::sweep);
-    for (int traffic : {kCopyCg16, kCopyCa16})
-      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::sweep);
+    for (int T : {4, 8, 12}) {
+      obs_add(obs, kArith, T, 0, 0, 0, Tier::sweep);
+      for (int traffic : {kCopyCg16, kCopyCa16})
+        for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, T, spread, 0, 0, Tier::sweep);
+    }
   }
   omitted("g8.s2r.tid", 8, "\"observer\": \"s2r.tid\"",
           "the S2R observer: the assembler reads %tid.x once before the loop and keeps it in a register (no S2R in the trip, "
           "held in the listing), so the compiled loop does not retain the instruction the case would time");
-  omitted("g8.counters.l1_bypass", 8, "\"cells\": \"cp.async.cg and .ca 16 B, adjacent and scattered\", \"counters\": \"source and scheduler\"",
-          "the request's counters on the four primary cells (L1 tag requests a warp instruction, shared and excess wavefronts, L2 "
-          "sectors, scoreboard and throttle samples, eligible warps): the diagnostics' runner times and checks a case and runs no "
-          "profiler; a profiled pass of those cells is a session of the run layer, not built here");
   omitted("g8.redg_lifetime", 8, "\"op\": \"red.global.add.v2.f32 x 8\", \"second_bank\": [\"early overwrite\", \"disjoint\"]",
           "the request's second priority, REDG's source lifetime: PTX names no physical register, so whether a second burst's "
           "sources reuse the first's is ptxas's choice, held by no check here yet (a case the assembler renamed away would be no "
@@ -696,9 +772,56 @@ std::vector<DiagCase> sm100a_cases() {
                             0.5));
       isolate(mode == kStStaged);
     }
-  omitted("g9.store.dram_reads", 9, "\"store\": \"direct\", \"counter\": \"dram__bytes_read.sum\"",
-          "the DRAM bytes read during the direct stores (whether a partly written 128-byte line is fetched first): the diagnostics' "
-          "runner times and checks a case and runs no profiler; a profiled pass is a session of the run layer, not built here");
+  // ---- the producer's follow-up: what binds the fed step (the port alone, the stage size), its small-hidden resident forms, a
+  // weight stage used twice, the weights multicast to a CTA pair from HBM, the values' store staged token-major
+  const auto fed2_add = [&](const std::string& id, int form, int n, int depth, int kb, int h, int big, const std::string& words) {
+    v.push_back(diag_case(id, 9, Tier::core, pd_fed2_case, {form, n, depth, kb, h, big},
+                          std::string("\"form\": \"") + kFedFormNames[form] + "\", \"m\": 128, \"n\": " + num(n) + ", \"k\": 16, \"depth\": " +
+                              num(depth) + ", \"stage_k\": " + (form == kFedPort ? std::string("null") : num(kb)) + ", \"hidden\": " +
+                              (h ? num(h) : std::string("null")) + ", \"b_source\": \"" + (big ? "hbm" : "l2") + "\"" +
+                              (form == kFedPort ? ", \"tile_bytes\": " + num(kb * 1024) : std::string("")),
+                          words, 0.6));
+    isolate(true);
+  };
+  fed2_add("g9.fed.port.32k.s2", kFedPort, 256, 2, 32, 0, 0,
+           "THE PORT ALONE: the static M128 N256 chain beside 32 KiB tile loads (two in flight) it does not read");
+  fed2_add("g9.fed.port.64k.s2", kFedPort, 256, 2, 64, 0, 0,
+           "THE PORT ALONE: the static M128 N256 chain beside 64 KiB tile loads (two in flight) it does not read");
+  fed2_add("g9.fed.stream.n256.k128.d2.l2", kFedStream, 256, 2, 128, 0, 0, "the streamed step in K-128 stages (32 KiB of A, 64 KiB of B), depth 2");
+  for (int depth : {4, 8})
+    fed2_add("g9.fed.stream.n256.k32.d" + num(depth) + ".l2", kFedStream, 256, depth, 32, 0, 0,
+             "the streamed step in K-32 stages (8 KiB of A, 16 KiB of B, swizzle 64B), depth " + num(depth));
+  for (int depth : {3, 4})
+    fed2_add("g9.fed.resident.n256.d" + num(depth), kFedResident, 256, depth, 64, 256, 0,
+             "A resident (hidden 256), B in K-64 stages, depth " + num(depth));
+  fed2_add("g9.fed.resident.n256.k128.d2", kFedResident, 256, 2, 128, 256, 0, "A resident (hidden 256), B in K-128 stages, depth 2");
+  for (int depth : {2, 3})
+    fed2_add("g9.fed.resident512.n256.d" + num(depth), kFedResident, 256, depth, 64, 512, 0,
+             "A resident at hidden 512 (128 KiB), B in K-64 stages, depth " + num(depth));
+  fed2_add("g9.fed.two_a.n256.d2", kFedTwoA, 256, 2, 64, 0, 0,
+           "two resident A blocks, each K-64 B stage's four steps issued for both into two accumulators (512 columns)");
+  fed2_add("g9.fed.two_a.n128.d2", kFedTwoA, 128, 2, 64, 0, 0, "the same at N128 (two accumulators in 256 columns), alone");
+  fed2_add("g9.fed.two_a.n128.d2.beside_sweep", kFedTwoABeside, 128, 2, 64, 0, 0,
+           "the N128 two-block form beside 4 solver warps sweeping the other 256 columns (three instructions a logit, x32)");
+  fed2_add("g9.fed.stream_a2.n256.d2.l2", kFedStreamA2, 256, 2, 64, 0, 0,
+           "both streamed (hidden 4,096), each K-64 A stage used for two B stages (two column tiles, two accumulators), depth 2");
+  omitted("g9.fed.stream_a2.n256.d3.l2", 9, "\"form\": \"stream_a2\", \"n\": 256, \"depth\": 3",
+          "three stages of 16 KiB of A and two 32 KiB B stages each are 240 KiB, past the 227 KiB a CTA's shared memory holds");
+  omitted("g9.fed.one_load", 9, "\"form\": \"one tile a stage\", \"n\": 256, \"stage_k\": 64",
+          "one tensor-map load is one tensor: a stage's A rows (a token block's, a CTA's own, from HBM) and its B rows (a head's, "
+          "every CTA's, in the L2) are two; a box over both (a rank-3 box of three 128-row blocks the encoder takes) needs them "
+          "interleaved in one table, each A block beside its own copy of every B stage, which moves B out of the L2 or A into it: "
+          "no longer the stream.l2 case it would be compared with");
+  for (int depth : {2, 4})
+    fed2_add("g9.fed.cluster.n256.d" + num(depth) + ".hbm", kFedCluster, 256, depth, 64, 0, 1,
+             "a cluster of two CTAs on two token blocks of one head, each B stage (from the 512 MiB table) loaded once and "
+             "multicast to both, A a CTA's own, depth " + num(depth));
+  v.push_back(diag_case("g9.store.token_staged.w4", 9, Tier::core, pd_store_token_case, {4},
+                        "\"store\": \"token_staged\", \"warps\": 4, \"token_bytes\": 128, \"block_bytes\": 16384",
+                        "the values' store: 128 tokens x 128 bytes staged token-major (8 st.shared.v4 a lane) into a 16 KiB block, one "
+                        "bulk store, 4 warps",
+                        0.5));
+  isolate(true);
   for (int n : {16, 32, 64}) {
     v.push_back(diag_case("g9.ld.16x64b.x" + num(n) + ".b2.w4", 9, Tier::optional, pd_load_case, {kPd16x64b, n, 2, 4},
                           "\"op\": \"tcgen05.ld.16x64b.x" + num(n) + "\", \"n\": " + num(n) + ", \"batch\": 2, \"warps\": 4, \"registers\": " +

@@ -7,8 +7,10 @@
 // `tcgen05_rate(N, a_tmem)`: the `tensor` rows of `tcgen05.mma.cta_group::1.kind::f16`, m128nNk16 bf16.f32, B a shared tile of
 // ones and A a shared tile (`a_tmem` false) or a block of tensor memory (`a_tmem` true), WARP 0 of a CTA an SM issuing STEPS steps
 // into one accumulator (the K loop of a tile: `chain` true) and committing them to a barrier, each group's wait for the one before
-// it (two groups in flight), swept over 4, 8, 16 and 32 steps a group (32: a narrow N's group, ~32 pipe cycles a step at N64,
-// still covers the commit's round trip and the next group's issue); `tcgen05_pair_rate(N)`: the same of a CTA pair
+// it (two groups in flight), swept over 4, 8, 16, 32 and 64 steps a group, and 128 where still rising at 64 (`sweep_extending`;
+// a group past 64 steps its chunks of 64, `tc_chunk`): a group's own cost, its commit's and its wait's round trip, is paid once a
+// group (the B200's m128n64k16 SS step read 54.3, 51.3, 49.7 and 49.0 cycles at 4 to 32 steps a group, 48.3 + 22 / S: a doubling
+// past 32 within 1%); `tcgen05_pair_rate(N)`: the same of a CTA pair
 // (`cta_group::2`, a cluster of 2, the even CTA's warp 0 issuing), m256nNk16, the pair's commit multicast to both CTAs' barriers.
 // THE WARP ISSUES, as the diagnostics' `g1.warp.*` cases do (`diag_tensor.cuh`): the whole warp is in the loop, one lane chosen
 // once before it (`elect.sync`) predicating each step and commit, so the steps are back to back in the SASS
@@ -36,6 +38,10 @@ namespace probes {
 
 //: the steps a launch issues at every count of the sweep, a CTA (pair)'s: 16 x the steps stays exact in an f32 accumulator
 constexpr int kTcSteps = 1 << 14;
+//: A COMMIT GROUP'S CHUNK: a group of more steps than this is a loop of chunks of it, each unrolled and back to back (one
+//: commit a group whatever its chunks), so a deep group's code is a chunk's
+constexpr int kTcChunk = 64;
+__host__ __device__ constexpr int tc_chunk(int steps) { return steps < kTcChunk ? steps : kTcChunk; }
 //: tensor memory's columns a CTA allocates (all of an SM's: one CTA an SM), the accumulator at 0 and A at kTcA
 constexpr int kTcColumns = 512, kTcA = 256;
 //: the trips of a tensor-memory access launch, 8 instructions a warp a trip
@@ -147,9 +153,11 @@ __global__ void __launch_bounds__(kThreads, 1) tc_steps(int groups, uint32_t* wr
     constexpr uint32_t idesc = tc_idesc(PAIR ? 256 : 128, N);
 #pragma unroll 1
     for (int g = 0; g < groups; ++g) {
+#pragma unroll 1
+      for (int r = 0; r < STEPS / tc_chunk(STEPS); ++r)
 #pragma unroll
-      for (int k = 0; k < STEPS; ++k) {
-        const uint32_t accumulate = (g | k) != 0;
+      for (int k = 0; k < tc_chunk(STEPS); ++k) {
+        const uint32_t accumulate = (g | r | k) != 0;
         if (PAIR)
           asm volatile("{.reg .pred p, e; setp.ne.b32 p, %4, 0; setp.ne.b32 e, %5, 0;\n"
                        "@e tcgen05.mma.cta_group::2.kind::f16 [%0], %1, %2, %3, p;}"
@@ -293,7 +301,7 @@ __global__ void __launch_bounds__(kThreads, 1) tmem_loop(int iters, int warps, u
 //: the `tensor` row of one form: N, A's source, a CTA pair's or a CTA's, swept over the steps a group
 template <int N, bool ATMEM, bool PAIR>
 void tc_row(Device& d) {
-  std::optional<Row> row = sweep<4, 8, 16, 32>([&](auto n) -> std::optional<Row> {
+  std::optional<Row> row = sweep_extending<128, 4, 8, 16, 32, 64>([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const int groups = kTcSteps / T;
     const auto kernel = tc_steps<N, ATMEM, PAIR, T>;

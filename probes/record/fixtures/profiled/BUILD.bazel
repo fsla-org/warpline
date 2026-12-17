@@ -1,0 +1,15 @@
+"""The profiled pass's reader's test input: a pass's summary and one case's run directory (its line and the profiler's two pages,
+in the pinned Nsight Compute's export form: the details page of the pass's metrics and the source page of SourceCounters; the
+numbers made up, an observer's scattered L1-bypass cell's shape), and a case the pass lost."""
+
+filegroup(
+    name = "profiled",
+    srcs = glob(["b200_profile/**"]),
+    visibility = ["//probes/record:__pkg__"],
+)
+
+#: the pass's summary: the test's argument, its directory the pass's
+exports_files(
+    ["b200_profile/diagnostics.json"],
+    visibility = ["//probes/record:__pkg__"],
+)

@@ -30,7 +30,8 @@ the run's usage reads them (`usage.py`), and it says when a page has none. THE G
 touched, and the difference) are read where the page exports all three (`SourceProfile.excess_sectors`; a row's three None
 where it does not, never 0): the profile rule `global_sectors_excess` reads them, and is not run on a page without them. THE LANES AND THE ACCESS SIZE (`COPY_COLUMNS`: the
 threads an instruction executed predicated on, and its access's bits) are what an asynchronous copy (`LDGSTS`) lands in
-shared memory, and are required where the page holds one executed.
+shared memory, and are required where the page holds one executed. THE TAG REQUESTS AND THE THREADS (`TAG_COLUMN`,
+`THREAD_COLUMN`) are read where the page exports them (a row's None where it does not, never 0).
 """
 from __future__ import annotations
 
@@ -83,6 +84,10 @@ class SourceRow:
     global_sectors: int | None = None
     global_ideal: int | None = None
     global_excess: int | None = None
+    #: the L1 tag requests its global accesses made (`TAG_COLUMN`), executed; None where the page exports none
+    tag_requests: int | None = None
+    #: the threads that executed it (`THREAD_COLUMN`, predicated off or on), over its executions; None where the page exports none
+    threads: int | None = None
 
     @property
     def opcode(self) -> str:
@@ -156,6 +161,10 @@ COPY_COLUMNS = ("Predicated-On Thread Instructions Executed", "Access Size")
 #: the columns of the L2 sectors a global access asked for, the profiler's ideal for its lanes and the excess, read where the
 #: page exports all three (`SourceProfile.excess_sectors`), a row's three None where it does not, never 0
 GLOBAL_COLUMNS = ("L2 Theoretical Sectors Global", "L2 Theoretical Sectors Global Ideal", "L2 Theoretical Sectors Global Excessive")
+#: the L1 tag requests of an instruction's global accesses (Nsight Compute 2026.4's `SourceCounters`), read where the page
+#: exports it (a row's `tag_requests` None where it does not, never 0); and the threads that executed an instruction
+TAG_COLUMN = "L1 Tag Requests Global"
+THREAD_COLUMN = "Thread Instructions Executed"
 #: the opcode (its base) of an asynchronous copy from global into shared memory, `cp.async`
 COPY_OPCODE = "LDGSTS"
 
@@ -285,7 +294,8 @@ def source_rows(text: str) -> SourceProfile:
                               _count(row[head["Warp Stall Sampling (All Samples)"]]),
                               sum(_count(row[head[name]]) for name in L2_COLUMNS) if sectors else None,
                               *(_size(row[head[name]]) if name in head else 0 for name in COPY_COLUMNS),
-                              *(_size(row[head[name]]) if excess else None for name in GLOBAL_COLUMNS)))
+                              *(_size(row[head[name]]) if excess else None for name in GLOBAL_COLUMNS),
+                              *(_size(row[head[name]]) if name in head else None for name in (TAG_COLUMN, THREAD_COLUMN))))
     return SourceProfile(table[0][1], tuple(rows), tuple(reasons), sectors, excess)
 
 

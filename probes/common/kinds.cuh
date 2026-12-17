@@ -67,6 +67,8 @@ enum KindOp : int {
   kF2fpPack,
   kHadd2F32,
   kFmnmx3,
+  kSlowMix4,
+  kSlowMix6,
   kKindOps
 };
 
@@ -75,7 +77,8 @@ constexpr const char* kind_name(int op) {
                                    "SHFL",  "VOTE", "REDUX", "LDS", "STS",       "STS+LDS",   "FFMA", "IMAD+LOP3",
                                    "I2FP.F32.S32", "I2F.S64", "I2F.U64", "FMNMX", "FADD", "FMUL", "MUFU.EX2", "MUFU.LG2",
                                    "FMNMX+FFMA", "MUFU.EX2+4FFMA", "FSETP+VOTE", "LOP3.P+VOTE", "HADD2+HFMA2", "HMUL2+HFMA2", "HFMA2",
-                                   "HMNMX2", "HFMA2+FFMA", "2HFMA2+FFMA", "F2FP.F16.F32.PACK_AB", "HADD2.F32", "FMNMX3"};
+                                   "HMNMX2", "HFMA2+FFMA", "2HFMA2+FFMA", "F2FP.F16.F32.PACK_AB", "HADD2.F32", "FMNMX3",
+                                   "2FMNMX+FSETP+VOTE+4FFMA", "2FMNMX+FSETP+VOTE+2LOP3+6FFMA"};
   return names[op];
 }
 
@@ -133,7 +136,12 @@ constexpr const char* kind_step(int op) {
       "x = the f32 of x's high half read as an f16 (cvt.f32.f16: HADD2.F32), x at its fixed point 2.0 (the conversion alone, "
       "no inverse)",
       "x = max(x, y, z) (the three-input max.f32: FMNMX3, which the assembler also makes of two two-input maxes in a row), y "
-      "-100 and z -50 kernel words, x back at its seed"};
+      "-100 and z -50 kernel words, x back at its seed",
+      "THE SLOW CLASS TOGETHER (the entmax stream's): x = max(x, y), x = min(x, z) (two FMNMX), p = x > t then x = the warp's "
+      "ballot of p (FSETP, VOTE), and four f = f * 1 + 1 (FFMA), each chain four registers (x its constructed ballot word, t its "
+      "lane's threshold, f, and g unused): 8 instructions a step, 4 of the slow class",
+      "THE QUANTIZE SWEEP with its packing: the slow class's four (two FMNMX, FSETP, VOTE), g = g ^ (y & z) and g = g ^ (x & z) "
+      "(two LOP3, the second reading the ballot), and six f = f * 1 + 1 (FFMA): 12 instructions a step"};
   return words[op];
 }
 
@@ -144,6 +152,8 @@ __host__ __device__ constexpr int kind_per_step(int op) {
   return op == kSetpSel || op == kStsLds || op == kRedux || op == kFsetpVote || op == kLop3pVote ? 2
        : op == kImadWide                                                                        ? 3
        : op == kEx2Ffma4                                                                        ? 5
+       : op == kSlowMix4                                                                        ? 8
+       : op == kSlowMix6                                                                        ? 12
                                                                                                 : 1;
 }
 
@@ -151,6 +161,12 @@ __host__ __device__ constexpr int kind_per_step(int op) {
 //: ballot's threshold or byte mask), the kind's two operands the thread's words kKindWords - 2 and - 1 (`y`, `z`), read once
 //: before the loop; a chain's step index decides an alternating kind's instruction
 __host__ __device__ constexpr bool float_kind(int op) { return op >= kFmnmx && op <= kFmnmx3; }
+
+//: A SLOW-CLASS MIX (`kSlowMix4`, `kSlowMix6`): a chain four registers (`x` the ballot's word, `u` its lane's threshold, `f` the
+//: FFMA's, `g` the LOP3's), the kind's two operands the last two words, as a float kind's; a step the whole mix
+__host__ __device__ constexpr bool mix_kind(int op) { return op == kSlowMix4 || op == kSlowMix6; }
+//: the FFMA a mix's step holds
+__host__ __device__ constexpr int mix_ffma(int op) { return op == kSlowMix4 ? 4 : 6; }
 
 //: a 64-bit conversion's kind: a chain a register PAIR, each step converting the pair into its own low word, its high word
 //: held (a ring of pairs converts each pair a step after another conversion of it, which the assembler finds and moves)
@@ -169,7 +185,7 @@ __host__ __device__ constexpr bool ring_kind(int op) {
 
 //: a thread's words of state: a ring kind 3 a chain (a 64-bit one 6), a register kind 1
 __host__ __device__ constexpr int kind_words(int op, int c) {
-  return op == kImadWide ? 6 * c : pair_kind(op) || float_kind(op) ? 2 * c : ring_kind(op) ? 3 * c : c;
+  return op == kImadWide ? 6 * c : mix_kind(op) ? 4 * c : pair_kind(op) || float_kind(op) ? 2 * c : ring_kind(op) ? 3 * c : c;
 }
 
 //: the kind's instructions a trip, and every instruction of its loop (the kind's, the vote's predicates set and read back,
@@ -179,7 +195,7 @@ __host__ __device__ constexpr int kind_trip(int op) { return kKindSteps * kind_p
 //: (the mixed float kinds' loops hold one more: a constant the assembler moves into a register a trip, held by the SASS check)
 __host__ __device__ constexpr int kind_loop_instructions(int op, int c) {
   return kind_trip(op) + (op == kVote ? 2 * c : 0) + 3 +
-         (op == kFmnmxFfma || op == kEx2Ffma4 || op == kHfma2Ffma || op == kHfma2x2Ffma ? 1 : 0);
+         (op == kFmnmxFfma || op == kEx2Ffma4 || op == kHfma2Ffma || op == kHfma2x2Ffma || mix_kind(op) ? 1 : 0);
 }
 
 //: A RING'S STEP of kind OP: `a` from itself and the ring's two others, `b` the next and `c` the one before it (the step just
@@ -236,6 +252,25 @@ __device__ __forceinline__ void convert_step(uint64_t& x) {
   else
     asm volatile("{\n\t.reg .f32 l;\n\t.reg .b32 lo, hi;\n\tcvt.rn.f32.s64 l, %0;\n\tmov.b64 {lo, hi}, %0;\n\t"
                  "mov.b32 lo, l;\n\tmov.b64 %0, {lo, hi};\n\t}" : "+l"(x));
+}
+
+//: A SLOW-CLASS MIX'S STEP: the two FMNMX on x (its ballot word, an f32 in [0.5, 2): max with y -100 and min with z 100 hold
+//: it), FSETP of x against its lane's threshold u and the ballot back into x (its constructed word), MIX6's two LOP3 on g (the
+//: second reading the ballot: four inputs, which no LOP3 folds), and the FFMA on f
+template <int OP>
+__device__ __forceinline__ void mix_step(uint32_t& x, uint32_t u, float& f, uint32_t& g, uint32_t y, uint32_t z) {
+  float a = __uint_as_float(x);
+  asm volatile("max.f32 %0, %0, %1;" : "+f"(a) : "f"(__uint_as_float(y)));
+  asm volatile("min.f32 %0, %0, %1;" : "+f"(a) : "f"(__uint_as_float(z)));
+  x = __float_as_uint(a);
+  asm volatile("{\n\t.reg .pred p;\n\t.reg .f32 w, t;\n\tmov.b32 w, %0;\n\tmov.b32 t, %1;\n\tsetp.gt.f32 p, w, t;\n\t"
+               "vote.sync.ballot.b32 %0, p, 0xffffffff;\n\t}" : "+r"(x) : "r"(u));
+  if constexpr (OP == kSlowMix6) {
+    asm volatile("lop3.b32 %0, %0, %1, %2, 0x78;" : "+r"(g) : "r"(y), "r"(z));
+    asm volatile("lop3.b32 %0, %0, %1, %2, 0x78;" : "+r"(g) : "r"(x), "r"(z));
+  }
+#pragma unroll
+  for (int i = 0; i < mix_ffma(OP); ++i) asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(f));
 }
 
 //: A FLOAT KIND'S STEP, the chain's `s`-th of its trip (an unrolled index: an alternating kind's choice is the assembler's
@@ -389,6 +424,33 @@ __global__ void __launch_bounds__(kThreads, 1) kind_loop(int iters, uint32_t act
         o[2 * j] = static_cast<uint32_t>(x[j]);
         o[2 * j + 1] = static_cast<uint32_t>(x[j] >> 32);
       }
+    } else if constexpr (mix_kind(OP)) {
+#if __CUDA_ARCH__ >= 1000
+      uint32_t x[C], u[C], g[C];
+      float f[C];
+      const uint32_t y = in[kKindWords - 2], z = in[kKindWords - 1];
+#pragma unroll
+      for (int j = 0; j < C; ++j) {
+        x[j] = in[4 * j];
+        u[j] = in[4 * j + 1];
+        f[j] = __uint_as_float(in[4 * j + 2]);
+        g[j] = in[4 * j + 3];
+      }
+#pragma unroll 1
+      for (int it = 0; it < iters; ++it) {
+#pragma unroll
+        for (int r = 0; r < kKindSteps / C; ++r)
+#pragma unroll
+          for (int j = 0; j < C; ++j) mix_step<OP>(x[j], u[j], f[j], g[j], y, z);
+      }
+#pragma unroll
+      for (int j = 0; j < C; ++j) {
+        o[4 * j] = x[j];
+        o[4 * j + 1] = u[j];
+        o[4 * j + 2] = __float_as_uint(f[j]);
+        o[4 * j + 3] = g[j];
+      }
+#endif
     } else if constexpr (float_kind(OP)) {
       //: sm_100a's kinds alone (a descriptor before it measures none of them: its kernels are empty)
 #if __CUDA_ARCH__ >= 1000
@@ -648,6 +710,36 @@ inline std::array<uint32_t, kKindWords> float_init(int op, int thread) {
   return v;
 }
 
+//: A SLOW-CLASS MIX's state: chain j's x (its ballot word), u (its lane's threshold: the word's bit set where x > u), f (a small
+//: integer) and g (a word), words 4j to 4j + 3; y -100 and z 100 (the last two words)
+inline std::array<uint32_t, kKindWords> mix_init(int thread) {
+  std::array<uint32_t, kKindWords> v{};
+  const int lane = thread % 32;
+  for (int j = 0; j < (kKindWords - 2) / 4; ++j) {
+    const uint32_t x = ballot_word(j);
+    v[4 * j] = x;
+    v[4 * j + 1] = kind_bits(((x >> lane) & 1) ? kind_float(x) - 0.25f : kind_float(x) + 0.25f);
+    v[4 * j + 2] = kind_bits(static_cast<float>(1 + (thread + 3 * j) % 64));
+    v[4 * j + 3] = word_of(static_cast<uint64_t>(thread) * 64 + j);
+  }
+  v[kKindWords - 2] = kind_bits(-100.0f);
+  v[kKindWords - 1] = kind_bits(100.0f);
+  return v;
+}
+
+//: a mix's word `i` after `trips` trips with C chains: x and u as they began, f its FFMA count's sum, g (MIX6) xored with
+//: (y & z) ^ (x & z) every step
+template <int OP, int C>
+uint32_t mix_want(int i, const std::array<uint32_t, kKindWords>& init, long long trips) {
+  const long long steps = trips * (kKindSteps / C);
+  if (i % 4 == 2) return kind_bits(kind_float(init[i]) + static_cast<float>(mix_ffma(OP) * steps));
+  if (i % 4 == 3 && OP == kSlowMix6 && (steps & 1)) {
+    const uint32_t y = init[kKindWords - 2], z = init[kKindWords - 1], x = init[i - 3];
+    return init[i] ^ (y & z) ^ (x & z);
+  }
+  return init[i];
+}
+
 //: a float kind's word `i` after `trips` trips with C chains, from its initial `init`: back at its seed (the alternating and
 //: sign-flipping kinds after their even steps, the fixed points, the ballots' constructed words), or its FFMA count's sum
 template <int OP, int C>
@@ -668,6 +760,7 @@ uint32_t float_want(int i, uint32_t init, long long trips) {
 //: some lanes 0: lane 0 alone set, every lane set, or none, by chain)
 inline std::array<uint32_t, kKindWords> kind_init(int op, int thread) {
   if (float_kind(op)) return float_init(op, thread);
+  if (mix_kind(op)) return mix_init(thread);
   std::array<uint32_t, kKindWords> v{};
   for (int i = 0; i < kKindWords; ++i) v[i] = word_of(static_cast<uint64_t>(thread) * kKindWords + i) | 1u;
   if (op == kVote)
@@ -721,6 +814,7 @@ long long kind_wrong(const std::vector<uint32_t>& got, int ctas, int warp, long 
         if constexpr (OP == kStsLds) want = 4u * ((warp * 8 + j) * 32 + lane);
         if constexpr (OP == kSts) want = static_cast<uint32_t>(trips - 1);
         if constexpr (float_kind(OP)) want = float_want<OP, C>(i, w.lane[l][i], trips);
+        if constexpr (mix_kind(OP)) want = mix_want<OP, C>(i, w.lane[l], trips);
         const uint32_t g = got[(static_cast<size_t>(b) * kThreads + warp * 32 + l) * kKindWords + i];
         //: the approximate exponential's chains: within 1e-6 of its fixed point
         if (float_kind(OP) && (OP == kMufuEx2 || OP == kEx2Ffma4) && i % 2 == 0)
@@ -795,6 +889,9 @@ constexpr const char* class_name(KindClass k) {
                                          : "other";
 }
 
+//: the limit of a mixed kind's chains (`limit`): the most whose trip is whole rounds of the kind within the thread's state
+inline constexpr char kKindRounds[] = "chains: the most whose 96 steps a trip are whole rounds of the kind within the thread's 96 words";
+
 //: ONE KIND, 16 warps a CTA an SM, swept over 2, 4, 8 chains a thread (a vote's 2 and 4: the predicates a thread holds;
 //: the IMAD+LOP3 pairing's to 32, IMAD.WIDE's to 16, the registers' limit):
 //: its rate every warp instruction of the loop a cycle an SM, an `issue.kind` measure
@@ -818,6 +915,14 @@ std::optional<Row> kind_swept(Device& d) {
   else if constexpr (OP == kImadWide) return sweep_to_limit<2, 4, 8, 16>(each);
   //: the integer-to-float conversions to 8 chains, 16 warps x 8 independent conversions a trip (the intra's question)
   else if constexpr (OP == kI2fS64 || OP == kI2fU64) return sweep<2, 4, 8>(each);
+  //: THE MIXED HALF-AND-FLOAT KINDS kept rising at 8 chains on the B200 (5.1% and 3.6% from 4 to 8): a round of the trip is one
+  //: kind across every chain, so C chains are runs of C instructions of one pipe between the switches, and the mix's rate is
+  //: bound by the issue (one warp instruction a cycle a sub-core) and the packed pipe's half of it, which longer runs approach;
+  //: swept on to the limit of the thread's state (kKindWords: 47 chains of two beside the two operands), at counts whose 96 steps
+  //: a trip are whole rounds of the kind: one to one an even count of rounds (24 the most, 4 rounds), two to one a multiple of
+  //: three (32 the most, 3 rounds)
+  else if constexpr (OP == kHfma2Ffma) return sweep_with<kKindRounds, 0, 2, 4, 8, 16, 24>(each);
+  else if constexpr (OP == kHfma2x2Ffma) return sweep_with<kKindRounds, 0, 2, 4, 8, 16, 32>(each);
   else return sweep<2, 4, 8>(each);
 }
 
@@ -863,6 +968,8 @@ inline void issue_kinds_run(Device& d, std::string_view, const Measure& m) {
     case KindClass::float_class:
       class_kinds<kFmnmx, kFmnmx3, kFadd, kFmul, kFmnmxFfma, kHadd2, kHmul2, kHfma2, kHmnmx2, kHfma2Ffma, kHfma2x2Ffma, kHadd2F32>(
           d, KindClass::float_class, false);
+      //: THE SLOW CLASS TOGETHER: FMNMX, FSETP and VOTE beside FFMA (and LOP3) in the entmax stream's and the quantize sweep's mix
+      class_kinds<kSlowMix4, kSlowMix6>(d, KindClass::float_class, false);
       class_kinds<kMufuEx2, kMufuLg2, kEx2Ffma4>(d, KindClass::conversion_unit, false);
       break;
     case KindClass::pack: class_kinds<kF2fpPack>(d, KindClass::pack, false); break;
@@ -983,6 +1090,11 @@ inline void placed_floats_run(Device& d, std::string_view, const Measure&) {
   placed<kFmnmxFfma, 4>(d, 0x00ffu, 4);
   placed<kFmnmxFfma, 8>(d, 0x00ffu, 4);
   placed<kFmnmxFfma, 4>(d, 0x0fffu, 4);
+  //: the slow class together: its latency (one warp, one chain) and the solver group's placement (8 warps, 4 sub-cores, 4 chains)
+  placed<kSlowMix4, 1>(d, 1, 1);
+  placed<kSlowMix6, 1>(d, 1, 1);
+  placed<kSlowMix4, 4>(d, 0x00ffu, 4);
+  placed<kSlowMix6, 4>(d, 0x00ffu, 4);
 }
 
 //: the solve's kinds in their placements (`issue.placed` measures)

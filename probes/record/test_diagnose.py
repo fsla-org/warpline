@@ -7,7 +7,12 @@ turns a result's lines (`fixtures/diagnostics.jsonl`: lines of observations, and
 verdicts, read as they are) into its tables, R at the same N beside M128's two chains, every line judged (a failed check, a
 wait that gave up, a throttled clock, a light load) and its own flags added, the tables and flags of valid full-run lines alone.
 
-Arguments: the sm_100a program (`//probes:sm100a`), the reader's fixture."""
+THE PROFILED PASS: its runner, on a stand-in run layer (`warpline run`, whose task is a stand-in probe), runs each case in a run of
+its own, the profiler's home its CUDA_HOME, a lost case costing only itself; its reader reads a saved export of the pinned
+profiler's form (`fixtures/profiled`); every case `//probes/record:b200_profile` names is a case of the manifest.
+
+Arguments: the sm_100a program (`//probes:sm100a`), the reader's fixture, the profiled pass's summary in its fixture, the record
+package's BUILD file."""
 import json
 import os
 import stat
@@ -23,6 +28,8 @@ import sample
 
 PROBE = Path(sys.argv[1])
 FIXTURE = Path(sys.argv[2])
+PROFILED = Path(sys.argv[3]).parent
+RECORD_BUILD = Path(sys.argv[4])
 sys.argv = sys.argv[:1]
 
 
@@ -129,7 +136,7 @@ class Manifest(unittest.TestCase):
         by = {c["case"]: c for c in self.cases if c["group"] == 7}
         for n in (32, 64):
             for a in ("ss", "ts"):
-                for depth in (16, 32, 64):
+                for depth in (16, 32, 64, 128, 256, 512):
                     self.assertTrue(by[f"g7.u8.c4.m128.n{n}.{a}.d{depth}"]["supported"])
         for a in ("ss", "ts"):
             self.assertFalse(by[f"g7.u8.c4.m128.n128.{a}"]["supported"])
@@ -152,6 +159,20 @@ class Manifest(unittest.TestCase):
         for fill in ("all255", "mixed"):
             self.assertEqual(by[f"g7.bf16_gram.{fill}"]["tier"], "optional")
         self.assertFalse(by["g7.tcgen05_cp.u8"]["supported"])
+        self.assertEqual((by["g7.copy.read_block.16x2k"]["tier"], by["g7.copy.read_block.16x2k"]["isolated"]), ("core", True))
+
+    def test_the_intras_second_request_is_whole(self):
+        """Group 7, the second request: the tile pair's pipeline SS and TS, resident and staged at 2 and 3 in flight, at N72 and
+        N136; NARROW staged at 2 both ways; the staged N72 forms beside the scale fragment; the read block's three routes alone and
+        beside the pipeline whose A they write: every case run, isolated, core."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 7}
+        ids = [f"g7.pipe.{a}.{s}.n{n}" for a in ("ss", "ts") for s in ("resident", "staged.s2", "staged.s3") for n in (72, 136)]
+        ids += [f"g7.pipe.{a}.staged.s2.narrow" for a in ("ss", "ts")]
+        ids += [f"g7.pipe.{a}.staged.s{d}.n72.beside_fragment" for a in ("ss", "ts") for d in (2, 3)]
+        ids += ["g7.route.tcgen05_cp.alone", "g7.route.tcgen05_cp.beside_ts", "g7.route.ld_st.alone", "g7.route.ld_st.beside_ts",
+                "g7.route.tensor_map.alone", "g7.route.tensor_map.beside_ss"]
+        for case in ids:
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
 
     def test_the_observer_under_load_is_whole(self):
         """Group 8: the four matched L1-bypass cells (16-byte cp.async .cg and .ca, adjacent and scattered) on both working sets
@@ -174,9 +195,22 @@ class Manifest(unittest.TestCase):
             self.assertIn(f"g8.{obs}.ldg.4.same.l2.t4", by)
             self.assertIn(f"g8.{obs}.redg.f32x2.adjacent.l2.collide.t4", by)
         for gap in (0, 8, 24):
-            self.assertIn(f"g8.shfl.idx_pair.gap{gap}.cp.async.cg.16.scattered.l2.t4", by)
-        for omitted in ("g8.s2r.tid", "g8.counters.l1_bypass", "g8.redg_lifetime"):
+            for t in (4, 8, 12):
+                self.assertIn(f"g8.shfl.idx_pair.gap{gap}.cp.async.cg.16.scattered.l2.t{t}", by)
+        for obs in ("shfl.bfly", "lds.chase"):
+            for policy in ("cg", "ca"):
+                for spread in ("adjacent", "scattered"):
+                    for t in (8, 12):
+                        self.assertEqual(by[f"g8.{obs}.cp.async.{policy}.16.{spread}.l1.t{t}"]["tier"], "sweep")
+                    for tail in ("l2.remote.t4", "l2.paced25.t4", "l2.remote.paced25.t4"):
+                        self.assertEqual(by[f"g8.{obs}.cp.async.{policy}.16.{spread}.{tail}"]["tier"], "core")
+            for spread in ("adjacent", "scattered"):
+                for tail in ("l2.t4", "l2.paced25.t4"):
+                    self.assertEqual(by[f"g8.{obs}.gather4.16.{spread}.{tail}"]["tier"], "core")
+            self.assertEqual(by[f"g8.{obs}.arith.paced25.t4"]["tier"], "core")
+        for omitted in ("g8.s2r.tid", "g8.redg_lifetime"):
             self.assertFalse(by[omitted]["supported"])
+        self.assertNotIn("g8.counters.l1_bypass", by)   # the profiled pass's (`b200_profile`), no case
 
     def test_the_producers_request_is_whole(self):
         """Group 9: the drain's .32x32b loads at x16, x32 and x64, 2 and 4 in flight, on 4 and 8 warps (a batch past the registers
@@ -208,9 +242,16 @@ class Manifest(unittest.TestCase):
                 for stages in (1, 2) if size != "128k" else (1,):
                     for table in ("shared", "own"):
                         self.assertEqual(by[f"g9.tile.{size}.{form}.s{stages}.{table}"]["tier"], "core")
-        for omitted in ("g9.tile.64k.sw128", "g9.tile.128k.sw128", "g9.tile.128k.s2", "g9.store.dram_reads", "g9.fragment.whole",
-                        "g9.ld.16x128b.x64"):
+        for omitted in ("g9.tile.64k.sw128", "g9.tile.128k.sw128", "g9.tile.128k.s2", "g9.fragment.whole", "g9.ld.16x128b.x64",
+                        "g9.fed.stream_a2.n256.d3.l2", "g9.fed.one_load"):
             self.assertFalse(by[omitted]["supported"], omitted)
+        self.assertNotIn("g9.store.dram_reads", by)   # the profiled pass's
+        for case in ("g9.fed.port.32k.s2", "g9.fed.port.64k.s2", "g9.fed.stream.n256.k128.d2.l2", "g9.fed.stream.n256.k32.d4.l2",
+                     "g9.fed.stream.n256.k32.d8.l2", "g9.fed.resident.n256.d3", "g9.fed.resident.n256.d4", "g9.fed.resident.n256.k128.d2",
+                     "g9.fed.resident512.n256.d2", "g9.fed.resident512.n256.d3", "g9.fed.two_a.n256.d2", "g9.fed.two_a.n128.d2",
+                     "g9.fed.two_a.n128.d2.beside_sweep", "g9.fed.stream_a2.n256.d2.l2", "g9.fed.cluster.n256.d2.hbm",
+                     "g9.fed.cluster.n256.d4.hbm", "g9.store.token_staged.w4"):
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
         self.assertTrue(by["g9.fed.resident.n256.d2"]["isolated"])
         for n in (256, 128):
             for depth in (2, 3, 4):
@@ -528,3 +569,95 @@ class ReaderTakes(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+#: THE PROFILED PASS'S STAND-INS: a probe that writes a profiled case's line (and dies at `crash.*`), and a run layer whose `run`
+#: makes its directory, runs the task, records its profile specs and its CUDA_HOME, and lays out the saved export's two pages
+PROFILED_PROBE = textwrap.dedent('''\
+    #!{python}
+    import json, sys
+    out, case = sys.argv[2], sys.argv[-1]
+    print("case " + case, file=sys.stderr, flush=True)
+    assert "--profiled" in sys.argv
+    if case.startswith("crash"):
+        sys.exit(134)
+    with open(out, "a") as f:
+        f.write(json.dumps({{"case": case, "group": 8, "tier": "core", "device": "stand-in", "params": {{}}, "quick": False,
+                             "profiled": True, "checks": [{{"what": "word", "checked": 1, "wrong": 0}}], "waits_gave_up": 0,
+                             "stopped": False, "series": {{}}, "clock": {{"card_mhz": 1500.0, "counter_ghz": [1.5], "locked_mhz": 1500}}}}) + "\\n")
+    ''')
+STAND_IN_RUN = textwrap.dedent('''\
+    #!{python}
+    import json, os, shutil, subprocess, sys
+    args = sys.argv[1:]
+    assert args[0] == "run"
+    cut = args.index("--")
+    head, task = args[:cut], args[cut + 1:]
+    out = head[head.index("-o") + 1]
+    os.makedirs(out)
+    specs = [head[i + 1] for i, a in enumerate(head) if a == "--profile"]
+    done = subprocess.run(task)
+    with open("{log}", "a") as f:
+        f.write(json.dumps({{"out": os.path.basename(out), "specs": specs, "cuda_home": os.environ.get("CUDA_HOME"),
+                             "code": done.returncode}}) + "\\n")
+    if done.returncode:
+        sys.exit(2)
+    pages = "{pages}"
+    for name in ("details.csv", "source.0.csv"):
+        shutil.copy(os.path.join(pages, name), os.path.join(out, name))
+    ''')
+
+
+class Profiled(unittest.TestCase):
+    CASE = "g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4"
+
+    def test_each_case_is_a_run_of_its_own_and_a_lost_one_costs_itself(self):
+        where = Path(tempfile.mkdtemp())
+        probe, run = where / "probe.py", where / "warpline"
+        probe.write_text(PROFILED_PROBE.format(python=sys.executable))
+        run.write_text(STAND_IN_RUN.format(python=sys.executable, log=where / "runs.jsonl", pages=PROFILED / self.CASE))
+        for f in (probe, run):
+            f.chmod(f.stat().st_mode | stat.S_IEXEC)
+        specs = ["SourceCounters,clock-control=none,cache-control=none", "dram__bytes_read.sum"]
+        home = where / "ncu"
+        home.mkdir()
+        self.assertEqual(diagnose.run_profile(probe, where / "b200_profile", "c0ffee", ["core.a", "crash.b", "core.c"], run, home,
+                                              specs, 600), 0)
+        summary = json.loads((where / "b200_profile" / "diagnostics.json").read_text())
+        self.assertEqual((summary["phase"], summary["written"], summary["profile"]), ("profile", 2, specs))
+        self.assertEqual(summary["states"]["core.a"], {"dir": "core.a"})
+        self.assertTrue(summary["states"]["crash.b"]["how"].startswith("crashed"), summary["states"]["crash.b"])
+        runs = [json.loads(x) for x in (where / "runs.jsonl").read_text().splitlines()]
+        self.assertEqual([r["out"] for r in runs], ["core.a", "crash.b", "core.c"])
+        self.assertTrue(all(r["specs"] == specs and r["cuda_home"] == str(home) for r in runs), runs)
+        line = diagnose.lines(where / "b200_profile" / "core.c" / "case.jsonl")
+        self.assertTrue(line and line[0]["profiled"])
+        #: the store lays the runs' directories out beneath the pass's
+        out = sample.build_diagnostics("@warpline//probes/record:b200_profile", [where / "b200_profile"], where / "sample")
+        self.assertIn("b200_profile/core.a/details.csv", json.loads((out / "sample.json").read_text())["parts"])
+
+    def test_the_reader_reads_the_saved_export(self):
+        text = diagnose.read_profile([PROFILED])
+        self.assertIn(f"{self.CASE}: valid", text)
+        self.assertIn("g9.store.direct.w4: LOST (crashed", text)
+        self.assertIn("DRAM bytes read 1.835e+06", text)
+        self.assertIn("no eligible % 73.1", text)
+        traffic = [x for x in text.splitlines() if "LDGSTS.E.BYPASS.128" in x]
+        self.assertEqual(len(traffic), 8)
+        #: executed, lanes, tag requests and their count a warp instruction, wavefronts, the theoretical sectors and their excess
+        self.assertEqual(traffic[0].split()[2:10], ["355200", "11366400", "11366400", "32", "1420800", "0", "11366400", "5683200"])
+        self.assertIn("observer", text)
+        self.assertIn("long_sb", text)
+
+    def test_the_profiled_set_is_the_manifests(self):
+        """Every case `b200_profile` names is a case the program runs."""
+        text = RECORD_BUILD.read_text()
+        block = text[text.index('name = "b200_profile"'):]
+        block = block[block.index("cases = [") + len("cases = ["):block.index("]")]
+        named = [c.strip().strip('",') for c in block.split("\n") if c.strip()]
+        out = Path(tempfile.mkdtemp()) / "cases.json"
+        subprocess.run([str(PROBE), "--cases", str(out)], check=True)
+        cases = {c["case"]: c for c in json.loads(out.read_text())["cases"]}
+        self.assertTrue(named)
+        for case in named:
+            self.assertTrue(cases.get(case, {}).get("supported"), case)

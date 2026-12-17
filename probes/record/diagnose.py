@@ -4,6 +4,9 @@ locked SM clock, every case's line kept, and the result read back as tables.
     python -m diagnose --probe-bin sm100a.bin --out DIR --commit C --phase check            # the correctness pass
     python -m diagnose --probe-bin sm100a.bin --out DIR --commit C --phase full --checked D  # the cases behind it
     python -m diagnose --read DIR [DIR ...]                                                  # the tables of a result
+    python -m diagnose --probe-bin sm100a.bin --out DIR --commit C --phase profile --cases CASE ... \
+        --warpline WARPLINE --ncu-home NCU_DIR --profile-spec SPEC ...                       # the profiled pass
+    python -m diagnose --read-profile DIR                                                    # its counters
 
 `--groups G ...` takes the manifest's cases of those groups alone, the pass's and the run's (a session of its own for a group);
 the summary names the groups (`groups`), and a case of another group is no case of the run (never `missing`).
@@ -39,7 +42,21 @@ every case's series (its median, spread and unit), its validity,
 checks and flags, and THE READER'S FLAGS: `issue-bound` (a step's cycles below 1.5 X, the floor's own cases exempt; R where
 2 X / c(full) passes 0.8: the ratio is the issuer's, not the tensor pipe's), `unsaturated` (a deeper commit group of the same shape at least 5% faster per
 step, or the deepest still 5% faster than the one before it) and group 5's clock (L2 and HBM work counted in SM cycles at the
-lock), the first two of the taken lines alone."""
+lock), the first two of the taken lines alone.
+
+THE PROFILED PASS (`profile`, docs/specs/probes/diagnostics.md#the-profiled-pass): a named set of cases (`--cases`), each in a
+run of the run layer of its own (`warpline run --profile SPEC -o DIR/<case> -- <probe> --diagnose DIR/<case>/case.jsonl COMMIT
+--profiled CASE`: the case's warm-up, then one launch inside the profiler's region, its checks whole), so a case the profiler
+or the card loses costs that case alone, as a process of the other phases does (its line `how`), and none starts after one that
+did not start or could not be reaped; the profiler is the one `--ncu-home` holds (`CUDA_HOME` of the run). The summary is
+`DIR/diagnostics.json` (phase `profile`). THE COUNTERS (`--read-profile DIR`, `read_profile`): each case's line judged as the
+tables judge it, then from its run's exports (warpline's readers, `warpline.checker.ncu`): the launch's counters (the L2's
+sectors from L1TEX by operation and its hit rate, L1's hit rate, DRAM bytes read and written, shared wavefronts, the cycles),
+the scheduler's (active, eligible and issued warps a scheduler a cycle, the cycles no warp was eligible), the stall samples by
+reason over every instruction, and A TRAFFIC PC's row each (an instruction of the traffic: a global access, an asynchronous
+copy, a bulk or tensor copy, a reduction): its executed warp instructions, lanes, L1 tag requests and their count a warp
+instruction, shared and excess wavefronts, and the theoretical L2 sectors of its global accesses (and their ideal and excess),
+beside the observers' (SHFL, LDS) samples by reason. Nothing is judged but the line."""
 from __future__ import annotations
 
 import argparse
@@ -337,6 +354,154 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
     return 0
 
 
+# ---- the profiled pass
+
+#: a profiled case's process: its seconds at most (the profiler replays the launch once a pass of its metrics, and a kernel
+#: replay saves and restores the memory the launch writes)
+PROFILE_S = 600
+
+
+def run_profile(probe: Path, out: Path, commit: str, cases: list[str], warpline: Path, ncu_home: Path, specs: list[str],
+                deadline_s: float) -> int:
+    """THE PROFILED PASS: each case a run of the run layer of its own (`warpline run --profile SPEC... -o OUT/<case> -- <probe>
+    --diagnose OUT/<case>/case.jsonl COMMIT --profiled CASE`), in order; a run that fails (its process, the profiler, the card)
+    costs its case (`how`), one that did not start or could not be reaped starts no other; the summary `diagnostics.json`."""
+    started = time.monotonic()
+    out.mkdir(parents=True, exist_ok=True)
+    log_path = out / "diagnose.log"
+
+    def log(text: str) -> None:
+        with log_path.open("a") as f:
+            f.write(text.rstrip() + "\n")
+        print(text, flush=True)
+
+    os.environ["CUDA_HOME"] = str(ncu_home)
+    states: dict[str, dict] = {}
+    stopped = None
+    for case in cases:
+        left = deadline_s - (time.monotonic() - started)
+        if stopped or left <= 0:
+            states[case] = {"how": "skipped: " + (stopped or "the session's deadline passed")}
+            continue
+        run_dir = out / case
+        args = [str(warpline), "run", *[a for spec in specs for a in ("--profile", spec)], "-o", str(run_dir), "--", str(probe),
+                "--diagnose", str(run_dir / "case.jsonl"), commit, "--profiled", case]
+        log(f"diagnose: profiling {case}")
+        how, tail, halt = _process(args, min(left, PROFILE_S))
+        line = lines(run_dir / "case.jsonl")
+        if how is None and not line:
+            how = "crashed: the run wrote no line of its case"
+        states[case] = {"dir": case, **({"how": how, "output": tail[-800:]} if how else {})}
+        if how:
+            log(f"diagnose: {case}: {how}\n{tail}")
+        if halt:
+            stopped = f"{halt}, so none was started after it"
+    summary = {"format": FORMAT, "phase": "profile", "program": str(probe.name), "commit": commit, "card": None,
+               "locked_mhz": int(os.environ.get("FSLA_GPU_CLOCK_MHZ", "0") or 0) or None, "cases": len(cases),
+               "written": sum(1 for v in states.values() if "how" not in v), "missing": [], "process_failures": [],
+               "profile": specs, **({"stopped": stopped} if stopped else {}), "states": states}
+    for v in states.values():
+        x = lines(out / v.get("dir", "") / "case.jsonl") if v.get("dir") else []
+        if x:
+            summary["card"] = x[-1].get("device")
+            summary["locked_mhz"] = summary["locked_mhz"] or (x[-1].get("clock") or {}).get("locked_mhz")
+            break
+    (out / "diagnostics.json").write_text(json.dumps(summary, indent=1) + "\n")
+    log(f"diagnose: profile done in {time.monotonic() - started:.0f} s")
+    return 0
+
+
+#: THE PROFILED PASS'S LAUNCH COUNTERS (`--metrics`, the details page's names as collected) and the words a reading prints
+LAUNCH_METRICS = (
+    ("sm__cycles_elapsed.avg", "SM cycles"),
+    ("lts__t_sectors_srcunit_tex.sum", "L2 sectors from L1TEX"),
+    ("lts__t_sectors_srcunit_tex_op_read.sum", "of them reads"),
+    ("lts__t_sectors_srcunit_tex_op_write.sum", "writes"),
+    ("lts__t_sectors_srcunit_tex_op_red.sum", "reductions"),
+    ("lts__t_sector_hit_rate.pct", "L2 hit %"),
+    ("l1tex__t_sector_hit_rate.pct", "L1 hit %"),
+    ("dram__bytes_read.sum", "DRAM bytes read"),
+    ("dram__bytes_write.sum", "DRAM bytes written"),
+    ("l1tex__data_pipe_lsu_wavefronts_mem_shared.sum", "shared wavefronts"),
+)
+SCHEDULER_METRICS = (
+    ("smsp__warps_active.avg.per_cycle_active", "active warps"),
+    ("smsp__warps_eligible.avg.per_cycle_active", "eligible warps"),
+    ("smsp__issue_active.avg.per_cycle_active", "issued"),
+    ("smsp__issue_inst0.avg.pct_of_peak_sustained_active", "no eligible %"),
+)
+#: an instruction of the traffic (its opcode's base), and an observer's
+TRAFFIC_OPS = ("LDGSTS", "LDG", "STG", "RED", "REDG", "ATOMG", "UTMALDG", "UTMASTG", "UTMAREDG", "UBLKCP", "UBLKRED", "UBLKPF")
+OBSERVER_OPS = ("SHFL", "LDS")
+
+
+def _base(source: str) -> str:
+    words = [w for w in source.split() if not w.startswith("@")]
+    return words[0].split(".")[0] if words else ""
+
+
+def _n(v) -> str:
+    return "-" if v is None else (f"{v:.4g}" if isinstance(v, float) else str(v))
+
+
+def read_profile(dirs: list[Path]) -> str:
+    """THE PROFILED PASS'S COUNTERS of its directories: each case's line judged (`judged`), its launch's and the scheduler's
+    counters, its stall samples by reason, its traffic PCs and its observers' (warpline's readers of the profiler's exports)."""
+    from warpline.checker import ncu
+    from warpline.checker.readers import ReaderError
+
+    out = ["THE PROFILED PASS: a case's one profiled launch (counters, not timing); a traffic PC's row: executed warp instructions,",
+           "lanes (threads predicated on), L1 tag requests (a warp instruction), shared wavefronts (excess), the theoretical L2 sectors",
+           "of its global accesses (ideal, excess), its stall samples; the launch's measured L2 sectors and DRAM bytes beside", ""]
+    for d in dirs:
+        summary = {}
+        if (d / "diagnostics.json").exists():
+            summary = json.loads((d / "diagnostics.json").read_text())
+        out.append(f"{d.name}: {summary.get('phase', '?')} pass, profile {summary.get('profile')}")
+        for case, state in sorted((summary.get("states") or {}).items()):
+            run = d / state.get("dir", case)
+            line = lines(run / "case.jsonl")
+            x = line[-1] if line else None
+            if x is None:
+                out.append(f"{case}: LOST ({state.get('how', 'no line')})")
+                continue
+            ok, flags = judged(x)
+            out.append(f"{case}: {'valid' if ok else 'INVALID'}{'; FLAGS: ' + ' | '.join(flags) if flags else ''}"
+                       f"{'; ' + state['how'] if state.get('how') else ''}")
+            try:
+                details = (run / "details.csv").read_text()
+                values = ncu.details_values(details)
+                metrics = values[0][2] if values else {}
+                source = ncu.source_rows((run / "source.0.csv").read_text())
+            except (OSError, ReaderError) as e:
+                out.append(f"  no counters: {e}")
+                continue
+            out.append(f"  kernel {source.kernel}")
+            out.append("  launch: " + "; ".join(f"{w} {_n(metrics.get(m))}" for m, w in LAUNCH_METRICS))
+            out.append("  scheduler (a scheduler a cycle): " + "; ".join(f"{w} {_n(metrics.get(m))}" for m, w in SCHEDULER_METRICS))
+            total: dict[str, int] = {}
+            samples = 0
+            for r in source.rows:
+                samples += r.samples
+                for k, v in r.stalls.items():
+                    total[k] = total.get(k, 0) + v
+            ranked = sorted(total.items(), key=lambda kv: -kv[1])
+            out.append(f"  stall samples: {samples} in all; " + ", ".join(f"{k} {v} ({100 * v / max(samples, 1):.1f}%)" for k, v in ranked))
+            out.append(f"  {'traffic PC':<38} {'executed':>10} {'lanes':>11} {'tag req':>10} {'tag/instr':>9} {'shared wf':>10} "
+                       f"{'excess':>8} {'L2 th.':>10} {'ideal':>10} {'excess':>8} {'samples':>8}")
+            for r in source.rows:
+                if _base(r.source) in TRAFFIC_OPS and r.executed:
+                    out.append(f"  {hex(r.address)[-6:] + ' ' + r.opcode:<38} {r.executed:>10} {r.lanes:>11} {_n(r.tag_requests):>10} "
+                               f"{_n(r.tag_requests / r.executed if r.tag_requests is not None else None):>9} {r.wavefronts:>10} "
+                               f"{r.excess:>8} {_n(r.global_sectors):>10} {_n(r.global_ideal):>10} {_n(r.global_excess):>8} {r.samples:>8}")
+            for r in source.rows:
+                if _base(r.source) in OBSERVER_OPS and r.executed:
+                    top = ", ".join(f"{k} {v}" for k, v in sorted(r.stalls.items(), key=lambda kv: -kv[1])[:4])
+                    out.append(f"  observer {hex(r.address)[-6:]} {r.opcode}: executed {r.executed}, samples {r.samples}: {top}")
+        out.append("")
+    return "\n".join(out)
+
+
 # ---- the tables
 
 
@@ -538,7 +703,12 @@ def main(argv=None) -> int:
     ap.add_argument("--probe-bin", type=Path, help="the card's architecture's probe program")
     ap.add_argument("--out", type=Path, help="the directory the case files and the summary are written to")
     ap.add_argument("--commit", default="", help="the probe's commit (the device action's)")
-    ap.add_argument("--phase", choices=("check", "full"), default="full")
+    ap.add_argument("--phase", choices=("check", "full", "profile"), default="full")
+    ap.add_argument("--cases", nargs="+", help="the profiled pass's cases, in order")
+    ap.add_argument("--warpline", type=Path, help="the run layer's runner (`warpline`), the profiled pass's")
+    ap.add_argument("--ncu-home", type=Path, help="the directory of the profiler's `ncu` (the run's CUDA_HOME)")
+    ap.add_argument("--profile-spec", action="append", default=[], help="a `warpline run --profile` spec; repeat to add")
+    ap.add_argument("--read-profile", nargs="+", type=Path, help="print a profiled pass's counters, run nothing")
     ap.add_argument("--checked", type=Path, help="the correctness pass's directory (the full run's)")
     ap.add_argument("--deadline-s", type=float, default=3300, help="the seconds the cases get before the rest are skipped")
     ap.add_argument("--groups", nargs="+", type=int, help="the manifest's cases of these groups alone (default: every group)")
@@ -548,9 +718,17 @@ def main(argv=None) -> int:
     if a.read:
         print(read([here / d for d in a.read]))
         return 0
+    if a.read_profile:
+        print(read_profile([here / d for d in a.read_profile]))
+        return 0
     if not a.probe_bin or not a.out or not a.commit:
         raise SystemExit("diagnose: give --probe-bin, --out and --commit (or --read)")
     probe = a.probe_bin if a.probe_bin.exists() else here / a.probe_bin
+    if a.phase == "profile":
+        if not a.cases or not a.warpline or not a.ncu_home or not a.profile_spec:
+            raise SystemExit("diagnose: the profiled pass takes --cases, --warpline, --ncu-home and --profile-spec")
+        return run_profile(probe.resolve(), a.out, a.commit, a.cases, a.warpline.resolve(), a.ncu_home.resolve(), a.profile_spec,
+                           a.deadline_s)
     return run(probe.resolve(), a.out, a.commit, a.phase, a.checked, a.deadline_s, a.groups)
 
 

@@ -393,7 +393,10 @@ __global__ void __launch_bounds__(1024, 1) intra_side(int groups, int warps, int
 
 // ---- staging copies
 
-enum IntraCopy : int { kCopyBulk = 0, kCopyBesideSteps = 1, kStepsAlone = 2, kCopyTensorMap = 3 };
+enum IntraCopy : int { kCopyBulk = 0, kCopyBesideSteps = 1, kStepsAlone = 2, kCopyTensorMap = 3, kCopyReadBlock = 4 };
+//: THE READ BLOCK's layout: u8 [tile][16 blocks][64 lines x 16 bytes] (a tile 16 KiB), a box one block of two consecutive tiles
+//: (2 KiB, tile t's 1 KiB then tile t + 1's, adjacent in shared memory), 16 boxes a level (its blocks), two levels in flight
+constexpr int kReadBlocks = 16, kReadLines = 64, kReadTile = kReadBlocks * kReadLines * 16;
 //: the table the copies read: the source's first 16 MiB (its words `word_of`'s), or (the steps' B operands) the destination's
 //: first 16 MiB of bytes 1
 constexpr uint32_t kCopyTable = 16u << 20;
@@ -411,8 +414,9 @@ __host__ __device__ inline uint32_t copy_offset(uint32_t cta, uint32_t j, uint32
 //: expecting its bytes), warp 2 consuming (one word a slot summed, the slot freed); MODE kCopyBesideSteps: warp 0 issues 8 M128
 //: N64 SS i8 steps a slot whose B operands are its 8 2 KiB blocks (the full barrier waited first, the commit freeing it);
 //: kStepsAlone: warp 0's steps alone, B two fixed slots, the same counts; kCopyTensorMap: a tile-mode copy of a 64-row x
-//: 128-byte box (row stride 512, swizzle 128B) a slot. Stamps (ns): word 0 the issuer's last copy issued, 1 the steps' end, 2
-//: the consumer's end
+//: 128-byte box (row stride 512, swizzle 128B) a slot; kCopyReadBlock: the read block's level a slot, its 16 boxes of 2 KiB (a
+//: block of two consecutive tiles, no swizzle) from the issuing lane, the last two levels' every byte dumped after the span. Stamps
+//: (ns): word 0 the issuer's last copy issued, 1 the steps' end, 2 the consumer's end
 template <int MODE, int C, int K>
 __global__ void __launch_bounds__(kThreads, 1) intra_copy(const __grid_constant__ CUtensorMap map, const uint8_t* table, int slots,
                                                          uint32_t* sums, uint32_t* dump, unsigned long long* st, uint32_t* err, Span* s) {
@@ -455,7 +459,14 @@ __global__ void __launch_bounds__(kThreads, 1) intra_copy(const __grid_constant_
         if (n > 0) dwait(smem_of(&empty[b]), (n - 1) & 1, err);
         const uint32_t dst = smem_of(dyn + b * slot), bar = smem_of(&full[b]);
         asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(slot) : "memory");
-        if constexpr (MODE == kCopyTensorMap) {
+        if constexpr (MODE == kCopyReadBlock) {
+          //: the level's tile pair (even: 32 KiB aligned), its 16 blocks a box each
+          const uint32_t tile = copy_offset(blockIdx.x, j, 2 * kReadTile) / kReadTile;
+#pragma unroll
+          for (int k = 0; k < K; ++k)
+            asm volatile("cp.async.bulk.tensor.4d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5}], [%6];"
+                         ::"r"(dst + k * C), "l"(&map), "r"(0), "r"(0), "r"(k), "r"(tile), "r"(bar) : "memory");
+        } else if constexpr (MODE == kCopyTensorMap) {
           const uint32_t at = copy_offset(blockIdx.x, j, 64 * 512) / 512;
           asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
                        ::"r"(dst), "l"(&map), "r"(32 * (j % 4)), "r"(at), "r"(bar) : "memory");
@@ -501,8 +512,14 @@ __global__ void __launch_bounds__(kThreads, 1) intra_copy(const __grid_constant_
   if (end_word >= 0) stamp_ns(st, end_word, s);
   span_end(s);
   sums[blockIdx.x * kThreads + threadIdx.x] = sum;
+  if constexpr (MODE == kCopyReadBlock) {
+    //: the last two levels as landed (every byte, the host's check), both slots: the last level's and the one before it
+    __syncthreads();
+    const uint32_t* landed = reinterpret_cast<const uint32_t*>(dyn);
+    for (int i = threadIdx.x; i < 2 * slot / 4; i += kThreads) dump[static_cast<size_t>(blockIdx.x) * (2 * slot / 4) + i] = landed[i];
+  }
   tm_sync();
-  tm_dump(base, 0, 64, dump);
+  if constexpr (MODE != kCopyReadBlock) tm_dump(base, 0, 64, dump);
   tm_free(base);
 #endif
 }
@@ -521,6 +538,25 @@ inline CUtensorMap head_map(void* base) {
                                                           CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
   if (r != CUDA_SUCCESS) {
     std::fprintf(stderr, "intra_copy: cuTensorMapEncodeTiled refused the map (%d)\n", static_cast<int>(r));
+    std::exit(2);
+  }
+  return map;
+}
+
+//: THE READ BLOCK's tensor map: the table as u8 [tile][16 blocks][64 lines][16 bytes] (dimensions innermost first: 16 bytes, 64
+//: lines, 16 blocks, the tiles), a box of 16 bytes x 64 lines x 1 block x 2 tiles, no swizzle
+inline CUtensorMap read_block_map(void* base) {
+  void* entry = nullptr;
+  cudaDriverEntryPointQueryResult found{};
+  CK(cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &found));
+  CUtensorMap map{};
+  const cuuint64_t dims[4] = {16, kReadLines, kReadBlocks, kCopyTable / kReadTile}, strides[3] = {16, 16 * kReadLines, kReadTile};
+  const cuuint32_t box[4] = {16, kReadLines, 1, 2}, element[4] = {1, 1, 1, 1};
+  const CUresult r = reinterpret_cast<EncodeTiled>(entry)(&map, CU_TENSOR_MAP_DATA_TYPE_UINT8, 4, base, dims, strides, box, element,
+                                                          CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE,
+                                                          CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  if (r != CUDA_SUCCESS) {
+    std::fprintf(stderr, "intra_copy: cuTensorMapEncodeTiled refused the read block's map (%d)\n", static_cast<int>(r));
     std::exit(2);
   }
   return map;
@@ -728,6 +764,7 @@ inline IntraCopyKernel intra_copy_of(int mode, int bytes, int k) {
   if (mode == kCopyBesideSteps) return intra_copy<kCopyBesideSteps, 16384, 1>;
   if (mode == kStepsAlone) return intra_copy<kStepsAlone, 16384, 1>;
   if (mode == kCopyTensorMap) return intra_copy<kCopyTensorMap, 8192, 1>;
+  if (mode == kCopyReadBlock) return intra_copy<kCopyReadBlock, 2048, kReadBlocks>;
   if (bytes == 1024) return k == 16 ? intra_copy<kCopyBulk, 1024, 16> : intra_copy<kCopyBulk, 1024, 1>;
   return bytes == 2048 ? intra_copy<kCopyBulk, 2048, 1> : bytes == 16384 ? intra_copy<kCopyBulk, 16384, 1>
        : bytes == 32768 ? intra_copy<kCopyBulk, 32768, 1> : intra_copy<kCopyBulk, 65536, 1>;
@@ -746,7 +783,7 @@ inline void intra_copy_case(Diag& x, const DiagCase& c) {
   //: the steps' B operands are bytes 1 (the destination's first 16 MiB); the copies alone read the source's words
   const uint8_t* table = steps ? reinterpret_cast<const uint8_t*>(x.d.dst) : reinterpret_cast<const uint8_t*>(x.d.src);
   if (steps) CK(cudaMemset(x.d.dst, 1, kCopyTable));
-  const CUtensorMap map = head_map(x.d.src);
+  const CUtensorMap map = mode == kCopyReadBlock ? read_block_map(x.d.src) : head_map(x.d.src);
   std::vector<Sample> t = timed(x, S, [&] {
     k<<<S, kThreads, dynamic>>>(map, table, slots, x.d.sums, x.scratch, x.stamps, x.err, x.d.spans);
   }, kDiagRepeats, true);
@@ -760,12 +797,32 @@ inline void intra_copy_case(Diag& x, const DiagCase& c) {
     for (int cta = 0; cta < S; ++cta) {
       uint32_t want = 0;
       for (int j = 0; j < slots; ++j) {
-        const uint64_t word = mode == kCopyTensorMap ? copy_offset(cta, j, 64 * 512) / 4 + 32 * (j % 4) : copy_offset(cta, j, slot) / 4;
+        const uint64_t word = mode == kCopyTensorMap ? copy_offset(cta, j, 64 * 512) / 4 + 32 * (j % 4)
+                            : mode == kCopyReadBlock ? copy_offset(cta, j, 2 * kReadTile) / 4
+                                                     : copy_offset(cta, j, slot) / 4;
         want += word_of(word);
       }
       wrong += got[static_cast<size_t>(cta) * kThreads + 64] != want;
     }
     r.check(counted(wrong, S, "consumers' sums of each slot's first word"));
+    if (mode == kCopyReadBlock) {
+      //: EVERY LANDED BYTE of the last two levels: box k of level j is tile t's block k then tile t + 1's, t its level's pair
+      const size_t words = 2 * static_cast<size_t>(slot) / 4;
+      std::vector<uint32_t> landed(static_cast<size_t>(S) * words);
+      CK(cudaMemcpy(landed.data(), x.scratch, landed.size() * 4, cudaMemcpyDeviceToHost));
+      long long bad = 0;
+      for (int cta = 0; cta < S; ++cta)
+        for (int j = slots - 2; j < slots; ++j) {
+          const uint32_t tile = copy_offset(cta, j, 2 * kReadTile) / kReadTile, b = j & 1;
+          for (int k = 0; k < K; ++k)
+            for (int half = 0; half < 2; ++half)
+              for (int i = 0; i < 1024 / 4; ++i) {
+                const uint64_t from = (static_cast<uint64_t>(tile + half) * kReadTile + k * 1024) / 4 + i;
+                bad += landed[cta * words + (b * slot + k * 2048 + half * 1024) / 4 + i] != word_of(from);
+              }
+        }
+      r.check(counted(bad, static_cast<long long>(S) * words, "landed words of the last two levels (every byte, against the table's)"));
+    }
   }
   r.check(waits_check(x, S));
   const double total = static_cast<double>(slots) * slot;
@@ -783,18 +840,24 @@ inline void intra_copy_case(Diag& x, const DiagCase& c) {
 }
 
 //: FOUR ACCUMULATORS (the card's `tensor` rows hold one and two): `tc_i8_steps` with steps into four accumulators alternating,
-//: p = {N (32 or 64), A in tensor memory, steps a commit group (16, 32, 64)}; every cell of the four 6,144 x its steps
+//: p = {N (32 or 64), A in tensor memory, steps a commit group (16 to 512; past 64 its chunks of 64, `tc_chunk`)}; every cell of
+//: the four 6,144 x its steps
 inline void i8_quad_case(Diag& x, const DiagCase& c) {
   const int n = static_cast<int>(c.p[0]), depth = static_cast<int>(c.p[2]), S = x.d.sms;
   const bool tmem = c.p[1] != 0;
-  const int steps = x.quick ? 4 * depth : kTcSteps, groups = steps / depth;
+  const int steps = x.quick ? std::max(4 * depth, 512) : kTcSteps, groups = steps / depth;
   Result r;
   r.c = &c;
   using K = void (*)(int, int, uint32_t*, Span*);
   const auto pick = [&](auto nn, auto tm) -> K {
     constexpr int N = decltype(nn)::value;
     constexpr bool T = decltype(tm)::value;
-    return depth == 16 ? tc_i8_steps<N, T, 4, 16> : depth == 32 ? tc_i8_steps<N, T, 4, 32> : tc_i8_steps<N, T, 4, 64>;
+    return depth == 16    ? tc_i8_steps<N, T, 4, 16>
+           : depth == 32  ? tc_i8_steps<N, T, 4, 32>
+           : depth == 64  ? tc_i8_steps<N, T, 4, 64>
+           : depth == 128 ? tc_i8_steps<N, T, 4, 128>
+           : depth == 256 ? tc_i8_steps<N, T, 4, 256>
+                          : tc_i8_steps<N, T, 4, 512>;
   };
   using I32 = std::integral_constant<int, 32>;
   using I64 = std::integral_constant<int, 64>;

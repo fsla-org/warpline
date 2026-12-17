@@ -4,7 +4,9 @@ probe program, its table (`rates.json`), written into the card's facts file by `
 `floor_recording` (docs/specs/floor/floor.md#the-floors-tests): the floor's test kernels' runs, judged by the floor's device test and
 written into the fixtures by `bazel run //tests/floor:record -- --from <it>`. `probe_diagnostics` (docs/specs/probes/diagnostics.md): a
 card's diagnostic cases at one locked clock, their correctness pass or their run (`probes/record/diagnose.py`), its directory the
-cases' lines and their summary. Dev only, as the packages that declare them are (`probes/record/`, `tests/floor/`)."""
+cases' lines and their summary. `probe_profile` (docs/specs/probes/diagnostics.md#the-profiled-pass): a named set of those cases,
+each profiled in a run of the run layer of its own. Dev only, as the packages that declare them are (`probes/record/`,
+`tests/floor/`)."""
 
 load("@fsla_devtools//bazel:defs.bzl", "DEVICE", "DEVICE_EXEC_GROUPS", "device_backend", "device_routing", "store_samples")
 load("@warpline_env//:flags.bzl", "VENV")
@@ -285,4 +287,75 @@ probe_diagnostics = macro(
         "tags": attr.string_list(configurable = False),
     },
     doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it; every group's cases, or `groups`' alone.",
+)
+
+def _probe_profile_impl(ctx):
+    commit = ctx.var.get("probe_commit", "")
+    out = ctx.actions.declare_directory(ctx.label.name)
+    own = device_backend(ctx)
+    args = ctx.actions.args()
+    args.add("--probe-bin", ctx.executable.probe)
+    args.add("--out", out.path)
+    args.add("--commit", commit)
+    args.add("--phase", "profile")
+    args.add("--deadline-s", str(ctx.attr.deadline_s))
+    args.add_all("--cases", ctx.attr.cases)
+    args.add("--warpline", ctx.executable._warpline)
+    #: the profiler's `ncu` at its repository's root: the run's CUDA_HOME (`runner.tool` finds `ncu` there)
+    args.add("--ncu-home", ctx.file._ncu.dirname)
+    for spec in ctx.attr.profile:
+        args.add("--profile-spec", spec)
+    ctx.actions.run(
+        executable = ctx.executable._diagnose,
+        arguments = [args],
+        inputs = depset(own.inputs + [ctx.file._ncu] + ctx.files._ncu_files),
+        tools = [ctx.attr.probe[DefaultInfo].files_to_run, ctx.attr._warpline[DefaultInfo].files_to_run],
+        outputs = [out],
+        env = own.env,
+        exec_group = DEVICE,
+        mnemonic = "CardProfile",
+        progress_message = "Profiling %{label}'s diagnostic cases on its card",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+_probe_profile = rule(
+    implementation = _probe_profile_impl,
+    exec_groups = DEVICE_EXEC_GROUPS,
+    attrs = {
+        "probe": attr.label(mandatory = True, executable = True, cfg = "target", doc = "the card's architecture's probe program"),
+        "cases": attr.string_list(mandatory = True, doc = "the cases profiled, in order, each a run of its own"),
+        "profile": attr.string_list(mandatory = True, doc = "the `warpline run --profile` specs: sections, metrics, the clock and cache items"),
+        "deadline_s": attr.int(mandatory = True, doc = "the seconds the runner gives the cases before it records the rest as skipped"),
+        "_diagnose": attr.label(default = "//probes/record:diagnose", executable = True, cfg = config.exec(DEVICE)),
+        "_warpline": attr.label(default = "//:cli", executable = True, cfg = config.exec(DEVICE)),
+        "_ncu": attr.label(default = "@nsight_compute//:ncu", allow_single_file = True, cfg = config.exec(DEVICE)),
+        "_ncu_files": attr.label(default = "@nsight_compute//:profiler", cfg = config.exec(DEVICE)),
+    },
+)
+
+def _probe_profile_macro_impl(name, visibility, probe, cases, profile, needs, timeout_s, clock_mhz, affinity, tags):
+    _probe_profile(
+        name = name,
+        probe = probe,
+        cases = cases,
+        profile = profile,
+        deadline_s = timeout_s - 300,
+        tags = tags,
+        visibility = visibility,
+        **device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity or None)
+    )
+
+probe_profile = macro(
+    implementation = _probe_profile_macro_impl,
+    attrs = {
+        "probe": attr.label(mandatory = True, configurable = False, doc = "the card's architecture's probe program"),
+        "cases": attr.string_list(mandatory = True, configurable = False, doc = "the diagnostic cases profiled, in order"),
+        "profile": attr.string_list(mandatory = True, configurable = False, doc = "the `warpline run --profile` specs"),
+        "needs": attr.string_list(mandatory = True, configurable = False),
+        "timeout_s": attr.int(mandatory = True, configurable = False),
+        "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at"),
+        "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`)"),
+        "tags": attr.string_list(configurable = False),
+    },
+    doc = "A card's PROFILED PASS (`probes/record/diagnose.py --phase profile`, docs/specs/probes/diagnostics.md#the-profiled-pass): the named diagnostic cases, each one launch inside the profiler's region in a run of the run layer of its own (`warpline run --profile`), on a card its `needs` route it to (the profiler's counters among them), at one locked clock: a session of its own, never beside the timed runs.",
 )

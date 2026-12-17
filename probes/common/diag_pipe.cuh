@@ -1,0 +1,555 @@
+// probes/common/diag_pipe.cuh -- GROUP 7, THE INTRA'S SECOND REQUEST (docs/specs/probes/diagnostics.md#the-groups-sm_100a), sm_100a's
+// alone: the TILE PAIR'S PIPELINE whole (its staging copies, its Gram group and its value group, the read block's coefficients
+// in shared memory or in tensor memory) and THE READ BLOCK'S ROUTES into tensor memory and into shared memory.
+//
+// THE READ BLOCK: u8 [tile][16 blocks][64 lines x 16 bytes] (a tile 16 KiB; `diag_intra.cuh`'s kReadTile), a LEVEL two consecutive
+// tiles (256 digits of 128 tokens: lanes 0 to 63 the first tile's lines, 64 to 127 the second's), a term two levels: 16 K32
+// slices, 64 KiB. In shared memory it is held AS THE TENSOR-MAP COPY LANDS IT (`kCopyReadBlock`'s box: block b of tile t, then
+// block b of tile t + 1, 2 KiB): slice k of level l is the copies of blocks 2 (k % 8) and 2 (k % 8) + 1, its two K16 halves 2 KiB
+// apart, its 8-row core matrices 128 bytes apart (a K-major, no-swizzle descriptor of LBO 2,048 and SBO 128: `pipe_a_desc`). In
+// tensor memory (the TS step's A) it is a lane a token, its slice's 32 K bytes in 8 columns in K order (the layout the card's
+// `a_tmem` rows wrote): `pipe_a_word`. Every route's CHECK steps a Gram from what it wrote against a K-varying B tile, so a
+// layout that is not the one the TS step reads differs from the host's sums.
+//
+// `intra_pipe<WIDE, TS, NB, S, STAGED, SIDE>`: warp 0 issues (one lane elected once), warp 1's first lane copies. A tile pair's
+// STAGE (S in flight, `STAGED`): its two levels' coefficients (two 1-D bulk copies of 16 KiB from a warmed 16 MiB table of bytes 1,
+// K-major as the card's SS rows hold B; NARROW one of 3 KiB: three 16-digit levels, the digits' K halves of the three steps
+// contiguous, the zero halves written once: LBO 3,072) behind one mbarrier, and its values (the tile-mode copy of 64 rows x 128
+// bytes, row stride 512, swizzle 128B, as `g7.copy.tensor_map.64x128.sw128`; N136 two of them) behind another; the GRAM GROUP once
+// the coefficients are in (WIDE 16 kind::i8 steps M128 N64 K32, 8 into each of two score tiles; NARROW 3, a step into each of
+// three, its second K half zero), the VALUE GROUP once the values are in (4 bf16 steps M128 NB K16, A one weight set in tensor
+// memory, B the values and a ones tile), its commit freeing the stage; the Gram groups one tile pair ahead of the value groups.
+// RESIDENT (not STAGED): the steps read one stage written once, two value groups' commits in flight, the copies off. SIDE: none,
+// the scale FRAGMENT beside (`g7.fragment.per_level.w8.f2`'s warps 4 to 11, all four sub-cores, until the issuer ends), or a
+// ROUTE: TCGEN05.CP (warp 2's elected lane, the 16 slices from shared memory by `tcgen05.cp.cta_group::1.128x256b`, one commit and
+// wait a read block), LD + ST (warps 4 to 7, a lane quarter each, a slice's two 16-byte `ld.global.cg` a thread, then one
+// `tcgen05.st.32x32b.x8`, four slices a trip, their loads issued before its stores, one `wait::st` a read block), TENSOR MAP
+// (warp 2's first lane, the 32 rank-4 copies of a term, 16 a level behind one barrier, two levels in flight, into the shared read
+// block), alone (no tile pair) or beside the TS (the routes into tensor memory) or SS (the tensor map) staged N72 pipeline,
+// writing the bytes the pipeline reads (the same read block each time, from the L2).
+#pragma once
+#include <string>
+
+#include "diag_intra.cuh"
+#include "diag_producer.cuh"
+
+namespace probes {
+
+enum PipeSide : int { kPipeNone = 0, kPipeFrag = 1, kRouteCp = 2, kRouteSt = 3, kRouteMap = 4 };
+constexpr const char* kPipeSideNames[] = {"none", "fragment", "tcgen05_cp", "ld_st", "tensor_map"};
+
+__host__ __device__ constexpr int pipe_steps(bool wide) { return wide ? 16 : 3; }
+__host__ __device__ constexpr int pipe_tiles(bool wide) { return wide ? 2 : 3; }
+//: the shared read block (WIDE a term's 64 KiB; NARROW three slices of a 16-digit block and a zero half each)
+__host__ __device__ constexpr int pipe_rb(bool wide) { return wide ? 65536 : 12288; }
+//: a stage's coefficients (WIDE two levels' 16 KiB; NARROW 3 KiB of digits and 3 KiB of zero halves) and the bytes copied in
+__host__ __device__ constexpr int pipe_coef(bool wide) { return wide ? 32768 : 6144; }
+__host__ __device__ constexpr int pipe_coef_copied(bool wide) { return wide ? 32768 : 3072; }
+//: a stage's values (64 rows x 128 bytes a 64-channel slice) and the ones tile (8 rows) after them
+__host__ __device__ constexpr int pipe_val(int nb) { return nb == 72 ? 8192 : 16384; }
+__host__ __device__ constexpr int pipe_stage(bool wide, int nb) { return (pipe_coef(wide) + pipe_val(nb) + 1024 + 1023) / 1024 * 1024; }
+//: tensor memory: the score tiles at 0, the weight set (4 K16 steps' A) after them, the accumulator after it, the fragment's
+//: scores and weights after the accumulator (N72 alone), the route check's two tiles at kPipeCheck, the TS read block at kPipeA
+__host__ __device__ constexpr int pipe_w0(bool wide) { return 64 * pipe_tiles(wide); }
+__host__ __device__ constexpr int pipe_acc(bool wide) { return pipe_w0(wide) + 32; }
+constexpr int kPipeCheck = 232, kPipeA = 384, kPipeCheckB = 2048;
+__host__ __device__ constexpr int pipe_frag_in(bool wide, int nb) { return pipe_acc(wide) + nb; }
+
+//: a level's tile pair (an even tile of the 16 MiB table) of CTA `cta`
+__host__ __device__ inline uint32_t pipe_pair(uint32_t cta, int level) { return copy_offset(cta, level, 2 * kReadTile) / kReadTile; }
+//: the table's byte of token `lane`'s line in level `level`'s block `block`, byte j
+__host__ __device__ inline uint32_t pipe_offset(uint32_t cta, int level, int lane, int block, int j) {
+  return (pipe_pair(cta, level) + lane / 64) * kReadTile + block * 1024 + (lane % 64) * 16 + j;
+}
+//: the word of token `lane`'s A in tensor memory at the read block's column c (slice c / 8, its K bytes 4 (c % 8) to + 3): WIDE
+//: slice k level k / 8 blocks 2 (k % 8) and + 1; NARROW slice s block s of level 0, its second half (and a fourth slice) zero
+__host__ __device__ inline uint32_t pipe_a_word(const uint8_t* table, uint32_t cta, bool wide, int lane, int c) {
+  const int k = c / 8, w = c % 8;
+  if (!wide && (w >= 4 || k >= 3)) return 0;
+  const int level = wide ? k / 8 : 0, block = wide ? 2 * (k % 8) + w / 4 : k;
+  const uint32_t at = pipe_offset(cta, level, lane, block, 4 * (w % 4));
+  return table[at] | table[at + 1] << 8 | table[at + 2] << 16 | static_cast<uint32_t>(table[at + 3]) << 24;
+}
+//: the check's B (N64 x K32, the card's SS layout: `tc_desc`): K-varying, so a K order other than the step's moves the sums
+__host__ __device__ constexpr uint32_t pipe_check_b(int n, int kb) { return 1 + (kb * 7 + n) % 11; }
+//: a value row's bf16 (channel c of a 64-channel slice, the table's row a multiple of 64 plus c)
+__host__ __device__ constexpr int pipe_value(int c) { return 1 + c % 4; }
+
+//: a K-major, no-swizzle descriptor of LBO (the K halves' distance) and SBO (the 8-row groups')
+__device__ __forceinline__ uint64_t pipe_desc(uint32_t addr, uint32_t lbo, uint32_t sbo) {
+  return (static_cast<uint64_t>(addr >> 4) & 0x3FFF) | (static_cast<uint64_t>(lbo >> 4) << 16) | (static_cast<uint64_t>(sbo >> 4) << 32) |
+         (1ull << 46);
+}
+//: slice k of the shared read block as the copy lands it
+__device__ __forceinline__ uint64_t pipe_a_desc(uint32_t rb, bool wide, int k) {
+  return wide ? pipe_desc(rb + (k / 8) * 32768 + (k % 8) * 4096, 2048, 128) : pipe_desc(rb + k * 4096, 2048, 128);
+}
+
+struct PipeArgs {
+  int pairs, blocks, iters;
+  const uint8_t* coef;
+  const uint8_t* table;
+};
+
+//: THE FRAGMENT beside (per level, 2 in flight, `intra_side`'s), at its columns: warp w's lane quarter w % 4, h = (w - 4) / 4
+template <int FIN, int FOUT>
+__device__ __forceinline__ int pipe_fragment(uint32_t base, int w, int lane, volatile int* flag) {
+  int it = 0;
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  const int h = (w - 4) / 4;
+  const uint32_t quarter = base + ((32u * (w % 4)) << 16);
+  const float lane_scale = frag_scale(lane);
+#pragma unroll 1
+  for (; !*flag; ++it) {
+    uint32_t r1[2][8], r2[2][8];
+#pragma unroll
+    for (int q = 0; q < 2; ++q) {
+      const uint32_t at = quarter + FIN + 32 * h + 16 * q;
+      tm_ld8(at, r1[q]);
+      tm_ld8(at + 8, r2[q]);
+    }
+#pragma unroll
+    for (int q = 0; q < 2; ++q) {
+      uint32_t packed[4];
+      frag_weights<kFragLevel>(r1[q], r2[q], lane_scale, 0.5f, packed);
+      asm volatile("tcgen05.st.sync.aligned.32x32b.x4.b32 [%0], {%1, %2, %3, %4};" ::"r"(quarter + FOUT + 16 * h + 4 * q),
+                   "r"(packed[0]), "r"(packed[1]), "r"(packed[2]), "r"(packed[3]));
+    }
+    tm_wait_st();
+  }
+#endif
+  return it;
+}
+
+template <bool WIDE, bool TS, int NB, int S, bool STAGED, int SIDE>
+__global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant__ CUtensorMap vmap, const __grid_constant__ CUtensorMap rmap,
+                                                          PipeArgs q, uint32_t* dump, unsigned long long* own, unsigned long long* st,
+                                                          uint32_t* err, Span* s) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ uint32_t base_s;
+  __shared__ __align__(8) uint64_t cfull[S], vfull[S], empty[S], vbar[2], rbar[2], done;
+  __shared__ volatile int flag;
+  __shared__ int counts[16];
+  constexpr int rb = pipe_rb(WIDE), stg = pipe_stage(WIDE, NB), coef = pipe_coef(WIDE), steps = pipe_steps(WIDE);
+  constexpr int w0 = pipe_w0(WIDE), acc = pipe_acc(WIDE), fin = pipe_frag_in(WIDE, NB), fout = fin + 64;
+  uint8_t* rbm = dyn;
+  uint8_t* stages = dyn + rb;
+  uint8_t* cb = stages + S * stg;
+  const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
+  //: THE SHARED READ BLOCK, as the copy lands it (the tensor-map route starts from zeros: it lands it itself)
+  for (int i = threadIdx.x; i < rb / 16; i += kThreads) {
+    const int o = i * 16, k = o / 4096, in = o % 4096, half = in / 2048, h = (in % 2048) / 1024, line = (in % 1024) / 16;
+    uint4 v = make_uint4(0, 0, 0, 0);
+    if (SIDE != kRouteMap && (WIDE || half == 0)) {
+      const int level = WIDE ? o / 32768 : 0, block = WIDE ? (o % 32768) / 2048 : k;
+      v = *reinterpret_cast<const uint4*>(q.table + pipe_offset(blockIdx.x, level, 64 * h + line, block, 0));
+    }
+    reinterpret_cast<uint4*>(rbm)[i] = v;
+  }
+  //: THE STAGES: the ones tile after the values (and NARROW's zero halves); RESIDENT's stage 0 whole (coefficients 1, values)
+  for (int sl = 0; sl < S; ++sl) {
+    uint8_t* sg = stages + sl * stg;
+    for (int i = threadIdx.x; i < 512; i += kThreads) reinterpret_cast<uint32_t*>(sg + coef + pipe_val(NB))[i] = 0x3F803F80u;
+    if (!WIDE)
+      for (int i = threadIdx.x; i < 768; i += kThreads) reinterpret_cast<uint32_t*>(sg + 3072)[i] = 0u;
+    if (!STAGED) {
+      for (int i = threadIdx.x; i < (WIDE ? coef : 3072) / 4; i += kThreads) reinterpret_cast<uint32_t*>(sg)[i] = 0x01010101u;
+      for (int i = threadIdx.x; i < pipe_val(NB) / 4; i += kThreads) {
+        const int row = (i * 4) / 128;
+        reinterpret_cast<uint32_t*>(sg + coef)[i] = bf16_pair(static_cast<float>(pipe_value(row)));
+      }
+    }
+  }
+  for (int i = threadIdx.x; i < kPipeCheckB; i += kThreads) {
+    const int g = i / 256, c = (i % 256) / 128, r = (i % 128) / 16, b = i % 16;
+    cb[i] = static_cast<uint8_t>(pipe_check_b(8 * g + r, 16 * c + b));
+  }
+  tc_tiles_done();
+  tm_alloc(&base_s);
+  if (threadIdx.x == 0) {
+    for (int i = 0; i < S; ++i) {
+      bar_init(smem_of(&cfull[i]), 1);
+      bar_init(smem_of(&vfull[i]), 1);
+      bar_init(smem_of(&empty[i]), 1);
+    }
+    for (int i = 0; i < 2; ++i) {
+      bar_init(smem_of(&vbar[i]), 1);
+      bar_init(smem_of(&rbar[i]), 1);
+    }
+    bar_init(smem_of(&done), 1);
+    flag = 0;
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  tm_sync();
+  const uint32_t base = base_s;
+  //: tensor memory: scores and the accumulator 0, the weight set (1 and 2 by lane half), the fragment's scores, the TS read block
+  tm_fill(base, 0, kPipeA, [&](uint32_t l, int c) -> uint32_t {
+    if (c >= w0 && c < w0 + 32) return a_word(kF16, 0, l);
+    if (SIDE == kPipeFrag && c >= fin && c < fout) {
+      const int j = (c - fin) % 8, level = ((c - fin) / 8) % 2;
+      return static_cast<uint32_t>(level ? frag_l2(static_cast<int>(l % 32), j) : frag_l1(static_cast<int>(l % 32), j));
+    }
+    return 0u;
+  });
+  tm_fill(base, kPipeA, 512 - kPipeA, [&](uint32_t l, int c) -> uint32_t {
+    return TS && (SIDE == kPipeNone || SIDE == kPipeFrag) ? pipe_a_word(q.table, blockIdx.x, WIDE, static_cast<int>(l), c - kPipeA) : 0u;
+  });
+  asm volatile("tcgen05.fence::before_thread_sync;");
+  span_begin(s);
+  asm volatile("tcgen05.fence::after_thread_sync;");
+  const uint32_t rba = smem_of(rbm), sga = smem_of(stages);
+  int count = 0, end_word = -1;
+  if (w == 0) {
+    const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
+    unsigned long long mine = 0;
+#pragma unroll 1
+    for (int p = 0; p <= q.pairs && q.pairs > 0; ++p) {
+      if (p < q.pairs) {
+        const int sl = STAGED ? p % S : 0;
+        if (STAGED) dwait(smem_of(&cfull[sl]), (p / S) & 1, err);
+        asm volatile("tcgen05.fence::after_thread_sync;");
+        const unsigned long long c0 = clock64();
+        const uint32_t sg = sga + sl * stg;
+#pragma unroll
+        for (int k = 0; k < steps; ++k) {
+          const uint32_t d = t + 64 * (WIDE ? k / 8 : k), accumulate = WIDE ? (k % 8) != 0 : 0;
+          const uint64_t bd = WIDE ? tc_desc(sg + k * 2048) : pipe_desc(sg + k * 1024, 3072, 128);
+          if constexpr (TS) i8_step<true>(d, t + kPipeA + 8 * k, 0, bd, idesc_u8(128, 64), accumulate, one);
+          else i8_step<false>(d, 0, pipe_a_desc(rba, WIDE, k), bd, idesc_u8(128, 64), accumulate, one);
+        }
+        mine += clock64() - c0;
+      }
+      if (p >= 1) {
+        const int pv = p - 1, sl = STAGED ? pv % S : 0;
+        if (STAGED) dwait(smem_of(&vfull[sl]), (pv / S) & 1, err);
+        asm volatile("tcgen05.fence::after_thread_sync;");
+        const unsigned long long c0 = clock64();
+        const uint64_t bd = pd_sw128(sga + sl * stg + coef);
+#pragma unroll
+        for (int j = 0; j < 4; ++j) dmma_warp(t + acc, t + w0 + 8 * j, bd + 2 * j, idesc_f16(128, NB), 1, one);
+        tc_commit_warp(STAGED ? smem_of(&empty[sl]) : smem_of(&vbar[pv & 1]), one);
+        mine += clock64() - c0;
+        if (!STAGED && pv >= 1) dwait(smem_of(&vbar[(pv - 1) & 1]), ((pv - 1) >> 1) & 1, err);
+      }
+    }
+    if (q.pairs > 0) {
+      tc_commit_warp(smem_of(&done), one);
+      dwait(smem_of(&done), 0, err);
+      end_word = 1;
+    }
+    if (lane == 0) {
+      own[blockIdx.x] = mine;
+      flag = 1;
+    }
+  } else if (w == 1 && STAGED && q.pairs > 0) {
+    if (lane == 0) {
+#pragma unroll 1
+      for (int p = 0; p < q.pairs; ++p) {
+        const int sl = p % S, n = p / S;
+        if (n > 0) dwait(smem_of(&empty[sl]), (n - 1) & 1, err);
+        const uint32_t sg = sga + sl * stg, cbar = smem_of(&cfull[sl]), vb = smem_of(&vfull[sl]);
+        asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(cbar), "r"(pipe_coef_copied(WIDE)) : "memory");
+        if constexpr (WIDE) {
+#pragma unroll
+          for (int l = 0; l < 2; ++l)
+            asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                         ::"r"(sg + l * 16384), "l"(q.coef + copy_offset(blockIdx.x, 2 * p + l, 16384)), "n"(16384), "r"(cbar) : "memory");
+        } else {
+          asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                       ::"r"(sg), "l"(q.coef + copy_offset(blockIdx.x, p, 4096)), "n"(3072), "r"(cbar) : "memory");
+        }
+        asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(vb), "r"(pipe_val(NB)) : "memory");
+#pragma unroll
+        for (int v = 0; v < NB / 64; ++v) {
+          const uint32_t at = copy_offset(blockIdx.x, p + 7919 * v, 64 * 512) / 512;
+          asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                       ::"r"(sg + coef + v * 8192), "l"(&vmap), "r"(32 * (p % 4)), "r"(at), "r"(vb) : "memory");
+        }
+      }
+      end_word = 0;
+    }
+  } else if (SIDE == kPipeFrag && w >= 4 && w < 12) {
+    count = pipe_fragment<fin, fout>(base, w, lane, &flag);
+    end_word = 2 + (w - 4) / 4;
+  } else if (SIDE == kRouteCp && w == 2) {
+    //: TCGEN05.CP: the 16 slices from the shared read block into the TS columns, one commit and its wait a read block
+    const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
+#pragma unroll 1
+    for (; q.blocks ? count < q.blocks : !flag; ++count) {
+#pragma unroll
+      for (int k = 0; k < 16; ++k)
+        asm volatile("{.reg .pred e; setp.ne.b32 e, %2, 0;\n@e tcgen05.cp.cta_group::1.128x256b [%0], %1;}"
+                     ::"r"(t + kPipeA + 8 * k), "l"(pipe_a_desc(rba, true, k)), "r"(one) : "memory");
+      if (lane == 0) stamp_ns(st, 4, s);
+      tc_commit_warp(smem_of(&rbar[0]), one);
+      dwait(smem_of(&rbar[0]), count & 1, err);
+    }
+    end_word = 5;
+  } else if (SIDE == kRouteSt && w >= 4 && w < 8) {
+    //: LD + ST: a thread its token (lane quarter w % 4), four slices a trip, their loads before their stores
+    const int qq = w % 4, tok = 32 * qq + lane;
+    const uint32_t at = base + ((32u * qq) << 16) + kPipeA;
+#pragma unroll 1
+    for (; q.blocks ? count < q.blocks : !flag; ++count) {
+#pragma unroll 1
+      for (int trip = 0; trip < 4; ++trip) {
+        uint4 v[4][2];
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+          const int k = 4 * trip + j;
+#pragma unroll
+          for (int hf = 0; hf < 2; ++hf) {
+            const uint8_t* src = q.table + pipe_offset(blockIdx.x, k / 8, tok, 2 * (k % 8) + hf, 0);
+            asm volatile("ld.global.cg.v4.u32 {%0, %1, %2, %3}, [%4];"
+                         : "=r"(v[j][hf].x), "=r"(v[j][hf].y), "=r"(v[j][hf].z), "=r"(v[j][hf].w) : "l"(src));
+          }
+        }
+#pragma unroll
+        for (int j = 0; j < 4; ++j)
+          asm volatile("tcgen05.st.sync.aligned.32x32b.x8.b32 [%0], {%1, %2, %3, %4, %5, %6, %7, %8};"
+                       ::"r"(at + 8 * (4 * trip + j)), "r"(v[j][0].x), "r"(v[j][0].y), "r"(v[j][0].z), "r"(v[j][0].w),
+                         "r"(v[j][1].x), "r"(v[j][1].y), "r"(v[j][1].z), "r"(v[j][1].w));
+      }
+      tm_wait_st();
+    }
+    end_word = 6 + qq;
+  } else if (SIDE == kRouteMap && w == 2) {
+    //: THE TENSOR MAP: a term's 32 rank-4 copies, 16 a level behind its barrier, two levels in flight, into the read block
+    if (lane == 0) {
+#pragma unroll 1
+      for (; q.blocks ? count < q.blocks : !flag; ++count)
+#pragma unroll 1
+        for (int l = 0; l < 2; ++l) {
+          const uint32_t bar = smem_of(&rbar[l]);
+          if (count > 0) dwait(bar, (count - 1) & 1, err);
+          asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(32768) : "memory");
+#pragma unroll
+          for (int b = 0; b < 16; ++b)
+            asm volatile("cp.async.bulk.tensor.4d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5}], [%6];"
+                         ::"r"(rba + l * 32768 + b * 2048), "l"(&rmap), "r"(0), "r"(0), "r"(b), "r"(pipe_pair(blockIdx.x, l)), "r"(bar)
+                         : "memory");
+          stamp_ns(st, 4, s);
+        }
+      for (int l = 0; l < 2 && count > 0; ++l) dwait(smem_of(&rbar[l]), (count - 1) & 1, err);
+      end_word = 5;
+    }
+  }
+  if (end_word >= 0 && lane == 0) stamp_ns(st, end_word, s);
+  if (lane == 0 && w < 16) counts[w] = count;
+  span_end(s);
+  //: THE ROUTE'S CHECK: a Gram stepped from what it wrote (TS: the read block's columns; the tensor map: the landed read block)
+  //: against the K-varying B, into the check's two tiles
+  if (SIDE >= kRouteCp && w == 0) {
+    const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
+    asm volatile("tcgen05.fence::after_thread_sync;");
+#pragma unroll
+    for (int k = 0; k < 16; ++k) {
+      const uint32_t d = t + kPipeCheck + 64 * (k / 8), accumulate = (k % 8) != 0;
+      if (SIDE == kRouteMap) i8_step<false>(d, 0, pipe_a_desc(rba, true, k), tc_desc(smem_of(cb)), idesc_u8(128, 64), accumulate, one);
+      else i8_step<true>(d, t + kPipeA + 8 * k, 0, tc_desc(smem_of(cb)), idesc_u8(128, 64), accumulate, one);
+    }
+    tc_commit_warp(smem_of(&done), one);
+    dwait(smem_of(&done), q.pairs > 0 ? 1 : 0, err);
+  }
+  __syncthreads();
+  if (threadIdx.x < 16) own[gridDim.x + blockIdx.x * 16 + threadIdx.x] = static_cast<unsigned long long>(counts[threadIdx.x]);
+  tm_sync();
+  tm_dump(base, 0, 512, dump);
+  //: the last stage and the read block as they are after the span (the landed bytes' check)
+  uint32_t* landed = dump + static_cast<size_t>(gridDim.x) * 128 * 512 + static_cast<size_t>(blockIdx.x) * ((rb + stg) / 4);
+  const int last = STAGED && q.pairs > 0 ? (q.pairs - 1) % S : 0;
+  for (int i = threadIdx.x; i < rb / 4; i += kThreads) landed[i] = reinterpret_cast<const uint32_t*>(rbm)[i];
+  for (int i = threadIdx.x; i < stg / 4; i += kThreads) landed[rb / 4 + i] = reinterpret_cast<const uint32_t*>(stages + last * stg)[i];
+  tm_free(base);
+#endif
+}
+
+using PipeKernel = void (*)(const CUtensorMap, const CUtensorMap, PipeArgs, uint32_t*, unsigned long long*, unsigned long long*, uint32_t*,
+                            Span*);
+
+//: the kernels the cases run: p = {wide, ts, nb, stages (0: resident), side}
+inline PipeKernel pipe_of(bool wide, bool ts, int nb, int stages, int side) {
+  if (side == kRouteCp) return intra_pipe<true, true, 72, 2, true, kRouteCp>;
+  if (side == kRouteSt) return intra_pipe<true, true, 72, 2, true, kRouteSt>;
+  if (side == kRouteMap) return intra_pipe<true, false, 72, 2, true, kRouteMap>;
+  if (side == kPipeFrag)
+    return ts ? (stages == 2 ? intra_pipe<true, true, 72, 2, true, kPipeFrag> : intra_pipe<true, true, 72, 3, true, kPipeFrag>)
+              : (stages == 2 ? intra_pipe<true, false, 72, 2, true, kPipeFrag> : intra_pipe<true, false, 72, 3, true, kPipeFrag>);
+  if (!wide) return ts ? intra_pipe<false, true, 72, 2, true, kPipeNone> : intra_pipe<false, false, 72, 2, true, kPipeNone>;
+#define PIPE_FORMS(TS, NB)                                                                                                             \
+  return stages == 0 ? intra_pipe<true, TS, NB, 2, false, kPipeNone>                                                                   \
+       : stages == 2 ? intra_pipe<true, TS, NB, 2, true, kPipeNone>                                                                    \
+                     : intra_pipe<true, TS, NB, 3, true, kPipeNone>;
+  if (ts && nb == 72) { PIPE_FORMS(true, 72) }
+  if (ts) { PIPE_FORMS(true, 136) }
+  if (nb == 72) { PIPE_FORMS(false, 72) }
+  PIPE_FORMS(false, 136)
+#undef PIPE_FORMS
+}
+
+//: THE VALUES' TABLE (the destination's second 16 MiB): rows of 512 bytes, row r's bf16 1 + r % 4 throughout
+__global__ void pipe_values(uint32_t* t, uint32_t words) {
+  for (uint32_t i = blockIdx.x * blockDim.x + threadIdx.x; i < words; i += gridDim.x * blockDim.x) {
+    const uint32_t v = bf16_pair(static_cast<float>(pipe_value(static_cast<int>(i / 128))));
+    t[i] = v;
+  }
+}
+
+//: A PIPELINE OR ROUTE CASE: p = {wide, ts, nb, stages (0: resident), side, route alone (1)}
+inline void intra_pipe_case(Diag& x, const DiagCase& c) {
+  const bool wide = c.p[0] != 0, ts = c.p[1] != 0, alone = c.p[5] != 0;
+  const int nb = static_cast<int>(c.p[2]), stages = static_cast<int>(c.p[3]), side = static_cast<int>(c.p[4]), S = x.d.sms;
+  const bool route = side >= kRouteCp, staged = stages != 0 || route || side == kPipeFrag;
+  const int S_ = stages == 0 ? 2 : stages, rb = pipe_rb(wide), stg = pipe_stage(wide, nb), coef = pipe_coef(wide);
+  PipeArgs q{};
+  q.pairs = alone ? 0 : x.quick ? 4 : 1024;
+  q.blocks = alone ? (x.quick ? 2 : 256) : 0;
+  uint8_t* ones = reinterpret_cast<uint8_t*>(x.d.dst);
+  uint8_t* values = ones + kCopyTable;
+  CK(cudaMemset(ones, 1, kCopyTable));
+  pipe_values<<<S * 4, 256>>>(reinterpret_cast<uint32_t*>(values), kCopyTable / 4);
+  CK(cudaDeviceSynchronize());
+  q.coef = ones;
+  q.table = reinterpret_cast<const uint8_t*>(x.d.src);
+  const CUtensorMap vmap = head_map(values), rmap = read_block_map(x.d.src);
+  PipeKernel k = pipe_of(wide, ts, nb, stages, side);
+  const int dynamic = std::max(kDiagOccupy, rb + S_ * stg + kPipeCheckB + 1024);
+  occupy(k, dynamic - kDiagOccupy);
+  unsigned long long* own = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{14} << 20));
+  Result r;
+  r.c = &c;
+  std::vector<Sample> t = timed(x, S, [&] { k<<<S, kThreads, dynamic>>>(vmap, rmap, q, x.scratch, own, x.stamps, x.err, x.d.spans); },
+                                kDiagRepeats, true);
+  //: the host's table and the sums the Gram steps make of it
+  std::vector<uint8_t> tab(kCopyTable);
+  CK(cudaMemcpy(tab.data(), x.d.src, kCopyTable, cudaMemcpyDeviceToHost));
+  std::vector<uint32_t> d(static_cast<size_t>(S) * 128 * 512);
+  CK(cudaMemcpy(d.data(), x.scratch, d.size() * 4, cudaMemcpyDeviceToHost));
+  const int tiles = pipe_tiles(wide), w0 = pipe_w0(wide), acc = pipe_acc(wide), fin = pipe_frag_in(wide, nb);
+  long long wrong = 0, checked = 0, rwrong = 0, rchecked = 0, fwrong = 0, fchecked = 0;
+  for (int cta = 0; cta < S; ++cta)
+    for (int l = 0; l < 128; ++l) {
+      const uint32_t* row = &d[(static_cast<size_t>(cta) * 128 + l) * 512];
+      if (q.pairs > 0) {
+        //: the score tiles: a level's 256 digits (NARROW a block's 16) of the token's lines, B 1
+        for (int tl = 0; tl < tiles; ++tl) {
+          long long sum = 0;
+          if (wide)
+            for (int b = 0; b < 16; ++b)
+              for (int j = 0; j < 16; ++j) sum += tab[pipe_offset(cta, tl, l, b, j)];
+          else
+            for (int j = 0; j < 16; ++j) sum += tab[pipe_offset(cta, 0, l, tl, j)];
+          for (int col = 0; col < 64; ++col, ++checked) wrong += row[64 * tl + col] != static_cast<uint32_t>(sum);
+        }
+        //: the accumulator: every tile pair's 4 K16 steps of A (1 or 2 by lane half) by the value rows (1 + c % 4; the ones 1)
+        for (int col = 0; col < nb; ++col, ++checked) {
+          const float want = static_cast<float>(q.pairs) * 64.0f * a_value(0, l) * (col < nb - 8 ? pipe_value(col % 64) : 1);
+          wrong += row[acc + col] != host_bits_of(want);
+        }
+        for (int col = 0; col < 32; ++col, ++checked) wrong += row[w0 + col] != a_word(kF16, 0, l);
+      }
+      if (route) {
+        //: the route's check Gram: two tiles of 8 slices against the K-varying B
+        for (int tl = 0; tl < 2; ++tl)
+          for (int col = 0; col < 64; ++col, ++rchecked) {
+            long long sum = 0;
+            for (int kk = 0; kk < 8; ++kk)
+              for (int kb = 0; kb < 32; ++kb)
+                sum += static_cast<long long>(tab[pipe_offset(cta, tl, l, 2 * kk + kb / 16, kb % 16)]) * pipe_check_b(col, kb);
+            rwrong += row[kPipeCheck + 64 * tl + col] != static_cast<uint32_t>(sum);
+          }
+      }
+      if (side == kPipeFrag)
+        for (int col = fin + 64; col < fin + 96; ++col, ++fchecked) {
+          //: a warp's weights at 16 h + 4 f, f < 2 (the rest of its 16 columns never written: 0)
+          const int qq = ((col - fin - 64) % 16) / 4, j = (col - fin - 64) % 4;
+          if (qq >= 2) {
+            fwrong += row[col] != 0u;
+            continue;
+          }
+          const auto weight = [&](int i) {
+            return static_cast<float>(frag_l1(l % 32, i) * frag_l2(l % 32, i)) * frag_scale(l % 32) * 0.5f;
+          };
+          fwrong += row[col] != (bf16_of(weight(2 * j + 1)) << 16 | bf16_of(weight(2 * j)));
+        }
+    }
+  if (q.pairs > 0) r.check(counted(wrong, checked, "words of the score tiles (a level's digits by B 1), the accumulator and the weights"));
+  if (route) r.check(counted(rwrong, rchecked, "words of the Gram stepped from what the route wrote, against the host's sums by a K-varying B"));
+  if (side == kPipeFrag) r.check(counted(fwrong, fchecked, "the fragment's stored bf16 weights"));
+  //: THE LANDED BYTES: the read block (a route's or the one written before the span) and the last stage's copies
+  {
+    const size_t per = static_cast<size_t>(rb + stg) / 4;
+    std::vector<uint32_t> landed(static_cast<size_t>(S) * per);
+    CK(cudaMemcpy(landed.data(), x.scratch + static_cast<size_t>(S) * 128 * 512, landed.size() * 4, cudaMemcpyDeviceToHost));
+    long long bad = 0, seen = 0;
+    for (int cta = 0; cta < S; ++cta) {
+      const uint8_t* got = reinterpret_cast<const uint8_t*>(&landed[cta * per]);
+      for (int o = 0; o < rb; ++o, ++seen) {
+        const int kk = o / 4096, in = o % 4096, half = in / 2048, h = (in % 2048) / 1024, line = (in % 1024) / 16, j = o % 16;
+        uint8_t want = 0;
+        if (wide) want = tab[pipe_offset(cta, o / 32768, 64 * h + line, (o % 32768) / 2048, j)];
+        else if (half == 0) want = tab[pipe_offset(cta, 0, 64 * h + line, kk, j)];
+        bad += got[o] != want;
+      }
+      if (staged && q.pairs > 0) {
+        for (int o = 0; o < pipe_coef_copied(wide); ++o, ++seen) bad += got[rb + o] != 1;
+        for (int o = 0; o < pipe_val(nb); o += 2, ++seen) {
+          const int rrow = (o % 8192) / 128;
+          const uint16_t v = static_cast<uint16_t>(got[rb + coef + o] | got[rb + coef + o + 1] << 8);
+          bad += v != static_cast<uint16_t>(bf16_of(static_cast<float>(pipe_value(rrow))));
+        }
+      }
+    }
+    r.check(counted(bad, seen, "landed bytes of the read block and of the last stage's copies"));
+  }
+  r.check(waits_check(x, S));
+  std::vector<unsigned long long> o(static_cast<size_t>(S) * 17);
+  CK(cudaMemcpy(o.data(), own, o.size() * 8, cudaMemcpyDeviceToHost));
+  const double ghz = card_ghz(x);
+  if (q.pairs > 0) {
+    double issuer = 0;
+    for (int cta = 0; cta < S; ++cta) issuer += static_cast<double>(o[cta]) / S;
+    r.add("cycles_per_tile_pair", "cycles a tile pair an SM (the span over the tile pairs, the card's clock)", span_cycles(x, t, q.pairs));
+    r.member("issuer_cycles_per_tile_pair",
+             "{\"mean\": " + json_number(issuer / q.pairs) + ", \"unit\": \"the issuer's counter cycles issuing a tile pair's steps (last launch)\"}");
+    if (staged) {
+      r.add("copy_cycles_per_tile_pair", "the copy lane's cycles a tile pair (its last copy issued over the tile pairs)",
+            cycles(x, t, q.pairs, [](const Sample& a) { return a.stamps[0]; }));
+      std::vector<double> copied;
+      for (const Sample& a : t) copied.push_back(static_cast<double>(q.pairs) * (pipe_coef_copied(wide) + pipe_val(nb)) / (a.ns * ghz));
+      r.add("copied_bytes_per_cycle", "the copies' bytes a cycle an SM", copied);
+    }
+    const double read = static_cast<double>(pipe_steps(wide)) * ((ts ? 0 : 4096) + 2048) + 4.0 * nb * 32;
+    std::vector<double> operands;
+    for (const Sample& a : t) operands.push_back(static_cast<double>(q.pairs) * read / (a.ns * ghz));
+    r.add("operand_bytes_per_cycle", "the steps' shared-memory operand bytes a cycle an SM (A where SS, B, the values)", operands);
+  }
+  if (side == kPipeFrag) {
+    double iters = 0;
+    for (int cta = 0; cta < S; ++cta)
+      for (int w = 4; w < 12; ++w) iters += static_cast<double>(o[S + cta * 16 + w]) / (S * 8);
+    r.add("fragment_cycles", "a fragment warp's cycles a fragment (its end over its fragments, 2 a trip; last launch's count)",
+          cycles(x, t, std::max(1.0, 2 * iters), [](const Sample& a) { return std::max(a.stamps[2], a.stamps[3]); }));
+  }
+  if (route) {
+    const int role = side == kRouteSt ? 4 : 2;
+    double blocks = 0;
+    for (int cta = 0; cta < S; ++cta) blocks += static_cast<double>(o[S + cta * 16 + role]) / S;
+    const int word = side == kRouteSt ? 6 : 5;
+    r.add("cycles_per_read_block", "the route's cycles a read block (its end over its read blocks: 16 K32 slices, 64 KiB)",
+          cycles(x, t, std::max(1.0, blocks), [&](const Sample& a) { return a.stamps[word]; }));
+    std::vector<double> bpc;
+    for (const Sample& a : t) bpc.push_back(blocks * 65536 / (a.stamps[word] * ghz));
+    r.add("bytes_per_cycle", "the route's bytes a cycle an SM (64 KiB a read block)", bpc);
+    if (side != kRouteSt)
+      r.add("issue_cycles_per_instruction", "the issuing lane's cycles an instruction (its last issue over its instructions)",
+            cycles(x, t, std::max(1.0, blocks * (side == kRouteCp ? 16 : 32)), [](const Sample& a) { return a.stamps[4]; }));
+    r.member("read_blocks", json_number(blocks));
+    if (side == kRouteSt) r.member("warp_instructions_a_read_block", "\"4 warps x (32 ld.global.cg.v4 + 16 tcgen05.st.32x32b.x8 + 1 wait::st), the addressing beside (the listing's)\"");
+  }
+  r.member("tile_pairs", std::to_string(q.pairs));
+  write_result(x, r);
+}
+
+}  // namespace probes

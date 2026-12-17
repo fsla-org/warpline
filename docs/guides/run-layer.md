@@ -99,7 +99,9 @@ learned it at run time (the static manifest's form, the demangled name), the pla
 - `--profile SPEC` (the checker's): the task runs under Nsight Compute, `ncu --profile-from-start off --export DIR/profile`,
   with the sections and metrics of SPEC: a comma list, repeated to add; an item with `__` is a metric (Nsight Compute's names
   are `unit__counter...`), `clock-control=base|none` the profiler's `--clock-control` (`none` where the task's runner holds
-  the clocks: a host that lets no process set them refuses the profiler's own lock), any other a section identifier.
+  the clocks: a host that lets no process set them refuses the profiler's own lock), `cache-control=all|none` the profiler's
+  `--cache-control` (`none` where the kernel is measured on a working set the task warmed: the default flushes every cache
+  before each replay pass), any other a section identifier.
   After it the report's pages are exported with the flags the
   readers read, declared once in `warpline/checker/ncu.py` (`PAGES`): `DIR/details.csv`, and, where the section
   `SourceCounters` was collected (the source page's columns are its metrics), `DIR/source.<I>.csv` for each result I

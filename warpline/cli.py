@@ -694,7 +694,8 @@ def register(sub) -> None:
     rn.add_argument("--profile", metavar="SPEC", action="append",
                     help="run the task under Nsight Compute, limited to its marked regions (the checker's): a comma list of "
                          "section identifiers and metrics (an item with `__` is a metric) and at most one "
-                         "`clock-control=base|none` (the profiler's --clock-control); repeat to add")
+                         "`clock-control=base|none` (the profiler's --clock-control) and one `cache-control=all|none` (its "
+                         "--cache-control); repeat to add")
     rn.add_argument("--place", metavar="NAME",
                     help="the kernel the run is of (its demangled name), as `run-manifest --place` takes it; default: what "
                          "ran, the profile's one kernel or the `kernel` the run's conditions name (WARPLINE_CONDITIONS)")

@@ -20,9 +20,25 @@
 // under the L2 across 148 SMs; `l1`, one 16 KiB set a warp, reused; the shared-memory carveout the diagnostics' fixed one);
 // then the 4-byte `cp.async.ca`, the 4-byte LDG (a word a lane, summed) and `red.global.add.v2.f32` at both spreads, a
 // same-address read (every lane one element) and colliding reductions (every CTA's warp one window) as controls.
+// THE COPY ENGINE'S GATHER (`gather4.16`): the same 16-byte elements the 16-byte cells fetch, in the same order, landed in shared
+// memory by `cp.async.bulk.tensor.2d ... tile::gather4` (bulkrows.cuh's tensor map: the table as rows of 16 bytes, an element a
+// row), eight four-row gathers an access from the traffic warp's first lane, a trip's 4 KiB on one mbarrier (expect_tx), the
+// trip before waited after a trip issues (two in flight, each landing 64 bytes a 128-byte slot: 8 KiB a trip, T 4 alone fits).
+// REMOTE (`.remote`): the 16-byte copies from OTHER SMs alone: every fourth CTA (blockIdx % 4 == 0) runs the observers and no
+// traffic warp, the other CTAs the traffic warps and no observer, at T warps an SM as the local cells, until the last observer
+// CTA has counted itself into a global word (each traffic trip reads it); the L2 shared, nothing on the observer's SM.
+// PACED (`.paced`): the traffic warps' trips spaced by a PACE, `pace` cycles from a trip's start to the next's (the SM's clock,
+// a `nanosleep` and the clock read between), so cells whose unpaced rates differ (adjacent against scattered) run at the same
+// warp instructions a cycle: the pace is the case's (`pace_cycles`), each warp's smallest trip spacing is held to it exactly
+// (no trip started early) and its mean spacing is a series (the pace kept: the paced cells' rates match only where every cell
+// kept it); the paced arithmetic stream is the pacing's own control.
+// THE CHECKS: every observer lane's result and its gap chain against the host's warp (an idle control's checks: its observers'
+// own), every traffic lane against its loads of ones, its landed word or its FFMA chains (a case without traffic compares none:
+// no check that compares nothing).
 #pragma once
 #include <string>
 
+#include "bulkrows.cuh"
 #include "diagnose.cuh"
 
 namespace probes {
@@ -31,9 +47,22 @@ enum ObsKind : int { kObsBfly = 0, kObsLds = 1, kObsIdx0 = 2, kObsIdx8 = 3, kObs
 constexpr const char* kObsNames[] = {"shfl.bfly", "lds.chase", "shfl.idx_pair.gap0", "shfl.idx_pair.gap8", "shfl.idx_pair.gap24",
                                      "s2r.tid"};
 //: THE TRAFFIC: an op (its SASS held by the build: the policy each emits) of a fixed width a lane, 8 independent a trip a warp
-enum TrafficKind : int { kIdle = 0, kArith = 1, kCopyCg16 = 2, kCopyCa16 = 3, kCopyCa4 = 4, kLdg4 = 5, kRedg = 6 };
-constexpr const char* kTrafficNames[] = {"idle", "arith", "cp.async.cg.16", "cp.async.ca.16", "cp.async.ca.4", "ldg.4", "redg.f32x2"};
-__host__ __device__ constexpr int traffic_bytes(int op) { return op == kCopyCg16 || op == kCopyCa16 ? 16 : op == kRedg ? 8 : 4; }
+enum TrafficKind : int { kIdle = 0, kArith = 1, kCopyCg16 = 2, kCopyCa16 = 3, kCopyCa4 = 4, kLdg4 = 5, kRedg = 6, kGather4 = 7 };
+constexpr const char* kTrafficNames[] = {"idle", "arith", "cp.async.cg.16", "cp.async.ca.16", "cp.async.ca.4", "ldg.4", "redg.f32x2",
+                                         "gather4.16"};
+__host__ __device__ constexpr int traffic_bytes(int op) {
+  return op == kCopyCg16 || op == kCopyCa16 || op == kGather4 ? 16 : op == kRedg ? 8 : 4;
+}
+//: THE TRAFFIC'S PLACE AND PACE (a kernel's MODE, a template argument: the unpaced local cells' traffic compiles as it did):
+//: PACED its trips spaced by the case's pace; REMOTE the traffic on other SMs than the observers'
+constexpr int kObsPaced = 1, kObsRemote = 2;
+//: a remote case's observer CTAs: every kObsEvery-th (blockIdx % kObsEvery == 0), the rest the traffic's
+constexpr int kObsEvery = 4;
+__host__ __device__ constexpr bool obs_observes(int mode, unsigned cta) { return !(mode & kObsRemote) || cta % kObsEvery == 0; }
+__host__ __device__ constexpr bool obs_carries(int mode, unsigned cta) { return !(mode & kObsRemote) || cta % kObsEvery != 0; }
+//: the gather's barriers (two a traffic warp, a trip's each) and its traffic warps at most: two trips of 8 KiB a warp fit the
+//: slots' 96 KiB for 6
+constexpr int kObsGatherWarps = 4;
 //: THE ADDRESS SET: a SET of 32 x 32 elements of the op's width; at a warp's k-th access lane l reads element t sa + l sb of set
 //: (k / 32) % sets, t = k % 32: ADJACENT (sa 32, sb 1: lanes on consecutive elements) or SCATTERED (sa 1, sb 32: lanes 32
 //: elements apart, at least 128 bytes), the same set walked in both orders, the strides runtime values so the SASS is one; SAME
@@ -71,6 +100,18 @@ __device__ __forceinline__ void obs_step(uint32_t& x, uint32_t& z) {
   }
 }
 
+//: the host's gap chain of OBS: each lane's z after `steps` steps from its thread index (G IMAD z = z z + 1 a step; none for
+//: the forms without a gap: z the thread's index)
+inline std::vector<uint32_t> obs_host_gap(int obs, long long steps, int warp) {
+  std::vector<uint32_t> z(32);
+  for (int l = 0; l < 32; ++l) {
+    uint32_t v = static_cast<uint32_t>(32 * warp + l);
+    for (long long t = 0; t < steps * obs_gap(obs); ++t) v = v * v + 1;
+    z[l] = v;
+  }
+  return z;
+}
+
 //: the host's warp of OBS: each lane's x after `steps` steps from x0 (the LDS's chase: its slot after `steps` hops)
 inline std::vector<uint32_t> obs_host(int obs, long long steps, const std::vector<uint32_t>& x0, int warp) {
   std::vector<uint32_t> x = x0;
@@ -91,28 +132,39 @@ inline std::vector<uint32_t> obs_host(int obs, long long steps, const std::vecto
 }
 
 //: THE KERNEL: observers OBS on warps 0-3, TRAFFIC on warps 4 to 3 + `traffic` (each its window of `sets` sets in `table`, a
-//: CTA's own or, `collide`, every CTA's warp the same), the flag raised by the last observer; out: an observer lane's x and its
-//: gap chain's z, a traffic lane's sum and its warp's trips. Stamps (ns): 0-3 an observer's start, 4-7 its end, 8 the traffic's
-//: first start, 9 its last end
-template <int OBS, int TRAFFIC>
-__global__ void __launch_bounds__(kThreads, 1) obs_kernel(int trips, int traffic, int sa, int sb, int sets, int collide,
-                                                          uint8_t* table, uint32_t* out, unsigned long long* st, Span* s) {
+//: CTA's own or, `collide`, every CTA's warp the same), MODE its place and pace (kObsPaced: a trip every `pace` cycles at the
+//: most; kObsRemote: the observers on every kObsEvery-th CTA alone, the traffic on the others, ended by the global count `done`
+//: reaching `observers`, the launch's target: every observer CTA of every launch so far), the flag raised by the last observer; out: an observer lane's x and its gap chain's z, a traffic
+//: lane's sum and its warp's trips; `paced`: a paced warp's smallest trip spacing and its spacings' sum. Stamps (ns): 0-3 an
+//: observer's start, 4-7 its end, 8 the traffic's first start, 9 its last end. GATHER4's map: the table as rows of 16 bytes
+template <int OBS, int TRAFFIC, int MODE>
+__global__ void __launch_bounds__(kThreads, 1) obs_kernel(const __grid_constant__ CUtensorMap map, int trips, int traffic, int sa,
+                                                          int sb, int sets, int collide, long long pace, int observers,
+                                                          uint8_t* table, uint32_t* out, unsigned long long* paced, int* done,
+                                                          unsigned long long* st, Span* s) {
   __shared__ uint32_t chase[kObsSteps * 32];
-  __shared__ __align__(16) uint32_t slots[12][2][kObsBatch][32][4];
+  __shared__ __align__(128) uint32_t slots[12][2][kObsBatch][32][4];
+  __shared__ __align__(8) uint64_t gbars[kObsGatherWarps][2];
   __shared__ int ended;
   __shared__ volatile int flag;
   const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
+  const bool observes = obs_observes(MODE, blockIdx.x), carries = obs_carries(MODE, blockIdx.x);
   for (int i = threadIdx.x; i < kObsSteps * 32; i += kThreads)
     chase[i] = static_cast<uint32_t>(__cvta_generic_to_shared(chase)) + 4u * ((i / 32 + 1) % kObsSteps * 32 + i % 32);
   if (threadIdx.x == 0) {
     ended = 0;
     flag = 0;
+    if constexpr (TRAFFIC == kGather4) {
+      for (int i = 0; i < kObsGatherWarps; ++i)
+        for (int j = 0; j < 2; ++j) bar_init(smem_of(&gbars[i][j]), 1);
+      asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+    }
   }
   __syncthreads();
   span_begin(s);
   //: the observers' branch by a vote, so the assembler knows it uniform (a shuffle under a branch it cannot prove uniform is
   //: compiled twice, a converged form and a fallback)
-  if (__all_sync(0xffffffffu, w < 4)) {
+  if (__all_sync(0xffffffffu, w < 4 && observes)) {
     uint32_t x = OBS == kObsLds ? static_cast<uint32_t>(__cvta_generic_to_shared(chase)) + 4u * lane : word_of(threadIdx.x);
     uint32_t z = threadIdx.x;
     if (lane == 0) stamp_ns(st, w, s);
@@ -126,51 +178,108 @@ __global__ void __launch_bounds__(kThreads, 1) obs_kernel(int trips, int traffic
     out[(blockIdx.x * kThreads + threadIdx.x) * 2] = OBS == kObsLds ? x - base : x;
     out[(blockIdx.x * kThreads + threadIdx.x) * 2 + 1] = z;
     __syncwarp();
-    if (lane == 0 && atomicAdd(&ended, 1) == 3) flag = 1;
-  } else if (w < 4 + traffic && TRAFFIC != kIdle) {
+    if (lane == 0 && atomicAdd(&ended, 1) == 3) {
+      flag = 1;
+      if constexpr ((MODE & kObsRemote) != 0) {
+        __threadfence();
+        atomicAdd(done, 1);
+      }
+    }
+  } else if (w >= 4 && w < 4 + traffic && TRAFFIC != kIdle && carries) {
     const int tw = w - 4;
     constexpr int width = traffic_bytes(TRAFFIC), set_bytes = kObsElements * width;
     if (lane == 0 && tw == 0) stamp_ns(st, 8, s);
     //: the warp's window, its offset 32-bit (at most 148 x 12 x 512 KiB) and its sets a mask
-    uint8_t* mine = table + ((collide ? 0u : blockIdx.x) * 12u + static_cast<uint32_t>(tw)) * static_cast<uint32_t>(sets) * set_bytes;
+    const uint32_t window = ((collide ? 0u : blockIdx.x) * 12u + static_cast<uint32_t>(tw)) * static_cast<uint32_t>(sets);
+    uint8_t* mine = table + window * set_bytes;
     const uint32_t set_mask = static_cast<uint32_t>(sets) - 1;
     uint32_t sum = 0, n = 0;
     float f[kObsBatch];
 #pragma unroll
     for (int j = 0; j < kObsBatch; ++j) f[j] = static_cast<float>(lane + j);
+    long long last = 0, least = 0x7fffffffffffffffll, spaced = 0;
+    //: the gather's two stages: trip n's 8 KiB of slots and barrier the stage n & 1 (64 bytes landed a 128-byte slot)
+    const uint32_t gather_base = smem_of(&slots[0][0][0][0][0]) + static_cast<uint32_t>(tw) * 2 * 8192;
 #pragma unroll 1
-    while (!flag) {
-#pragma unroll
-      for (int j = 0; j < kObsBatch; ++j) {
-        const uint32_t k = n * kObsBatch + j, t = k % 32, set = (k / 32) & set_mask;
-        uint8_t* at = mine + set * set_bytes + (t * sa + lane * sb) * width;
-        if constexpr (TRAFFIC == kArith) {
-          asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(f[j]));
-        } else if constexpr (TRAFFIC == kLdg4) {
-          uint32_t v;
-          asm volatile("ld.global.u32 %0, [%1];" : "=r"(v) : "l"(at) : "memory");
-          sum += v;
-        } else if constexpr (TRAFFIC == kCopyCg16) {
-          asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
-                       "l"(at) : "memory");
-        } else if constexpr (TRAFFIC == kCopyCa16) {
-          asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
-                       "l"(at) : "memory");
-        } else if constexpr (TRAFFIC == kCopyCa4) {
-          asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
-                       "l"(at) : "memory");
-        } else if constexpr (TRAFFIC == kRedg) {
-          asm volatile("red.global.add.v2.f32 [%0], {%1, %2};" ::"l"(at), "f"(1.0f), "f"(1.0f) : "memory");
+    while ((MODE & kObsRemote) ? *reinterpret_cast<volatile int*>(done) < observers : !flag) {
+      if constexpr ((MODE & kObsPaced) != 0) {
+        //: THE PACE: this trip starts `pace` cycles after the last at the earliest, the warp asleep for most of the wait
+        long long now = clock64();
+        if (n > 0)
+          while (now < last + pace) {
+            const long long left = last + pace - now;
+            if (left > 64) __nanosleep(static_cast<unsigned>(left / 2));
+            now = clock64();
+          }
+        if (n > 0) {
+          least = now - last < least ? now - last : least;
+          spaced += now - last;
         }
+        last = now;
       }
-      if constexpr (TRAFFIC == kCopyCg16 || TRAFFIC == kCopyCa16 || TRAFFIC == kCopyCa4) {
-        asm volatile("cp.async.commit_group;\n\tcp.async.wait_group 1;" ::: "memory");
+      if constexpr (TRAFFIC == kGather4) {
+        const uint32_t stage = gather_base + (n & 1) * 8192, bar = smem_of(&gbars[tw][n & 1]);
+        if (lane == 0) {
+          asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(kObsBatch * 32 * 16) : "memory");
+#pragma unroll
+          for (int j = 0; j < kObsBatch; ++j) {
+            const uint32_t k = n * kObsBatch + j, t = k % 32, row0 = (window + ((k / 32) & set_mask)) * kObsElements + t * sa;
+#pragma unroll
+            for (int g = 0; g < 8; ++g) {
+              const uint32_t l = 4 * g;
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+              asm volatile(
+                  "cp.async.bulk.tensor.2d.shared::cta.global.tile::gather4.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3, %4, %5, %6}], [%7];"
+                  ::"r"(stage + (j * 8 + g) * 128), "l"(&map), "r"(0), "r"(row0 + l * sb), "r"(row0 + (l + 1) * sb),
+                    "r"(row0 + (l + 2) * sb), "r"(row0 + (l + 3) * sb), "r"(bar) : "memory");
+#endif
+            }
+          }
+        }
+        //: the trip before this one (its stage the next trip's): its n-th use of its barrier, parity n & 1
+        if (n >= 1) bounded_wait(smem_of(&gbars[tw][(n - 1) & 1]), ((n - 1) >> 1) & 1);
+        __syncwarp();
+      } else {
+#pragma unroll
+        for (int j = 0; j < kObsBatch; ++j) {
+          const uint32_t k = n * kObsBatch + j, t = k % 32, set = (k / 32) & set_mask;
+          uint8_t* at = mine + set * set_bytes + (t * sa + lane * sb) * width;
+          if constexpr (TRAFFIC == kArith) {
+            asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(f[j]));
+          } else if constexpr (TRAFFIC == kLdg4) {
+            uint32_t v;
+            asm volatile("ld.global.u32 %0, [%1];" : "=r"(v) : "l"(at) : "memory");
+            sum += v;
+          } else if constexpr (TRAFFIC == kCopyCg16) {
+            asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
+                         "l"(at) : "memory");
+          } else if constexpr (TRAFFIC == kCopyCa16) {
+            asm volatile("cp.async.ca.shared.global [%0], [%1], 16;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
+                         "l"(at) : "memory");
+          } else if constexpr (TRAFFIC == kCopyCa4) {
+            asm volatile("cp.async.ca.shared.global [%0], [%1], 4;" ::"r"(static_cast<uint32_t>(__cvta_generic_to_shared(&slots[tw][n & 1][j][lane][0]))),
+                         "l"(at) : "memory");
+          } else if constexpr (TRAFFIC == kRedg) {
+            asm volatile("red.global.add.v2.f32 [%0], {%1, %2};" ::"l"(at), "f"(1.0f), "f"(1.0f) : "memory");
+          }
+        }
+        if constexpr (TRAFFIC == kCopyCg16 || TRAFFIC == kCopyCa16 || TRAFFIC == kCopyCa4) {
+          asm volatile("cp.async.commit_group;\n\tcp.async.wait_group 1;" ::: "memory");
+        }
       }
       ++n;
     }
     if constexpr (TRAFFIC == kCopyCg16 || TRAFFIC == kCopyCa16 || TRAFFIC == kCopyCa4) {
       asm volatile("cp.async.wait_group 0;" ::: "memory");
       sum = slots[tw][(n - 1) & 1][kObsBatch - 1][lane][0];
+    }
+    if constexpr (TRAFFIC == kGather4) {
+      //: the last trip landed (its barrier waited), then each lane's 16-byte element of its last access: slot (7, l / 4), its
+      //: (l % 4)-th 16 bytes
+      if (n >= 1) bounded_wait(smem_of(&gbars[tw][(n - 1) & 1]), ((n - 1) >> 1) & 1);
+      __syncwarp();
+      const uint32_t* stage = &slots[0][0][0][0][0] + (static_cast<uint32_t>(tw) * 2 + ((n - 1) & 1)) * 2048;
+      sum = stage[((kObsBatch - 1) * 8 + lane / 4) * 32 + (lane % 4) * 4];
     }
     if constexpr (TRAFFIC == kArith) {
 #pragma unroll
@@ -179,89 +288,142 @@ __global__ void __launch_bounds__(kThreads, 1) obs_kernel(int trips, int traffic
     if (lane == 0) stamp_ns(st, 9, s);
     out[(blockIdx.x * kThreads + threadIdx.x) * 2] = sum;
     out[(blockIdx.x * kThreads + threadIdx.x) * 2 + 1] = n;
+    if constexpr ((MODE & kObsPaced) != 0)
+      if (lane == 0) {
+        paced[(blockIdx.x * 12 + tw) * 2] = static_cast<unsigned long long>(least);
+        paced[(blockIdx.x * 12 + tw) * 2 + 1] = static_cast<unsigned long long>(spaced);
+      }
   }
   span_end(s);
 }
 
-using ObsKernel = void (*)(int, int, int, int, int, int, uint8_t*, uint32_t*, unsigned long long*, Span*);
+using ObsKernel = void (*)(const CUtensorMap, int, int, int, int, int, int, long long, int, uint8_t*, uint32_t*,
+                           unsigned long long*, int*, unsigned long long*, Span*);
 
+//: the kernels the cases run: every observer under the local unpaced traffic (and the gather at T 4); the BFLY and LDS
+//: observers under the paced traffic (the arithmetic control, the 16-byte copies, the gather) and the remote copies, paced or not
 template <int OBS>
-ObsKernel obs_of(int traffic) {
-  switch (traffic) {
-    case kIdle: return obs_kernel<OBS, kIdle>;
-    case kArith: return obs_kernel<OBS, kArith>;
-    case kCopyCg16: return obs_kernel<OBS, kCopyCg16>;
-    case kCopyCa16: return obs_kernel<OBS, kCopyCa16>;
-    case kCopyCa4: return obs_kernel<OBS, kCopyCa4>;
-    case kLdg4: return obs_kernel<OBS, kLdg4>;
-    default: return obs_kernel<OBS, kRedg>;
+ObsKernel obs_of(int traffic, int mode) {
+  if (mode == 0) switch (traffic) {
+      case kIdle: return obs_kernel<OBS, kIdle, 0>;
+      case kArith: return obs_kernel<OBS, kArith, 0>;
+      case kCopyCg16: return obs_kernel<OBS, kCopyCg16, 0>;
+      case kCopyCa16: return obs_kernel<OBS, kCopyCa16, 0>;
+      case kCopyCa4: return obs_kernel<OBS, kCopyCa4, 0>;
+      case kLdg4: return obs_kernel<OBS, kLdg4, 0>;
+      case kRedg: return obs_kernel<OBS, kRedg, 0>;
+      default: return obs_kernel<OBS, kGather4, 0>;
+    }
+  if constexpr (OBS == kObsBfly || OBS == kObsLds) {
+    if (mode == kObsPaced) switch (traffic) {
+        case kArith: return obs_kernel<OBS, kArith, kObsPaced>;
+        case kCopyCg16: return obs_kernel<OBS, kCopyCg16, kObsPaced>;
+        case kCopyCa16: return obs_kernel<OBS, kCopyCa16, kObsPaced>;
+        case kGather4: return obs_kernel<OBS, kGather4, kObsPaced>;
+        default: break;
+      }
+    if (mode == kObsRemote) return traffic == kCopyCg16 ? obs_kernel<OBS, kCopyCg16, kObsRemote> : obs_kernel<OBS, kCopyCa16, kObsRemote>;
+    if (mode == (kObsRemote | kObsPaced))
+      return traffic == kCopyCg16 ? obs_kernel<OBS, kCopyCg16, kObsRemote | kObsPaced> : obs_kernel<OBS, kCopyCa16, kObsRemote | kObsPaced>;
   }
+  std::fprintf(stderr, "observer: no kernel of observer %d, traffic %d, mode %d\n", OBS, traffic, mode);
+  std::exit(2);
 }
 
-inline ObsKernel obs_kernel_of(int obs, int traffic) {
+inline ObsKernel obs_kernel_of(int obs, int traffic, int mode) {
   switch (obs) {
-    case kObsBfly: return obs_of<kObsBfly>(traffic);
-    case kObsLds: return obs_of<kObsLds>(traffic);
-    case kObsIdx0: return obs_of<kObsIdx0>(traffic);
-    case kObsIdx8: return obs_of<kObsIdx8>(traffic);
-    default: return obs_of<kObsIdx24>(traffic);
+    case kObsBfly: return obs_of<kObsBfly>(traffic, mode);
+    case kObsLds: return obs_of<kObsLds>(traffic, mode);
+    case kObsIdx0: return obs_of<kObsIdx0>(traffic, mode);
+    case kObsIdx8: return obs_of<kObsIdx8>(traffic, mode);
+    default: return obs_of<kObsIdx24>(traffic, mode);
   }
 }
 
-//: AN OBSERVER CASE: p = {observer, traffic, traffic warps, spread, the L1 working set (1) or the L2's (0), collide}. The table
-//: (the destination's first 64 MiB) holds bytes 1, the reductions' windows zeroed
+//: THE PACE of a paced case: each traffic warp's cycles from a trip's start to the next, so the SM's traffic is `rate` warp
+//: instructions a cycle (8 a trip, T warps): 8 T / rate
+inline long long obs_pace(int T, double rate) { return static_cast<long long>(8.0 * T / rate + 0.5); }
+
+//: AN OBSERVER CASE: p = {observer, traffic, traffic warps, spread, the L1 working set (1) or the L2's (0), collide, mode, the
+//: paced rate in millionths of a warp instruction a cycle an SM (0: unpaced)}. The table (the destination's first 64 MiB) holds
+//: bytes 1, the reductions' windows zeroed
 inline void obs_case(Diag& x, const DiagCase& c) {
   const int obs = static_cast<int>(c.p[0]), traffic = static_cast<int>(c.p[1]), T = static_cast<int>(c.p[2]),
-            spread = static_cast<int>(c.p[3]), collide = static_cast<int>(c.p[5]);
+            spread = static_cast<int>(c.p[3]), collide = static_cast<int>(c.p[5]), mode = static_cast<int>(c.p[6]);
   const bool l1 = c.p[4] != 0;
   const int S = x.d.sms, trips = x.quick ? 8 : 2048, sets = obs_sets(traffic, T, l1);
   const int sa = spread == kAdjacent ? 32 : spread == kScattered ? 1 : 0, sb = spread == kAdjacent ? 1 : spread == kScattered ? 32 : 0;
+  const long long pace = (mode & kObsPaced) ? obs_pace(T, static_cast<double>(c.p[7]) * 1e-6) : 0;
+  int observers = 0, carriers = 0;
+  for (int cta = 0; cta < S; ++cta) {
+    observers += obs_observes(mode, cta);
+    carriers += obs_carries(mode, cta);
+  }
   Result r;
   r.c = &c;
-  ObsKernel k = obs_kernel_of(obs, traffic);
+  ObsKernel k = obs_kernel_of(obs, traffic, mode);
   occupy(k);
   const size_t table_bytes = static_cast<size_t>(S) * 12 * sets * kObsElements * traffic_bytes(traffic);
   uint8_t* table = reinterpret_cast<uint8_t*>(x.d.dst);
   CK(cudaMemset(table, traffic == kRedg ? 0 : 1, table_bytes));
+  //: the gather's map: the table as rows of 16 bytes (an element a row); every other traffic's unread
+  const CUtensorMap map = bulk_map(table, 16, static_cast<uint32_t>(table_bytes / 16));
   uint32_t* out = x.scratch;
+  unsigned long long* paced = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{1} << 22));
+  int* done = reinterpret_cast<int*>(x.scratch + (size_t{1} << 23));
+  //: the remote traffic's end: the observer CTAs' count, never reset (no launch but the case's inside a profiled region), each
+  //: launch's target its own multiple of the observer CTAs
+  CK(cudaMemset(done, 0, 4));
+  int launches = 0;
   std::vector<Sample> t = timed(x, S, [&] {
-    k<<<S, kThreads, kDiagOccupy>>>(trips, T, sa, sb, sets, collide, table, out, x.stamps, x.d.spans);
+    ++launches;
+    k<<<S, kThreads, kDiagOccupy>>>(map, trips, T, sa, sb, sets, collide, pace, observers * launches, table, out, paced, done,
+                                    x.stamps, x.d.spans);
   }, kDiagRepeats, true);
   std::vector<uint32_t> got(static_cast<size_t>(S) * kThreads * 2);
   CK(cudaMemcpy(got.data(), out, got.size() * 4, cudaMemcpyDeviceToHost));
-  long long wrong = 0, checked = 0, traffic_trips = 0;
+  long long wrong = 0, checked = 0, traffic_trips = 0, gap_wrong = 0, gap_checked = 0;
   const long long steps = static_cast<long long>(trips) * kObsSteps;
   for (int w = 0; w < 4; ++w) {
     std::vector<uint32_t> x0(32);
     for (int l = 0; l < 32; ++l) x0[l] = word_of(static_cast<uint64_t>(32 * w + l));
-    const std::vector<uint32_t> want = obs_host(obs, steps, x0, w);
-    for (int cta = 0; cta < S; ++cta)
-      for (int l = 0; l < 32; ++l, ++checked) wrong += got[(static_cast<size_t>(cta) * kThreads + 32 * w + l) * 2] != want[l];
+    const std::vector<uint32_t> want = obs_host(obs, steps, x0, w), gap = obs_host_gap(obs, steps, w);
+    for (int cta = 0; cta < S; ++cta) {
+      if (!obs_observes(mode, cta)) continue;
+      for (int l = 0; l < 32; ++l, ++checked, ++gap_checked) {
+        const size_t i = (static_cast<size_t>(cta) * kThreads + 32 * w + l) * 2;
+        wrong += got[i] != want[l];
+        gap_wrong += got[i + 1] != gap[l];
+      }
+    }
   }
   r.check(counted(wrong, checked, "observer lanes' results against the host's warp"));
-  wrong = checked = 0;
-  for (int cta = 0; cta < S; ++cta)
-    for (int tw = 0; tw < T && traffic != kIdle; ++tw)
-      for (int l = 0; l < 32; ++l, ++checked) {
-        const size_t i = (static_cast<size_t>(cta) * kThreads + 32 * (4 + tw) + l) * 2;
-        const uint32_t n = got[i + 1], v = got[i];
-        if (l == 0) traffic_trips += n;
-        uint32_t want = v;
-        if (traffic == kLdg4) want = n * kObsBatch * 0x01010101u;
-        else if (traffic == kCopyCg16 || traffic == kCopyCa16 || traffic == kCopyCa4) want = 0x01010101u;
-        else if (traffic == kArith) {
-          want = 0;
-          for (int j = 0; j < kObsBatch; ++j) {
-            const float f = static_cast<float>(l + j) + static_cast<float>(n);
-            uint32_t u;
-            std::memcpy(&u, &f, 4);
-            want += u;
+  r.check(counted(gap_wrong, gap_checked, "observer lanes' gap chains against the host's (each lane's own index where no gap)"));
+  if (traffic != kIdle) {
+    wrong = checked = 0;
+    for (int cta = 0; cta < S; ++cta)
+      for (int tw = 0; tw < T && obs_carries(mode, cta); ++tw)
+        for (int l = 0; l < 32; ++l, ++checked) {
+          const size_t i = (static_cast<size_t>(cta) * kThreads + 32 * (4 + tw) + l) * 2;
+          const uint32_t n = got[i + 1], v = got[i];
+          if (l == 0) traffic_trips += n;
+          uint32_t want = v;
+          if (traffic == kLdg4) want = n * kObsBatch * 0x01010101u;
+          else if (traffic == kCopyCg16 || traffic == kCopyCa16 || traffic == kCopyCa4 || traffic == kGather4) want = 0x01010101u;
+          else if (traffic == kArith) {
+            want = 0;
+            for (int j = 0; j < kObsBatch; ++j) {
+              const float f = static_cast<float>(l + j) + static_cast<float>(n);
+              uint32_t u;
+              std::memcpy(&u, &f, 4);
+              want += u;
+            }
           }
+          wrong += v != want || n == 0;
         }
-        wrong += v != want || n == 0;
-      }
-  r.check(counted(wrong, checked, "traffic lanes' sums (loads of ones, a landed copy's word, the FFMA chains) and every traffic "
-                                  "warp ran a trip"));
+    r.check(counted(wrong, checked, "traffic lanes' sums (loads of ones, a landed copy's word, the FFMA chains) and every traffic "
+                                    "warp ran a trip"));
+  }
   if (traffic == kRedg) {
     //: the last launch's reductions: 2.0 a lane an access, summed over the windows (exact: each word at most 2^24)
     std::vector<float> sums(table_bytes / 4);
@@ -269,6 +431,27 @@ inline void obs_case(Diag& x, const DiagCase& c) {
     double total = 0;
     for (float v : sums) total += v;
     r.member("reduced_total", json_number(total));
+  }
+  std::vector<double> spacing;
+  if (mode & kObsPaced) {
+    //: THE PACE HELD: every paced warp's smallest spacing of the last launch at least the pace (no trip started early)
+    std::vector<unsigned long long> p(static_cast<size_t>(S) * 12 * 2);
+    CK(cudaMemcpy(p.data(), paced, p.size() * 8, cudaMemcpyDeviceToHost));
+    long long early = 0, warps = 0;
+    double spaced = 0, gaps = 0;
+    for (int cta = 0; cta < S; ++cta)
+      for (int tw = 0; tw < T && obs_carries(mode, cta); ++tw, ++warps) {
+        const size_t i = (static_cast<size_t>(cta) * 12 + tw) * 2;
+        const uint32_t n = got[(static_cast<size_t>(cta) * kThreads + 32 * (4 + tw)) * 2 + 1];
+        early += n < 2 || p[i] < static_cast<unsigned long long>(pace);
+        spaced += static_cast<double>(p[i + 1]);
+        gaps += n > 1 ? n - 1 : 0;
+      }
+    r.check(counted(early, warps, "paced traffic warps whose smallest trip spacing was below the pace of " + std::to_string(pace) +
+                                      " cycles (or that ran fewer than two trips)"));
+    spacing.push_back(gaps > 0 ? spaced / gaps : 0);
+    r.member("pace_cycles", std::to_string(pace));
+    r.member("paced_rate", json_number(static_cast<double>(c.p[7]) * 1e-6));
   }
   r.check(waits_check(x, S));
   const auto most = [](const Sample& a, int first, int n) {
@@ -284,13 +467,18 @@ inline void obs_case(Diag& x, const DiagCase& c) {
           "traffic ran the whole observation)", cycles(x, t, card_ghz(x), [&](const Sample& a) { return a.stamps[9] - most(a, 4, 4); }));
     std::vector<double> rate;
     for (const Sample& a : t)
-      rate.push_back(static_cast<double>(traffic_trips) / S * kObsBatch / (a.ns * card_ghz(x)));
-    r.add("traffic_per_cycle", "the traffic's warp instructions a cycle an SM (8 a trip a warp, the last launch's trips over each "
-          "launch's span)", rate);
+      rate.push_back(static_cast<double>(traffic_trips) / carriers * kObsBatch / (a.ns * card_ghz(x)));
+    r.add("traffic_per_cycle", "the traffic's warp instructions a cycle an SM that carries it (8 accesses a trip a warp, the last "
+          "launch's trips over each launch's span)", rate);
   }
+  if (!spacing.empty())
+    r.add("trip_spacing_cycles", "a paced traffic warp's mean cycles from a trip's start to the next (the last launch's: the pace "
+          "kept where it is the pace)", spacing);
   r.member("trips", std::to_string(trips));
   r.member("window_bytes_a_warp", std::to_string(static_cast<size_t>(sets) * kObsElements * traffic_bytes(traffic)));
   r.member("footprint_bytes_an_sm", std::to_string(static_cast<size_t>(T) * sets * kObsElements * traffic_bytes(traffic)));
+  r.member("observer_sms", std::to_string(observers));
+  r.member("traffic_sms", std::to_string(traffic == kIdle ? 0 : carriers));
   write_result(x, r);
 }
 

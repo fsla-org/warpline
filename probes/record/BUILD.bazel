@@ -7,7 +7,7 @@ load("@fsla_devtools//bazel:defs.bzl", "store_samples")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 load("@warpline_env//:flags.bzl", "VENV")
 load("//bazel/private:cuda.bzl", "host_and_device_binary")
-load("//bazel/private:recording.bzl", "probe_diagnostics", "probe_recording", "probe_recording_sample", "probe_recordings")
+load("//bazel/private:recording.bzl", "probe_diagnostics", "probe_profile", "probe_recording", "probe_recording_sample", "probe_recordings")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
 #: A PROBE PROCESS'S OUTPUT READ AS IT IS WRITTEN (`child_output.py`): the runners' reader of a probe's file (`os.pread`, its own
@@ -43,7 +43,10 @@ py_binary(
     srcs = ["diagnose.py"],
     main = "diagnose.py",
     visibility = ["//:__subpackages__"],
-    deps = [":child_output"],
+    deps = [
+        ":child_output",
+        "//warpline/checker",
+    ],
 )
 
 #: THE RECORDING AS A SAMPLE OF THE RESULTS STORE (`h100.sample` below): the recordings' directories laid out as the store step's sample
@@ -109,7 +112,8 @@ warpline_py_test(
     ],
 )
 
-#: THE DIAGNOSTICS BEFORE A CARD, no GPU: sm_100a's case manifest, the runner rehearsed on a stand-in probe, the reader on its fixture
+#: THE DIAGNOSTICS BEFORE A CARD, no GPU: sm_100a's case manifest, the runner rehearsed on a stand-in probe, the reader on its fixture,
+#: the profiled pass's runner on a stand-in run layer and its reader on a saved export (`fixtures/profiled`), its cases the manifest's
 warpline_py_test(
     name = "test_diagnose",
     size = "medium",
@@ -121,15 +125,23 @@ warpline_py_test(
     args = [
         "$(rootpath //probes:sm100a)",
         "$(rootpath //probes/record/fixtures:diagnostics.jsonl)",
+        "$(rootpath //probes/record/fixtures/profiled:b200_profile/diagnostics.json)",
+        "$(rootpath :BUILD.bazel)",
     ],
     data = [
+        ":BUILD.bazel",
         "//probes:sm100a",
         "//probes/record/fixtures:diagnostics.jsonl",
+        "//probes/record/fixtures/profiled",
+        "//probes/record/fixtures/profiled:b200_profile/diagnostics.json",
     ],
     imports = ["."],
     main = "test_diagnose.py",
     tier = "unit",
-    deps = [":child_output"],
+    deps = [
+        ":child_output",
+        "//warpline/checker",
+    ],
 )
 
 #: THE H100's RECORDING AT ITS CLOCKS: 8 device actions the router places on a card that serves their needs (an H100,
@@ -386,8 +398,9 @@ store_samples(
 #: the intra's commit group, score-to-weight fragment, drain and staging copies, four i8 accumulators, the bf16 Gram's exactness;
 #: an observer warp's chain under its neighbours' copies, loads and reductions), on the B200 session's box (affinity `b200`), at
 #: the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's new rows), its pass and its run each its
-#: own sample and store, depending on no lock and no other diagnostic. ITS WORST CASE is its timeouts: 900 (the pass) + 1200 (the
-#: run) = 2,100 s, 0.58 h:
+#: own sample and store, depending on no lock and no other diagnostic; with them the intra's second request (the tile pair's pipeline,
+#: SS against TS with its staging, and the read block's routes) and the observer's gather, other-SM and paced traffic. ITS WORST
+#: CASE is its timeouts: 900 (the pass) + 1500 (the run) = 2,400 s, 0.67 h:
 #:     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
 probe_diagnostics(
@@ -449,7 +462,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1200,
+    timeout_s = 1500,
     visibility = ["//:__subpackages__"],
 )
 
@@ -476,7 +489,9 @@ store_samples(
 #: on the B200 session's box (affinity `b200`), at the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's
 #: new solve rows: the float, packed-half, special-function and ballot kinds' `issue.kind` and `issue.placed` measures), its pass and
 #: its run each its own sample and store, depending on no lock and no other diagnostic; in the second command beside the intra's.
-#: ITS WORST CASE is its timeouts: 600 (the pass) + 900 (the run) = 1,500 s, 0.42 h:
+#: With them the producer's follow-up: the port alone, the stage sizes, the small-hidden resident forms, a weight stage used twice,
+#: the pair's multicast weights from HBM, the values' store staged token-major. ITS WORST CASE is its timeouts: 600 (the pass) +
+#: 1200 (the run) = 1,800 s, 0.5 h:
 #:     bazel build --gpu_work --keep_going //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
 probe_diagnostics(
@@ -532,7 +547,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 900,
+    timeout_s = 1200,
     visibility = ["//:__subpackages__"],
 )
 
@@ -551,6 +566,90 @@ probe_recording_sample(
 store_samples(
     name = "b200_producer_diagnostics.store",
     samples = [":b200_producer_diagnostics.sample"],
+    venv = VENV,
+)
+
+#: THE B200's PROFILED PASS (docs/specs/probes/diagnostics.md#the-profiled-pass): the diagnostics' cases whose counters explain them,
+#: each one launch inside the profiler's region in a run of the run layer of its own (`warpline run --profile`: SourceCounters,
+#: the scheduler's and the warp states' sections, the launch's L2, L1 and DRAM counters; the clocks the box's lock, the caches as
+#: the case's warm-up left them), a SESSION OF ITS OWN, never beside the timed runs (the profiler replays the launch and perturbs
+#: its timing), on the B200 session's box (affinity `b200`) at the diagnostics' lock (1500 MHz), its sample and store at its own
+#: label, depending on no lock and no other diagnostic: the observer's four matched L1-bypass cells and its controls, the copy
+#: engine's gather and the other SMs' copies, the paced cells, the 4-byte copy, load and reduction; the producer's direct, lane and
+#: token-major stores (the DRAM bytes read during the stores) and the fed steps whose binding the port decides; the intra's
+#: pipeline, SS and TS. ITS WORST CASE is its timeout, 1,800 s:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_profile.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read-profile <records>/warpline/probes/record/b200_profile/<run>/b200_profile
+probe_profile(
+    name = "b200_profile",
+    affinity = "b200",
+    cases = [
+        "g8.shfl.bfly.idle.t0",
+        "g8.shfl.bfly.arith.t4",
+        "g8.shfl.bfly.cp.async.cg.16.adjacent.l2.t4",
+        "g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4",
+        "g8.shfl.bfly.cp.async.ca.16.adjacent.l2.t4",
+        "g8.shfl.bfly.cp.async.ca.16.scattered.l2.t4",
+        "g8.lds.chase.cp.async.cg.16.adjacent.l2.t4",
+        "g8.lds.chase.cp.async.cg.16.scattered.l2.t4",
+        "g8.lds.chase.cp.async.ca.16.adjacent.l2.t4",
+        "g8.lds.chase.cp.async.ca.16.scattered.l2.t4",
+        "g8.shfl.bfly.gather4.16.adjacent.l2.t4",
+        "g8.shfl.bfly.gather4.16.scattered.l2.t4",
+        "g8.shfl.bfly.cp.async.cg.16.adjacent.l2.remote.t4",
+        "g8.shfl.bfly.cp.async.cg.16.scattered.l2.remote.t4",
+        "g8.shfl.bfly.cp.async.cg.16.adjacent.l2.paced25.t4",
+        "g8.shfl.bfly.cp.async.cg.16.scattered.l2.paced25.t4",
+        "g8.shfl.bfly.cp.async.ca.4.scattered.l2.t4",
+        "g8.shfl.bfly.ldg.4.scattered.l2.t4",
+        "g8.shfl.bfly.redg.f32x2.scattered.l2.t4",
+        "g9.store.direct.w4",
+        "g9.store.lane.w4",
+        "g9.store.token_staged.w4",
+        "g9.fed.resident.n256.d2",
+        "g9.fed.stream.n256.d4.l2",
+        "g9.fed.port.64k.s2",
+        "g7.pipe.ss.staged.s2.n72",
+        "g7.pipe.ts.staged.s2.n72",
+    ],
+    clock_mhz = 1500,
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+        "gpu_counters",
+    ],
+    profile = [
+        "SourceCounters,SchedulerStats,WarpStateStats,clock-control=none,cache-control=none",
+        "sm__cycles_elapsed.avg,lts__t_sectors_srcunit_tex.sum,lts__t_sectors_srcunit_tex_op_read.sum,lts__t_sectors_srcunit_tex_op_write.sum," +
+        "lts__t_sectors_srcunit_tex_op_red.sum,lts__t_sector_hit_rate.pct,l1tex__t_sector_hit_rate.pct,dram__bytes_read.sum," +
+        "dram__bytes_write.sum,l1tex__data_pipe_lsu_wavefronts_mem_shared.sum,smsp__warps_active.avg.per_cycle_active," +
+        "smsp__warps_eligible.avg.per_cycle_active,smsp__issue_active.avg.per_cycle_active,smsp__issue_inst0.avg.pct_of_peak_sustained_active",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 1800,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_profile.sample",
+    diagnostics = True,
+    recording = "b200_profile",
+    recordings = [":b200_profile"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_profile.store",
+    samples = [":b200_profile.sample"],
     venv = VENV,
 )
 

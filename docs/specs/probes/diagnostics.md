@@ -11,6 +11,8 @@ applies-to:
   - "probes/common/diag_intra.cuh"
   - "probes/common/diag_observer.cuh"
   - "probes/common/diag_producer.cuh"
+  - "probes/common/diag_pipe.cuh"
+  - "probes/common/diag_fed.cuh"
   - "probes/sm100a.cu"
   - "probes/record/diagnose.py"
   - "bazel/private/recording.bzl"
@@ -165,7 +167,8 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
 
 7. THE INTRA'S REQUEST (`diag_intra.cuh`), every step warp-issued as `g1.warp.*` is (warp 0 whole in the loop, one lane
    `elect.sync` chose once; `//probes:sm100a_check` holds the steps back to back, no loop over the lanes): FOUR i8 ACCUMULATORS
-   (`g7.u8.c4.*`, `kind::i8` M128 N32 and N64, SS and TS, steps alternating over four accumulators, 16, 32 and 64 a commit group;
+   (`g7.u8.c4.*`, `kind::i8` M128 N32 and N64, SS and TS, steps alternating over four accumulators, 16 to 512 a commit group (past
+   64 its chunks of 64);
    the card's `tensor` rows hold one and two: [the probes](../floor/floor.md#the-probes)); THE COMMIT GROUP (`g7.group.*`): WIDE, 16
    `kind::i8` steps M128 N64 SS (two levels of 256 digits, 8 steps into each of two accumulators) then 4 bf16 steps M128 N72 TS
    (K 64); WIDE32, 16 i8 steps M128 N32 then 2 bf16 steps M128 N136 TS; NARROW, 3 i8 steps M128 N64 SS (a step into each of
@@ -186,9 +189,31 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    mbarrier) of 1, 2, 16, 32 and 64 KiB from a warmed 16 MiB table, two slots in flight, a consumer reading a word a slot, and
    16 copies of 1 KiB a slot (the issuing lane's own copies a cycle); 16 KiB copies each the B operands of 8 M128 N64 SS integer
    steps (the slot's barrier waited first, the steps' commit freeing it) against the steps alone; a tile-mode tensor-map copy of
-   a 64-row x 128-byte box at a row stride of 512 bytes, swizzle 128B; bytes a cycle an SM and the issuing lane's cycles a copy.
+   a 64-row x 128-byte box at a row stride of 512 bytes, swizzle 128B; THE READ BLOCK'S COPY (`g7.copy.read_block.16x2k`,
+   isolated): a rank-4 tile-mode tensor map over u8 [tile][16 blocks][64 lines x 16 bytes], no swizzle, a box one block of two
+   consecutive tiles (2 KiB: tile t's block, then tile t + 1's), 16 a level from the issuing lane, two levels in flight, every
+   landed byte of the last two levels held against the table; bytes a cycle an SM and the issuing lane's cycles a copy.
    THE BF16 GRAM'S EXACTNESS (`g7.bf16_gram.*`, optional): `kind::f16`, bf16 operands holding the integers 0 to 255, 16 K16
    steps into one f32 accumulator, all 255 (every word 16,646,400) and a mixed pattern held bitwise to its integer sum.
+   THE SECOND REQUEST (`diag_pipe.cuh`, every case isolated): THE TILE PAIR'S PIPELINE (`g7.pipe.*`), warp 0 issuing, warp 1's
+   first lane copying: a tile pair's STAGE (two 1-D bulk copies of its levels' 16 KiB coefficients behind one mbarrier, the
+   tile-mode copy of its values, 64 rows x 128 bytes swizzle 128B, behind another; N136 two of them), its GRAM GROUP once the
+   coefficients are in (16 `kind::i8` steps M128 N64 K32, 8 into each of two score tiles, A the read block's), its VALUE GROUP
+   once the values are in (4 bf16 steps M128 N72 or N136 TS, B the values and a ones tile), its commit freeing the stage, the
+   Gram groups a tile pair ahead; the read block's A in shared memory (`ss`, held as the tensor-map copy lands it: a slice's K
+   halves 2 KiB apart, a K-major no-swizzle descriptor of LBO 2,048 and SBO 128) or in tensor memory (`ts`, a lane a token, its
+   slice's 32 K bytes in 8 columns in order), RESIDENT (no copy, one stage written once: the control) or STAGED at 2 and 3 in
+   flight; NARROW (three 16-digit levels, a step into each of three score tiles, the second K half zero, one 3 KiB copy of the
+   three steps' digit halves, LBO 3,072) at 2; the staged N72 forms beside the scale fragment (per level, 8 warps, 2 in flight);
+   cycles a tile pair, the issuer's own and the copy lane's, the bytes copied and the operand bytes read a cycle; every score
+   word (a level's digits of the read block, B 1), every accumulator and weight word and every landed byte of the read block and
+   the last stage held. THE READ BLOCK'S ROUTES (`g7.route.*`), alone and beside the pipeline whose A they write (the same read
+   block from the L2 every time): `tcgen05.cp.cta_group::1.128x256b` from the shared read block (the SS step's own layout), one
+   commit and wait a read block; global -> registers -> `tcgen05.st` (four warps, a thread its token, a slice's two
+   `ld.global.cg` of 16 bytes then one `.32x32b.x8`, four slices a trip, one `wait::st` a read block); and the rank-4 tensor-map
+   copy, 32 a term, 16 a level behind one barrier, two levels in flight; cycles a read block and an instruction and bytes a
+   cycle; each route's CHECK a Gram stepped from what it wrote against a K-varying B, every word against the host's sums, so a
+   tensor-memory layout other than the one the TS step reads, or a copy that lands bytes elsewhere, differs.
 8. AN OBSERVER UNDER LOAD (`diag_observer.cuh`): one CTA an SM of 16 warps, OBSERVER warps 0 to 3 (one a sub-core) and TRAFFIC
    warps 4 to 3 + T (T 4, 8, 12, all four sub-cores), the rest resident; the observers run a fixed count of trips and raise the
    CTA's flag, the traffic runs until it reads it (its own shared load a trip; no observer trip loads a status word), and each
@@ -201,8 +226,17 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    runtime values: one SASS), on two working sets (`l2`: 512 KiB an SM, beyond its L1, under the L2 across the card; `l1`: one
    16 KiB set a warp, reused), shared landings indexed by trip and lane, a commit group a trip waited the trip after; then the
    4-byte `cp.async.ca`, the 4-byte LDG and `red.global.add.v2.f32` at both spreads, a same-address read and colliding
-   reductions. The observer's cycles a dependent step (a pair), the traffic's instructions a cycle and the overlap; every
-   observer lane held to the host's warp, every traffic lane to its loads of ones, its landed word or its FFMA chains.
+   reductions; the L1 set and the SHFL.IDX pair at 8 and 12 traffic warps too. THE COPY ENGINE'S GATHER (`gather4.16`): the same
+   16-byte elements in the same order by `cp.async.bulk.tensor.2d ... tile::gather4` (the table as rows of 16 bytes), eight
+   four-row gathers an access from the traffic warp's first lane, a trip's 4 KiB on one mbarrier, two trips in flight (T 4:
+   two 8 KiB trips a warp fit the slots). REMOTE (`.remote`): the 16-byte copies from other SMs alone, every fourth CTA the
+   observers' and no traffic warp, the rest the traffic's (T warps an SM), ended by a global count of the observer CTAs. PACED
+   (`.paced25`): the traffic's trips spaced by a pace (8 T / 0.025 cycles a warp, so 0.025 warp instructions a cycle an SM,
+   below every unpaced scattered cell), the warp asleep for most of the wait; the pace recorded, each warp's smallest spacing
+   held to it, its mean spacing a series; the paced arithmetic stream its control. The observer's cycles a dependent step (a
+   pair), the traffic's instructions a cycle an SM that carries it and the overlap; every observer lane and its gap chain held
+   to the host's warp (an idle control's checks: its observers' own, no traffic check where there is no traffic), every traffic
+   lane to its loads of ones, its landed word or its FFMA chains.
 
 9. THE PRODUCER'S REQUEST (`diag_producer.cuh`), one CTA an SM of 256 threads (255 registers a thread), every wait bounded. THE
    DRAIN A ROW A LANE (`g9.ld.*`): `tcgen05.ld.sync.aligned.32x32b.xN`, N 16, 32 and 64, independent (a trip's 2 or 4 loads into
@@ -235,7 +269,17 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    `cp.async.bulk.global.shared::cta.bulk_group` of it, its read waited before the block is staged again; isolated): bytes a
    nanosecond every SM and cycles a store instruction a warp, every stored word (its index xor the launch's salt) held after the
    kernel's boundary. Optional: `.16x64b.xN` (N 16, 32, 64) and `.16x128b.xN` (16, 32), 2 in flight on 4 warps, a warp's sum held
-   to its loads' regions (isolated: new shapes).
+   to its loads' regions (isolated: new shapes). THE FOLLOW-UP (`diag_fed.cuh`, every case isolated): THE PORT ALONE
+   (`g9.fed.port.*`: the static M128 N256 chain, A and B resident, beside 32 or 64 KiB tile loads into shared memory it does not
+   read, two in flight, until it ends: its steps a cycle and the loads' bytes a cycle); THE STAGE SIZE (`g9.fed.stream.n256.k128.d2`,
+   `.k32.d4` and `.d8`: K-128 stages of two 128-byte boxes, K-32 of one 64-byte box at SWIZZLE_64B); THE SMALL-HIDDEN FORMS
+   (`g9.fed.resident.n256.d3`, `.d4`, `.k128.d2`; `g9.fed.resident512.*`: A at hidden 512, 128 KiB); A WEIGHT STAGE USED TWICE
+   (`g9.fed.two_a.*`: two resident A blocks into two accumulators, N256 and N128, N128 also beside 4 solver warps' three-instruction
+   sweep over the other 256 columns; `g9.fed.stream_a2.*`: each streamed K-64 A stage for two B column tiles); THE WEIGHTS PAST THE
+   L2 (`g9.fed.cluster.*`: a cluster of two CTAs, each B stage from the 512 MiB table loaded once, a half by each CTA multicast to
+   both, freed by both CTAs' commits, depth 2 and 4); and THE VALUES' STORE (`g9.store.token_staged.w4`: 128 tokens x 128 bytes
+   staged token-major into a 16 KiB block, one bulk store). Every accumulator word of the last tile, every sweep checksum and every
+   stored word held.
 
 ### What is omitted
 
@@ -246,16 +290,41 @@ intra's request: four i8 accumulators at N128 (`g7.u8.c4.m128.n128.*`: four N128
 columns, and a TS step's A needs 8 more; the card's rows hold N128 at one and two) and the optional `tcgen05.cp` of the read
 block (`g7.tcgen05_cp.u8`: wanted only if the card's i8 rows show SS bound by the shared-memory port). Of the observer's: the S2R
 observer (`g8.s2r.tid`: the assembler reads `%tid.x` once before the loop, so no S2R is in the trip), the counters of the four
-matched cells (`g8.counters.l1_bypass`: L1 tag requests, wavefronts, L2 sectors, scoreboard and throttle samples, eligible
-warps: the runner times and checks a case and runs no profiler; a profiled pass is a session of the run layer, not built), and
 REDG's source lifetime (`g8.redg_lifetime`: PTX names no physical register, so a second burst's reuse of the first's sources is
 the assembler's choice, held by no check here). Of the producer's: the batches past a thread's registers (`g9.ld.32x32b.x64.b4.*`,
 `g9.ld.32x32b.x128`, `g9.ld.16x128b.x64`), the three-instruction sweep at x64 (`g9.sweep.three.n64`: the assembler spills), the
-single 512-byte box at 128B and two 128 KiB stages (`g9.tile.64k.sw128`, `g9.tile.128k.sw128`, `g9.tile.128k.s2`), the DRAM bytes the
-direct stores read (`g9.store.dram_reads`: a profiler's counter, as group 8's) and the optional whole fragment (`g9.fragment.whole`:
-wanted only if the rest leave the per-logit price uncertain). The request's card rows (its items 1, 2 and 4) are the card's
+single 512-byte box at 128B and two 128 KiB stages (`g9.tile.64k.sw128`, `g9.tile.128k.sw128`, `g9.tile.128k.s2`), the optional
+whole fragment (`g9.fragment.whole`: wanted only if the rest leave the per-logit price uncertain), the stream with a stage of A used
+twice at depth 3 (`g9.fed.stream_a2.n256.d3.l2`: 240 KiB, past a CTA's shared memory) and one tile a stage (`g9.fed.one_load`: a
+stage's A and B are two tensors, a token block's from HBM and a head's in the L2; one box over both needs them interleaved in one
+table, which moves one of them). The counters the requests ask (group 8's tag requests, wavefronts, sectors and samples; group 9's
+DRAM bytes during the stores) are the profiled pass's ([below](#the-profiled-pass)). The request's card rows (its items 1, 2 and 4) are the card's
 `issue.kind` and `issue.placed` measures ([the probes](../floor/floor.md#the-probes)), not cases; `HADD2` and `HMUL2` alone are no
 measure: the assembler compiles every second `add.f16x2` and `mul.f16x2` to HFMA2 in every form tried.
+
+### The profiled pass
+
+THE COUNTERS ARE A SESSION OF THEIR OWN, never beside the timed runs (the profiler replays a launch once a pass of its metrics and
+perturbs its timing): `//probes/record:b200_profile` (`probe_profile`, `bazel/private/recording.bzl`) names a set of the cases (its
+`cases`, beside the target), and the runner's PROFILED PASS (`diagnose.py --phase profile`) runs each in a run of the run layer of
+its own ([the run layer](../../guides/run-layer.md#the-runner)): `warpline run --profile SPEC -o DIR/<case> -- <probe> --diagnose
+DIR/<case>/case.jsonl COMMIT --profiled CASE`, the probe's `--profiled` the case's warm-up and then one launch inside the profiler's
+region (`cudaProfilerStart`, `cudaProfilerStop`), its checks whole; the profiler the pinned one (`@nsight_compute`, the run's
+`CUDA_HOME`), its specs the target's (`profile`: `SourceCounters`, `SchedulerStats` and `WarpStateStats`, the box's lock kept,
+`clock-control=none`, and the caches as the warm-up left them, `cache-control=none`; the launch's L2 sectors from L1TEX by
+operation and their hit rate, L1's hit rate, DRAM bytes read and written, shared wavefronts, the scheduler's active, eligible and
+issued warps and its cycles with none eligible). A run that fails costs its case alone (its state's `how`), and none starts after
+one that did not start or could not be reaped, as the other phases' processes; the summary is `diagnostics.json` (phase `profile`),
+and the sample carries every run's directory. `--read-profile DIR` reads it (`read_profile`, warpline's readers of the exports):
+each case's line judged, its launch's and its scheduler's counters, its stall samples by reason, each TRAFFIC PC's row (a global
+access, an asynchronous, bulk or tensor copy, a reduction: executed warp instructions, lanes, L1 tag requests and their count a warp
+instruction, shared and excess wavefronts, the theoretical L2 sectors of its global accesses, their ideal and excess) and the
+observers' samples by reason; nothing judged but the line. The set: the observer's four matched cells (both observers), its idle and
+arithmetic controls, the gather, the other SMs' copies and the paced cells, the 4-byte copy, load and reduction; the producer's direct,
+lane and token-major stores (the DRAM bytes read during the stores) and the fed steps the port decides; the intra's SS and TS
+pipeline. The router places it on a box that grants the profiler's counters (`gpu_counters`). `//probes/record:test_diagnose`
+rehearses the pass on a stand-in run layer and its reader on a saved export of the pinned profiler's form
+(`probes/record/fixtures/profiled`), and holds every case it names to the manifest.
 
 ### The session
 
@@ -329,23 +398,28 @@ $3.3/h before the box's start:
 
 THE B200's INTRA, OBSERVER AND PRODUCER SESSION is groups 7 and 8 (`:b200_intra_check` and `:b200_intra_diagnostics`, `groups =
 [7, 8]`) and group 9 (`:b200_producer_check` and `:b200_producer_diagnostics`, `groups = [9]`), on the same box (affinity `b200`,
-`card_b200`) at the same lock (1500 MHz), after the card's 8 locks (the first command above, which records the card's new rows: the
-u8 `tensor` rows, the bf16 warp MMA's, the integer-to-float and the solve's float, packed-half, special-function and ballot
-`issue.kind` and `issue.placed` measures), each pass and run its own sample and store, depending on no lock and no other
-diagnostic (a failed producer action costs no intra one, and the reverse). THE NEW WORST CASE is the locks' 7,800 s then their
-timeouts, 900 + 1200 (the intra's pass and run) and 600 + 900 (the producer's) = 3,600 s: 11,400 s, 3.17 h, about $10.5 at $3.3/h
-before the box's start:
+`card_b200`) at the same lock (1500 MHz), after the card's 8 locks (the first command above, which records the card's rows: the
+u8 `tensor` rows swept to 1,024 steps a group, the bf16 rows to 64 (128 where still rising), the integer-to-float and the solve's
+float, packed-half, special-function and ballot `issue.kind` and `issue.placed` measures, the mixed half-and-float kinds to their
+chains' limit and the slow class together), each pass and run its own sample and store, depending on no lock and no other
+diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its
+store, [the profiled pass](#the-profiled-pass)), a third command, so the profiler perturbs no timed run and a profiler that fails
+costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 900 + 1500 (the intra's pass and run) and 600 +
+1200 (the producer's) = 4,200 s, then the profiled pass's 1,800 s: 13,800 s, 3.83 h, about $12.7 at $3.3/h before the box's start:
 
     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
-    bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+    bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \
+    bazel build --gpu_work --keep_going //probes/record:b200_profile.store --define=probe_commit=$(git rev-parse HEAD)
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
+    bazel run //probes/record:diagnose -- --read-profile <records>/warpline/probes/record/b200_profile/<run>/b200_profile
 
 `//probes:sm100a_check` holds every diagnostic kernel to the SASS rules, its own declarations in
 `probes/common/sm_100a.declarations.json` (its stamps, the dealloc's calls, a single issuer's joins); `//probes/record:test_diagnose`
 holds the manifest (every case once, every group's core, the hand-off's widths run at the same N, the restricted widths isolated
 beside their neighbour, the issuer's floor, every omission with its reason) and rehearses the runner on a stand-in probe and
-the reader on `probes/record/fixtures/diagnostics.jsonl` (groups 7, 8 and 9 among its lines), no GPU.
+the reader on `probes/record/fixtures/diagnostics.jsonl` (groups 7, 8 and 9 among its lines), and the profiled pass on a stand-in run
+layer and a saved export, no GPU.
 
 ## Why
 
@@ -397,3 +471,12 @@ fp32, packed-half, special-function and ballot kinds and the solver warps' place
 instruction stream with them), the drain a row a lane, the supply from the L2 and the step it feeds (at a real hidden width both
 operands streamed) and the output stores as diagnostics, in the held B200 session after the card's locks; a form the assembler
 refuses or rewrites listed with why, never substituted.
+
+Blake (2026-12-17), after the session ("have an agent fix those things for the next time we do a full run"): the card's refused
+rows swept on to their plateau or a resource's limit; an idle control whose checks compare the observers' own results; the
+diagnostics' counters as a profiled pass of the run layer, a session of its own; the observer's cells at matched rates (a paced
+stream); the intra's read block's copy built. And ("Ok"): the observer's two more traffic types, the copy engine's gather on the
+observer's SM and the scattered copies from other SMs alone. And the producer's follow-up (what binds the fed step, its small-hidden
+forms, a weight stage used twice, the weights multicast to a pair, the values' store staged token-major, the slow class together as
+card measures) and the intra's second request (the tile pair's pipeline SS against TS with its staging, the read block's routes into
+tensor and shared memory, the N64 integer row swept deeper), every case built or listed with its reason.

@@ -11,7 +11,7 @@ measures (the probe's file, the card, the locks); its provenance names the check
 `source.probe`: one commit, not `-dirty`), so the store refuses nothing a timing needs. The store step stores it at its label
 (`records/<workspace>/<package>/<target>/<run>.json`, its folder `<run>/` the parts), where `record_card --from` reads it
 back (`<run>/h100_*`) and cites it. `--diagnostics` lays out a card's diagnostics' directories the same way (`build_diagnostics`:
-each directory's case files, manifest and summary its parts). Standard library alone; the store step is fsla-devtools' (`store_samples`,
+each directory's case files, manifest and summary its parts, and a profiled pass's run directories' files beneath). Standard library alone; the store step is fsla-devtools' (`store_samples`,
 `//probes/record:h100.store`), run in the graph on warpline's environment of fsla-devtools'.
 """
 from __future__ import annotations
@@ -107,10 +107,13 @@ def build_diagnostics(label: str, recordings: list[Path], out: Path, run: str | 
     out.mkdir(parents=True, exist_ok=True)
     for where in sorted(recordings, key=lambda w: w.name):
         (out / where.name).mkdir(exist_ok=True)
-        for f in sorted(where.iterdir()):
+        #: every file, a profiled pass's run directories' (a case's own, beneath) too
+        for f in sorted(where.rglob("*")):
             if f.is_file():
-                (out / where.name / f.name).write_bytes(f.read_bytes())
-                parts.append(f"{where.name}/{f.name}")
+                rel = f.relative_to(where)
+                (out / where.name / rel).parent.mkdir(parents=True, exist_ok=True)
+                (out / where.name / rel).write_bytes(f.read_bytes())
+                parts.append(f"{where.name}/{rel.as_posix()}")
     first = next(iter(summaries.values()))
     (out / OUTPUT).write_text(json.dumps(
         {"format": "warpline-diagnostics-recording/1", "label": label, "card": card, "probe": first.get("program"), "commit": commit,

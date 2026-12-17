@@ -8,7 +8,8 @@ demangler is the toolkit's `cu++filt`, else `c++filt`. The profiler is Nsight Co
 
 THE PROFILED RUN. `profile_command` is the prefix the task runs under: `ncu --profile-from-start off`, so the profiler captures
 the kernels between the task's `cudaProfilerStart` and `cudaProfilerStop` (`warpline::run::Region`, include/warpline/run.hpp)
-and nothing else, the sections and metrics asked for (and the clock control the spec's clock item names, `clock_control`),
+and nothing else, the sections and metrics asked for (and the clock and cache control the spec's clock and cache items name,
+`clock_control`, `cache_control`),
 and the report written as `DIR/profile.ncu-rep` (`.ncu-repz` from Nsight Compute 2026). `export` prints the
 report's pages with the flags its readers read (`ncu.PAGES`): the details page once, and the source page a result
 (`--launch-skip I --launch-count 1`) where the source page's section (`ncu.SOURCE_SECTION`) was collected; and the profiler's
@@ -267,6 +268,11 @@ def report_of(out: Path) -> Path | None:
 #: clock frequencies") or `none` (the clocks are left as they are: held by whoever runs the task, at the clock it locked)
 CLOCK_ITEM = "clock-control="
 CLOCK_MODES = ("base", "none")
+#: THE CACHE ITEM of a `--profile` spec, `cache-control=<mode>`: Nsight Compute's `--cache-control` -- `all` (its default: every
+#: cache flushed before each replay pass, so a pass starts cold) or `none` (the caches as the task and the passes before left
+#: them: a kernel measured on a warmed working set)
+CACHE_ITEM = "cache-control="
+CACHE_MODES = ("all", "none")
 
 
 def _items(specs: list[str]) -> list[str]:
@@ -278,28 +284,38 @@ def _items(specs: list[str]) -> list[str]:
 
 def profile_items(specs: list[str]) -> tuple[list[str], list[str]]:
     """The sections and the metrics of `--profile SPEC`s: each a comma list; an item with `__` is a metric (Nsight Compute's
-    names are `unit__counter...`), the clock item (`CLOCK_ITEM`) neither, any other a section identifier
+    names are `unit__counter...`), the clock and cache items (`CLOCK_ITEM`, `CACHE_ITEM`) neither, any other a section identifier
     (`SourceCounters`, `MemoryWorkloadAnalysis_Tables`)."""
-    items = [i for i in _items(specs) if not i.startswith(CLOCK_ITEM)]
+    items = [i for i in _items(specs) if not i.startswith((CLOCK_ITEM, CACHE_ITEM))]
     return [i for i in items if "__" not in i], [i for i in items if "__" in i]
+
+
+def _mode(specs: list[str], item: str, modes: tuple[str, ...]) -> str | None:
+    found = [i[len(item):] for i in _items(specs) if i.startswith(item)]
+    if len(found) > 1 or any(m not in modes for m in found):
+        raise ToolError(f"{','.join(specs)!r}: at most one {item}<mode> item, a mode of {', '.join(modes)}")
+    return found[0] if found else None
 
 
 def clock_control(specs: list[str]) -> str | None:
     """The clock item's mode of `--profile SPEC`s (`CLOCK_ITEM`), or None (the profiler's default) where none is given;
     one of `CLOCK_MODES`, at most once."""
-    modes = [i[len(CLOCK_ITEM):] for i in _items(specs) if i.startswith(CLOCK_ITEM)]
-    if len(modes) > 1 or any(m not in CLOCK_MODES for m in modes):
-        raise ToolError(f"{','.join(specs)!r}: at most one {CLOCK_ITEM}<mode> item, a mode of {', '.join(CLOCK_MODES)}")
-    return modes[0] if modes else None
+    return _mode(specs, CLOCK_ITEM, CLOCK_MODES)
+
+
+def cache_control(specs: list[str]) -> str | None:
+    """The cache item's mode of `--profile SPEC`s (`CACHE_ITEM`), or None (the profiler's default) where none is given;
+    one of `CACHE_MODES`, at most once."""
+    return _mode(specs, CACHE_ITEM, CACHE_MODES)
 
 
 def profile_command(out: Path, specs: list[str], toolkit: str | None = None) -> list[str]:
     """The prefix a task runs under to be profiled into the run's directory `out`: only its marked regions, the sections and
-    metrics of `specs`, and the clock item's mode where it gives one (`clock_control`)."""
+    metrics of `specs`, and the clock and cache items' modes where it gives them (`clock_control`, `cache_control`)."""
     sections, metrics = profile_items(specs)
-    clock = clock_control(specs)
+    clock, cache = clock_control(specs), cache_control(specs)
     return [tool("ncu", toolkit), "--profile-from-start", "off", "--export", str(out / REPORT),
-            *(["--clock-control", clock] if clock else []),
+            *(["--clock-control", clock] if clock else []), *(["--cache-control", cache] if cache else []),
             *[arg for s in sections for arg in ("--section", s)], *(["--metrics", ",".join(metrics)] if metrics else [])]
 
 

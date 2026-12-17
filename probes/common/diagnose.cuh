@@ -14,6 +14,7 @@
 // count beside it (`counter_cycles`: an SM whose warps idle undercounts, docs/specs/probes/clocks.md#light-load); a role's
 // stamps are its cycle counter's, scaled by its CTA's nanoseconds a count (`stamp_ns`'s: the global timer's from the span's start).
 #pragma once
+#include <cuda_profiler_api.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -130,6 +131,9 @@ struct Diag {
   std::vector<double> counter_ghz;
   //: whether a case's timed launches stopped at one whose wait gave up (fewer samples than asked)
   bool stopped = false;
+  //: THE PROFILED PASS (`--profiled`): a case's warm-up, then ONE launch inside the profiler's region (`cudaProfilerStart` and
+  //: `cudaProfilerStop`: `warpline run --profile` captures it and nothing else), its checks whole, its timing the profiler's
+  bool profiled = false;
 };
 
 // ---- device helpers every diagnostic kernel shares
@@ -278,12 +282,13 @@ void occupy(K kernel, int own_dynamic = 0) {
   CK(cudaFuncSetAttribute(kernel, cudaFuncAttributeMaxDynamicSharedMemorySize, kDiagOccupy + own_dynamic));
 }
 
-//: THE TIMED LAUNCHES of a case: a warm-up, then kDiagRepeats launches (the correctness pass: one, no warm-up), each a sample;
+//: THE TIMED LAUNCHES of a case: a warm-up, then kDiagRepeats launches (the correctness pass: one, no warm-up; the profiled pass:
+//: one, inside the profiler's region), each a sample;
 //: the card's clock sampled across them (`x.nvml_mhz`), each launch's counter clock (`x.counter_ghz`). They STOP at the first
 //: launch after which a wait had given up (`poll_waits`; `x.stopped`)
 template <class Launch>
 std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagRepeats, bool timer_stamps = false) {
-  const int n = x.quick ? 1 : repeats;
+  const int n = x.quick || x.profiled ? 1 : repeats;
   std::vector<Sample> out;
   x.counter_ghz.clear();
   if (!x.quick) {
@@ -302,10 +307,12 @@ std::vector<Sample> timed(Diag& x, int ctas, Launch launch, int repeats = kDiagR
   card.start();
   for (int i = 0; i < n; ++i) {
     CK(cudaMemset(x.stamps, 0, static_cast<size_t>(ctas) * kStampWords * 8));
+    if (x.profiled) CK(cudaProfilerStart());
     CK(cudaEventRecord(e0));
     launch();
     CK(cudaEventRecord(e1));
     CK(cudaDeviceSynchronize());
+    if (x.profiled) CK(cudaProfilerStop());
     CK(cudaGetLastError());
     std::vector<Span> s(ctas);
     std::vector<unsigned long long> st(static_cast<size_t>(ctas) * kStampWords);
@@ -418,11 +425,11 @@ inline void write_result(Diag& x, Result& r) {
               ", \"samples\": " + json_list(s.samples) + "}";
   const DiagCase& c = *r.c;
   std::fprintf(x.out,
-               "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s, \"checks\": [%s], "
+               "{\"case\": %s, \"group\": %d, \"tier\": \"%s\", \"device\": %s, \"params\": {%s}, \"quick\": %s,%s \"checks\": [%s], "
                "\"waits_gave_up\": %llu, \"stopped\": %s, \"clock\": {\"card_mhz\": %.1f, \"counter_ghz\": %s, \"locked_mhz\": %d}, "
                "\"series\": {%s}%s%s}\n",
                json_text(c.id).c_str(), c.group, tier_name(c.tier), json_text(x.d.name).c_str(), c.params.c_str(),
-               x.quick ? "true" : "false", checks.c_str(), take_waits(), x.stopped ? "true" : "false", x.nvml_mhz,
+               x.quick ? "true" : "false", x.profiled ? " \"profiled\": true," : "", checks.c_str(), take_waits(), x.stopped ? "true" : "false", x.nvml_mhz,
                json_list(x.counter_ghz).c_str(), x.locked_mhz, series.c_str(), r.extra.empty() ? "" : ", ", r.extra.c_str());
   std::fflush(x.out);
 }
@@ -464,7 +471,8 @@ inline int write_cases(const char* path, const std::vector<DiagCase>& cases, con
   return 0;
 }
 
-//: `--cases OUT.json` or `--diagnose OUT.jsonl COMMIT [--quick] CASE...` (each case's line appended to OUT.jsonl as it ends)
+//: `--cases OUT.json` or `--diagnose OUT.jsonl COMMIT [--quick | --profiled] CASE...` (each case's line appended to OUT.jsonl as
+//: it ends)
 inline int diagnose(int argc, char** argv, const std::vector<DiagCase>& cases, const std::string& file, int major, int minor) {
   const std::string mode = argv[1];
   if (mode == "--cases") {
@@ -475,7 +483,7 @@ inline int diagnose(int argc, char** argv, const std::vector<DiagCase>& cases, c
     return write_cases(argv[2], cases, file);
   }
   if (mode != "--diagnose" || argc < 4) {
-    std::fprintf(stderr, "usage: %s --diagnose OUT.jsonl COMMIT [--quick] CASE...\n", argv[0]);
+    std::fprintf(stderr, "usage: %s --diagnose OUT.jsonl COMMIT [--quick | --profiled] CASE...\n", argv[0]);
     return 2;
   }
   Diag x;
@@ -484,6 +492,10 @@ inline int diagnose(int argc, char** argv, const std::vector<DiagCase>& cases, c
   for (int i = 4; i < argc; ++i) {
     if (std::string(argv[i]) == "--quick") {
       x.quick = true;
+      continue;
+    }
+    if (std::string(argv[i]) == "--profiled") {
+      x.profiled = true;
       continue;
     }
     const DiagCase* found = nullptr;

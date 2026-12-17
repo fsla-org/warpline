@@ -4,7 +4,9 @@
 // K-major with no swizzle. WARP 0 of a CTA an SM ISSUES as `tcgen05_rate` does (the whole warp in the loop, one lane
 // `elect.sync` chose once before it predicating each step and commit: the steps back to back in the SASS), STEPS steps a commit
 // group, each group committed to a barrier (two, alternately) and the group before it waited for (two groups in flight), swept
-// over 16, 32 and 64 steps a group; CHAINS accumulators: one (`chain` true: every step into the one before it) or two
+// over 16, 32, 64, 128, 256, 512 and 1,024 steps a group (a group past 64 steps its chunks of 64, `tc_chunk`: the group's own
+// cost, its commit's and its wait's round trip, is paid once a group, so a narrow N's step approaches its bound as the group
+// deepens -- the pipe's N / 2 cycles TS, the shared-memory port's (4,096 + 32 N) / 128 SS -- by half the rest a doubling); CHAINS accumulators: one (`chain` true: every step into the one before it) or two
 // alternating a step (`chain` false: the intra's levels alternate, each its own accumulator). A step is one warp instruction.
 // EXACT: A's bytes alternate 129 and 255 along K and B's are 1 (a signed reading of A differs), so a step adds 16 x 129 +
 // 16 x 255 = 6,144 to every cell of its accumulator, and every cell of each accumulator holds 6,144 x its steps (8,192 of the
@@ -92,10 +94,15 @@ __global__ void __launch_bounds__(kThreads, 1) tc_i8_steps(int groups, int fill,
     constexpr uint32_t idesc = idesc_u8(128, N);
 #pragma unroll 1
     for (int g = 0; g < groups; ++g) {
+      //: a group deeper than kTcChunk is its chunks, each kTcChunk steps unrolled and back to back, a loop's back edge between
+      //: them (no wait, no commit: one commit group)
+#pragma unroll 1
+      for (int r = 0; r < STEPS / tc_chunk(STEPS); ++r) {
 #pragma unroll
-      for (int k = 0; k < STEPS; ++k) {
-        const uint32_t accumulate = g != 0 || k >= CHAINS;
-        i8_step<ATMEM>(t + (k % CHAINS) * N, t + kI8A, a, b, idesc, accumulate, one);
+        for (int k = 0; k < tc_chunk(STEPS); ++k) {
+          const uint32_t accumulate = g != 0 || r != 0 || k >= CHAINS;
+          i8_step<ATMEM>(t + (k % CHAINS) * N, t + kI8A, a, b, idesc, accumulate, one);
+        }
       }
       tc_commit_warp((g & 1) ? bar1 : bar0, one);
       if (g >= 1) tc_wait((g & 1) ? bar0 : bar1, ((g - 1) >> 1) & 1);   // the group before it
@@ -158,7 +165,7 @@ __global__ void __launch_bounds__(kThreads, 1) tc_i8_gram(uint32_t* wrong) {
 //: the `tensor` row of one form: N, A's source, its accumulators, swept over the steps a group
 template <int N, bool ATMEM, int CHAINS>
 void tc_i8_row(Device& d) {
-  std::optional<Row> row = sweep<16, 32, 64>([&](auto n) -> std::optional<Row> {
+  std::optional<Row> row = sweep<16, 32, 64, 128, 256, 512, 1024>([&](auto n) -> std::optional<Row> {
     constexpr int T = decltype(n)::value;
     const int groups = kTcSteps / T, S = d.sms;
     const auto kernel = tc_i8_steps<N, ATMEM, CHAINS, T>;

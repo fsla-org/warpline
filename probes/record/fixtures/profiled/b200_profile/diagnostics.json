@@ -1,0 +1,24 @@
+{
+ "format": "warpline-diagnostics/1",
+ "phase": "profile",
+ "program": "sm100a.bin",
+ "commit": "c0ffee",
+ "card": "NVIDIA B200",
+ "locked_mhz": 1500,
+ "cases": 2,
+ "written": 1,
+ "missing": [],
+ "process_failures": [],
+ "profile": [
+  "SourceCounters,SchedulerStats,WarpStateStats,clock-control=none,cache-control=none"
+ ],
+ "states": {
+  "g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4": {
+   "dir": "g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4"
+  },
+  "g9.store.direct.w4": {
+   "dir": "g9.store.direct.w4",
+   "how": "crashed: the process exited 2"
+  }
+ }
+}

@@ -129,6 +129,21 @@ class Arguments(Run):
             with self.assertRaises(runner.ToolError):
                 runner.clock_control(bad)
 
+    def test_the_cache_item_sets_the_profiler_s_cache_control_and_is_no_section(self):
+        """A kernel measured on a warmed working set profiles with `--cache-control none`: the profiler's default flushes every
+        cache before each replay pass."""
+        specs = ["SourceCounters,cache-control=none,clock-control=none", "dram__bytes_read.sum"]
+        self.assertEqual(runner.profile_items(specs), (["SourceCounters"], ["dram__bytes_read.sum"]))
+        self.assertEqual(runner.cache_control(specs), "none")
+        self.assertIsNone(runner.cache_control(["SourceCounters"]))
+        (self.tmp / "ncu").write_text("")
+        command = runner.profile_command(self.out, specs, toolkit=str(self.tmp))
+        self.assertEqual(command[command.index("--cache-control") + 1], "none")
+        self.assertNotIn("--cache-control", runner.profile_command(self.out, ["SourceCounters"], toolkit=str(self.tmp)))
+        for bad in (["cache-control=some"], ["cache-control=none,cache-control=all"]):
+            with self.assertRaises(runner.ToolError):
+                runner.cache_control(bad)
+
 
 class Collecting(Run):
     def test_a_stamped_run_collects_the_records_and_writes_what_run_manifest_writes(self):
