@@ -174,6 +174,31 @@ class Issue(unittest.TestCase):
         self.assertIn("its 400 waits' retries counted none", "\n".join(said))
 
 
+class BlackwellSteps(unittest.TestCase):
+    """A Blackwell tensor step's usage keyed off its instruction descriptor with the situation it states (where its A comes
+    from), priced at the matching points of its tensor row; one no row prices (a situation the row holds no point of, an
+    unkeyed step) named unpriced, its warp instructions at the front end's cap all the same."""
+
+    ROWS = [{"stream": "issue", "rate": 4},
+            {"stream": "tensor", "shape": "m128n64k16", "dtype": "bf16.f32", "points": [{"a_tmem": True, "rate": 0.03125}]}]
+    KERNEL = {"issue": {}, "tensor": {"m128n64k16.bf16.f32@a_tmem=true": 64, "m128n64k16.bf16.f32@a_tmem=false": 16,
+                                      "UTCHMMA": 48},
+              "shared": {"read": 0, "write": 0}, "page": {"instructions": 128, "retries": 0, "copies": {"wavefronts": 0, "ideal": 0}}}
+
+    def test_a_keyed_step_at_its_situation_and_the_rest_named_and_issued(self):
+        card = {**CARD, "rows": self.ROWS}
+        part, said = floor.run_floor(self.KERNEL, None, {"sm__cycles_elapsed.avg.per_second": 1e9, "launch__grid_size": 4},
+                                     facts.load_rates(json.dumps(card)))
+        self.assertEqual(floor.tensor_key("m128n64k16.bf16.f32@a_tmem=true"), (("m128n64k16", "bf16.f32"), (("a_tmem", True),)))
+        #: the TS steps at their row: 64 a 4 SMs at 1/32 a cycle; every step's warp instruction at the cap: 128 over 4 SMs at 4
+        self.assertEqual(part["streams"]["tensor m128n64k16 bf16.f32"]["cycles"], 64 / 4 * 32)
+        self.assertEqual(part["streams"]["issue"]["cycles"], 128 / 4 / 4)
+        text = "\n".join(said)
+        for path in ("tensor/m128n64k16.bf16.f32@a_tmem=false", "tensor/UTCHMMA"):
+            self.assertIn(f"{path} is priced by no row of test card's: left out of the floor, its warp instructions counted at "
+                          f"the front end's cap (issue)", text)
+
+
 class RealCut(Written):
     """A real cut of an H100 session (`tests/checker/fixtures/usage_real/`): the regions sum to the launch on every stream both
     price from the page, and where the launch reads a counter instead no region claims more of it than the launch."""

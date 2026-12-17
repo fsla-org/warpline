@@ -22,6 +22,7 @@ checker_fixtures(
         "//examples/checker:collectives": "sass cfg.dot res names",
         "//examples/checker:mma": "sass cfg.dot res names",
         "//examples/checker:tcgen05": "sass cfg.dot res names lines",
+        "//examples/checker:descriptors": "sass cfg.dot res names",
         "//examples/checker:step_rules.serialized": "sass cfg.dot res names",
         "//examples/checker:step_rules.fenced": "sass cfg.dot res names",
         "//examples/checker:step_rules.mixed_shapes": "sass cfg.dot res names",
@@ -93,6 +94,7 @@ checker_fixtures(
         "//examples/checker:collectives": "collectives",
         "//examples/checker:mma": "mma",
         "//examples/checker:tcgen05": "tcgen05",
+        "//examples/checker:descriptors": "descriptors",
         "//examples/checker:step_rules.serialized": "rules/step_serialized/serialized rules/accumulator_moved/serialized rules/wait_all_with_work/serialized",
         "//examples/checker:step_rules.fenced": "rules/step_serialized/fenced rules/accumulator_moved/fenced",
         "//examples/checker:step_rules.mixed_shapes": "rules/step_serialized/mixed_shapes rules/accumulator_moved/mixed_shapes",
@@ -174,6 +176,14 @@ filegroup(
     visibility = ["//tests:__subpackages__"],
 )
 
+#: a real sm_100a kernel's listing (`<address> <instruction>` a line), whose tensor steps' instruction descriptor is one of two
+#: constants selected at run time
+filegroup(
+    name = "descriptor_listing",
+    srcs = glob(["descriptor_listing/**"], allow_empty = False),
+    visibility = ["//tests:__subpackages__"],
+)
+
 filegroup(
     name = "exports",
     srcs = glob(["exports/**"], allow_empty = False),
@@ -236,6 +246,7 @@ filegroup(
         ":builds",
         ":built",
         ":cfg",
+        ":descriptor_listing",
         ":exports",
         ":lines",
         ":notices",

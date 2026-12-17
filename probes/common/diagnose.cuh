@@ -41,7 +41,7 @@ struct Diag;
 struct DiagCase;
 using DiagRun = void (*)(Diag&, const DiagCase&);
 
-//: A CASE: its identifier (unique), its group (1 to 6, the order the session runs them in), its tier (core results first, then
+//: A CASE: its identifier (unique), its group (1 to 8, the order the session runs them in), its tier (core results first, then
 //: the sweeps, then the optional refinements), the function and parameters that run it, its parameters as JSON members (its
 //: identity in the result), what it measures, whether it is RUN (`supported`: an item not implemented is listed, never run, the
 //: reason in `about`), whether it is ISOLATED (the runner gives it a process of its own, early in the correctness pass: a shape

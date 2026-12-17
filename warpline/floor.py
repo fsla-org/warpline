@@ -1233,6 +1233,19 @@ def _launch_issue(issue: dict[str, float], tensor: float, counted: float) -> tup
     return classes | ({UNCLASSED: rest} if rest > 0 else {}), over
 
 
+def tensor_key(key: str) -> tuple[tuple[str, str], tuple]:
+    """A run usage's tensor key, `<shape>.<dtype>[@<situation key>=<value>,...]` (`m128n64k16.bf16.f32@a_tmem=true`: the
+    situation the instruction states), as a tensor usage's key and situation; an unkeyed MMA's (`UTCHMMA`) is its opcode, a
+    key no row has."""
+    name, _, where = key.partition("@")
+    shape, _, dtype = name.partition(".")
+    situation = []
+    for pair in filter(None, where.split(",")):
+        k, _, v = pair.partition("=")
+        situation.append((k, {"true": True, "false": False}.get(v, int(v) if v.isdigit() else v)))
+    return (shape, dtype), tuple(situation)
+
+
 def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
     """A run's usage (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read|write`, `shared_port/<op>`, `l2/bytes`,
     `hbm/read|write`) as the pricing primitive's usages, each with its path: an asynchronous copy's landing at the card's
@@ -1243,8 +1256,7 @@ def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
     for klass, n in usage.get("issue", {}).items():
         out.append((f"issue/{klass}", pricing.Usage("issue", n, (klass,))))
     for key, n in usage.get("tensor", {}).items():
-        shape, _, dtype = key.partition(".")
-        out.append((f"tensor/{key}", pricing.Usage("tensor", n, (shape, dtype))))
+        out.append((f"tensor/{key}", pricing.Usage("tensor", n, *tensor_key(key))))
     for op in ("read", "write"):
         out.append((f"shared/{op}", pricing.Usage(f"shared.{op}", usage.get("shared", {}).get(op, 0))))
         out.append((f"hbm/{op}", pricing.Usage(f"hbm.{op}", usage.get("hbm", {}).get(op, 0))))
@@ -1269,14 +1281,18 @@ def price_run(usage: dict, rates: Rates, sms: int, clock_ghz: float) -> RunPrice
     """A run's usage at the card's best rates, its work spread over `sms` SMs, at the SM clock `clock_ghz`: each stream's cycles
     with nothing stalled, through the pricing primitive (an issue class at its own row where the card has one and every
     instruction at the front end's cap, `issue`; an MMA at its tensor row and the cap). A usage no row prices (a tensor shape
-    the card has no probe of) is left out and named (`unpriced`)."""
+    the card has no probe of, an unkeyed MMA) is left out and named (`unpriced`); an MMA's warp instructions are counted at the
+    front end's cap all the same (an issue usage of no class of its own, `tensor`), so no MMA leaves the issue's floor."""
     items = _usages(usage)
     unpriced = []
     while True:
         p = pricing.price(rates, [u for _, u in items], rates.sms, sms, clock_ghz)
         if p.refused < 0:
             break
-        unpriced.append(items.pop(p.refused)[0])
+        path, refused = items.pop(p.refused)
+        unpriced.append(path)
+        if refused.kind == "tensor":
+            items.append((path, pricing.Usage("issue", refused.amount, ("tensor",))))
     rows = []
     for r, cycles, ns in p.rows:
         paths = tuple(path for path, u in items if pricing.prices(rates, r, u, rates.sms))
@@ -1382,7 +1398,9 @@ def run_floor(kernel: dict, regions: dict | None, counters: dict | None, rates: 
                     f"), from the page's threads and access sizes, never a shared write: their {copies.get('wavefronts', 0):.10g} "
                     f"data-stage wavefronts ({copies.get('ideal', 0):.10g} ideal) are a figure, not priced")
     price = price_run(usage, rates, sms, clock)
-    said += [f"note: floor: {path} is priced by no row of {rates.device}'s: left out of the floor" for path in price.unpriced]
+    said += [f"note: floor: {path} is priced by no row of {rates.device}'s: left out of the floor" +
+             (", its warp instructions counted at the front end's cap (issue)" if path.startswith("tensor/") else "")
+             for path in price.unpriced]
     said += _said_rows(usage, kernel.get("kinds", {}), rates, clock)
     out = {"clock_ghz": round(clock, 6), "sms": sms, "usage": usage, "sources": sources, **_figures(price)}
     if page:

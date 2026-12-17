@@ -43,7 +43,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(seen), len(self.cases))
 
     def test_every_group_has_core_cases(self):
-        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6})
+        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6, 7, 8})
 
     def test_an_omitted_item_says_why_and_is_never_run(self):
         omitted = [c for c in self.cases if not c["supported"]]
@@ -75,6 +75,8 @@ class Manifest(unittest.TestCase):
         """M128 kind::f16 at N not a multiple of 16 (PTX-legal: N 8 to 256 in steps of 8): each such case runs, isolated,
         and the width 8 columns wider runs beside the comparison's and the burst's."""
         for c in self.cases:
+            if c["group"] > 6:
+                continue
             p = c["params"]
             f16_n = int(p["f16"].split("n")[1].split("k")[0]) if "f16" in p else None
             restricted = (p.get("m") == 128 and p.get("dtype") == "bf16.f32" and p.get("burst") != 0 and p.get("n", 16) % 16) or \
@@ -117,6 +119,64 @@ class Manifest(unittest.TestCase):
             self.assertEqual(tier[f"g6.mix.{mix}.red.shared_rows"], "sweep")
         self.assertEqual(len(tier), 4 * 7 + 2 * 7 + 6)
         self.assertFalse(any(c["isolated"] for c in self.cases if c["group"] == 6))
+
+    def test_the_intras_request_is_whole(self):
+        """Group 7: four i8 accumulators at N32 and N64, SS and TS, at every depth (N128 listed with why); the commit group's
+        three forms, each body and 1 and 2 in flight, isolated where its bf16 steps run (M128 at N72 or N136); the fragment's
+        two forms on 4, 8 and 16 warps, 1 and 2 in flight, alone and beside WIDE (beside isolated); the drain's every path alone
+        and beside; the bulk copies of 1 to 64 KiB, 16 of 1 KiB a slot, beside the steps and the steps alone, and the tensor
+        map's box; the bf16 Gram optional; tcgen05.cp listed with why."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 7}
+        for n in (32, 64):
+            for a in ("ss", "ts"):
+                for depth in (16, 32, 64):
+                    self.assertTrue(by[f"g7.u8.c4.m128.n{n}.{a}.d{depth}"]["supported"])
+        for a in ("ss", "ts"):
+            self.assertFalse(by[f"g7.u8.c4.m128.n128.{a}"]["supported"])
+        for form in ("wide", "wide_n32", "narrow"):
+            for body in ("both", "i8_alone", "bf16_alone"):
+                for f in (1, 2):
+                    case = by[f"g7.group.{form}.{body}.f{f}"]
+                    self.assertEqual((case["tier"], case["isolated"]), ("core", body != "i8_alone"))
+        for side in ("per_level", "pairwise"):
+            for w in (4, 8, 16):
+                for f in (1, 2):
+                    for where in ("alone", "beside"):
+                        self.assertEqual(by[f"g7.fragment.{side}.w{w}.f{f}.{where}"]["isolated"], where == "beside")
+        for drain in ("bulk32768", "bulk4096", "bulk256", "red_v2", "red_v4", "stage", "reduce"):
+            for where in ("alone", "beside"):
+                self.assertIn(f"g7.drain.{drain}.{where}", by)
+        for copy in ("bulk.1k", "bulk.2k", "bulk.16k", "bulk.32k", "bulk.64k", "bulk.1k.x16", "beside_steps.16k", "steps_alone.16k",
+                     "tensor_map.64x128.sw128"):
+            self.assertEqual(by[f"g7.copy.{copy}"]["tier"], "core")
+        for fill in ("all255", "mixed"):
+            self.assertEqual(by[f"g7.bf16_gram.{fill}"]["tier"], "optional")
+        self.assertFalse(by["g7.tcgen05_cp.u8"]["supported"])
+
+    def test_the_observer_under_load_is_whole(self):
+        """Group 8: the four matched L1-bypass cells (16-byte cp.async .cg and .ca, adjacent and scattered) on both working sets
+        with the idle and arithmetic controls, under the BFLY and LDS observers (core); 8 and 12 traffic warps, the 4-byte copy,
+        LDG, REDG, the same-address and colliding controls and the IDX observers (sweep); S2R, the counters and REDG's source
+        lifetime listed with why."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 8}
+        for obs in ("shfl.bfly", "lds.chase"):
+            self.assertEqual(by[f"g8.{obs}.idle.t0"]["tier"], "core")
+            self.assertEqual(by[f"g8.{obs}.arith.t4"]["tier"], "core")
+            for policy in ("cg", "ca"):
+                for spread in ("adjacent", "scattered"):
+                    for ws in ("l2", "l1"):
+                        self.assertEqual(by[f"g8.{obs}.cp.async.{policy}.16.{spread}.{ws}.t4"]["tier"], "core")
+                    for t in (8, 12):
+                        self.assertEqual(by[f"g8.{obs}.cp.async.{policy}.16.{spread}.l2.t{t}"]["tier"], "sweep")
+            for traffic in ("cp.async.ca.4", "ldg.4", "redg.f32x2"):
+                for spread in ("adjacent", "scattered"):
+                    self.assertIn(f"g8.{obs}.{traffic}.{spread}.l2.t4", by)
+            self.assertIn(f"g8.{obs}.ldg.4.same.l2.t4", by)
+            self.assertIn(f"g8.{obs}.redg.f32x2.adjacent.l2.collide.t4", by)
+        for gap in (0, 8, 24):
+            self.assertIn(f"g8.shfl.idx_pair.gap{gap}.cp.async.cg.16.scattered.l2.t4", by)
+        for omitted in ("g8.s2r.tid", "g8.counters.l1_bypass", "g8.redg_lifetime"):
+            self.assertFalse(by[omitted]["supported"])
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:
@@ -358,6 +418,9 @@ class Reader(unittest.TestCase):
                      "light load"):
             self.assertIn(flag, ld)
         self.assertIn("g1.m128.columns.n72.d8: valid", self.text)
+        #: the intra's and the observer's groups read as any other: their series and checks
+        self.assertIn("g7.group.wide.both.f2: valid", self.text)
+        self.assertIn("g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4: valid", self.text)
 
     def test_the_readers_flags(self):
         lines = {line.split(":")[0]: line for line in self.text.splitlines() if line.startswith("g")}

@@ -29,9 +29,9 @@ struct Fragments {
   uint32_t a[4], b[2];
 };
 
-//: TENSOR: ACC independent m16n8k16 f16 MMAs into f32 a trip a warp; A all 1.0, B all 2^-8, so each MMA adds 16 x 2^-8 = 1/16
-//: to every accumulator, exactly. The trip is its MMAs and the loop's own instructions (`Fragments`)
-template <int ACC, int BOUND = kThreads>
+//: TENSOR: ACC independent m16n8k16 MMAs into f32 a trip a warp, f16 inputs or (BF16) bf16; A all 1.0, B all 2^-8, so each MMA
+//: adds 16 x 2^-8 = 1/16 to every accumulator, exactly. The trip is its MMAs and the loop's own instructions (`Fragments`)
+template <int ACC, int BOUND = kThreads, bool BF16 = false>
 __global__ void __launch_bounds__(BOUND, 1) mma_loop(int iters, const Fragments* fragments, float* out, Span* s) {
   const Fragments f = *fragments;
   float c[ACC][4] = {};
@@ -39,11 +39,18 @@ __global__ void __launch_bounds__(BOUND, 1) mma_loop(int iters, const Fragments*
 #pragma unroll 1
   for (int it = 0; it < iters; ++it) {
 #pragma unroll
-    for (int m = 0; m < ACC; ++m)
-      asm volatile(
-          "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};"
-          : "+f"(c[m][0]), "+f"(c[m][1]), "+f"(c[m][2]), "+f"(c[m][3])
-          : "r"(f.a[0]), "r"(f.a[1]), "r"(f.a[2]), "r"(f.a[3]), "r"(f.b[0]), "r"(f.b[1]));
+    for (int m = 0; m < ACC; ++m) {
+      if constexpr (BF16)
+        asm volatile(
+            "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};"
+            : "+f"(c[m][0]), "+f"(c[m][1]), "+f"(c[m][2]), "+f"(c[m][3])
+            : "r"(f.a[0]), "r"(f.a[1]), "r"(f.a[2]), "r"(f.a[3]), "r"(f.b[0]), "r"(f.b[1]));
+      else
+        asm volatile(
+            "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0, %1, %2, %3}, {%4, %5, %6, %7}, {%8, %9}, {%0, %1, %2, %3};"
+            : "+f"(c[m][0]), "+f"(c[m][1]), "+f"(c[m][2]), "+f"(c[m][3])
+            : "r"(f.a[0]), "r"(f.a[1]), "r"(f.a[2]), "r"(f.a[3]), "r"(f.b[0]), "r"(f.b[1]));
+    }
   }
   span_end(s);
   float* o = out + (blockIdx.x * kThreads + threadIdx.x) * ACC * 4;
@@ -106,26 +113,28 @@ __global__ void __launch_bounds__(kThreads, 1) issue_float(int iters, float* out
   for (int j = 0; j < CHAINS; ++j) outf[(blockIdx.x * kThreads + threadIdx.x) * CHAINS + j] = x[j];
 }
 
-//: the fragments: A's f16 pairs all 1.0, B's all 2^-8
+//: the fragments: A's f16 pairs all 1.0, B's all 2^-8; and bf16's
 constexpr Fragments kOnes{{0x3C003C00u, 0x3C003C00u, 0x3C003C00u, 0x3C003C00u}, {0x1C001C00u, 0x1C001C00u}};
+constexpr Fragments kOnesBf16{{0x3F803F80u, 0x3F803F80u, 0x3F803F80u, 0x3F803F80u}, {0x3B803B80u, 0x3B803B80u}};
 
-//: TENSOR: m16n8k16, f16 in, f32 accumulated, at `W` warpgroups' warps a CTA (4W warps), ACC accumulators a warp: the
-//: timed launch of `mma_loop<ACC>`, its rate an MMA warp instruction a cycle an SM, its row the situation's
-template <int ACC, int BOUND = kThreads>
+//: TENSOR: m16n8k16, f16 (or BF16 bf16) in, f32 accumulated, at `W` warpgroups' warps a CTA (4W warps), ACC accumulators a warp:
+//: the timed launch of `mma_loop<ACC>`, its rate an MMA warp instruction a cycle an SM, its row the situation's
+template <int ACC, int BOUND = kThreads, bool BF16 = false>
 std::optional<Row> mma_situated(Device& d, std::string_view fact, const Fragments* ones, int W) {
   const int S = d.sms, threads = W * 128;
   constexpr int iters = kMmaAll / ACC;
   const bool chain = ACC == 1;
+  const std::string in = BF16 ? "bf16" : "f16";
   return measure(d, S, static_cast<double>(ACC) * iters * (threads / 32) * S,
-                 {std::string(fact), ", \"shape\": \"m16n8k16\", \"dtype\": \"f16.f32\", \"warpgroups\": " +
+                 {std::string(fact), ", \"shape\": \"m16n8k16\", \"dtype\": \"" + in + ".f32\", \"warpgroups\": " +
                                          std::to_string(W) + ", \"chain\": " + (chain ? "true" : "false") +
                                          ", \"a_registers\": true",
-                  "mma.sync m16n8k16 f16 into f32: " +
+                  "mma.sync m16n8k16 " + in + " into f32: " +
                       (chain ? std::string("one accumulator a warp, each MMA into the one before it")
                              : std::to_string(ACC) + " independent accumulators a warp") +
                       ", " + std::to_string(threads / 32) + " warps a CTA, the fragments read once, before the loop",
                   ""},
-                 [&] { mma_loop<ACC, BOUND><<<S, threads>>>(iters, ones, d.outf, d.spans); },
+                 [&] { mma_loop<ACC, BOUND, BF16><<<S, threads>>>(iters, ones, d.outf, d.spans); },
                  [&] {
                    std::vector<float> got(S * kThreads * ACC * 4);
                    CK(cudaMemcpy(got.data(), d.outf, got.size() * 4, cudaMemcpyDeviceToHost));
@@ -140,28 +149,35 @@ std::optional<Row> mma_situated(Device& d, std::string_view fact, const Fragment
 }
 
 //: TENSOR: m16n8k16 at each situation: 1 to 4 warpgroups' warps a CTA, each swept over its independent accumulators a warp
-//: (`chain` false) and a dependent chain (`chain` true, one accumulator a warp)
-inline void mma_rate_run(Device& d, std::string_view fact, const Measure&) {
+//: (`chain` false) and a dependent chain (`chain` true, one accumulator a warp); BF16 its bf16 inputs' row
+template <bool BF16>
+void mma_rows(Device& d, std::string_view fact) {
   static Fragments* ones = nullptr;
   if (!ones) {
     CK(cudaMalloc(&ones, sizeof(Fragments)));
-    CK(cudaMemcpy(ones, &kOnes, sizeof(Fragments), cudaMemcpyHostToDevice));
+    CK(cudaMemcpy(ones, BF16 ? &kOnesBf16 : &kOnes, sizeof(Fragments), cudaMemcpyHostToDevice));
   }
   for (int W = 1; W <= 4; ++W) {
     //: ONE WARPGROUP (4 warps a CTA) compiles for 128 threads, so each thread holds up to 255 registers, not the 512's 128: its
     //: sweep runs on to the registers' limit (`kMmaWide`), where the loop's own instructions are the least of a trip
     std::optional<Row> row =
         W == 1 ? sweep_to_limit<2, 4, 8, 16, 24, 32, 48, 60>(
-                     [&](auto n) { return mma_situated<decltype(n)::value, kWarpgroup>(d, fact, ones, W); })
-               : sweep<2, 4, 8, 16, 24>([&](auto n) { return mma_situated<decltype(n)::value>(d, fact, ones, W); });
+                     [&](auto n) { return mma_situated<decltype(n)::value, kWarpgroup, BF16>(d, fact, ones, W); })
+               : sweep<2, 4, 8, 16, 24>([&](auto n) { return mma_situated<decltype(n)::value, kThreads, BF16>(d, fact, ones, W); });
     if (row) d.rows.push_back(*row);
-    row = chained([&](auto n) { return mma_situated<decltype(n)::value>(d, fact, ones, W); });
+    row = chained([&](auto n) { return mma_situated<decltype(n)::value, kThreads, BF16>(d, fact, ones, W); });
     if (row) d.rows.push_back(*row);
   }
 }
 
-//: the warp-level MMA's rate, m16n8k16 f16 into f32 (a `tensor` row)
-constexpr Measure mma_rate() { return {&mma_rate_run}; }
+inline void mma_rate_run(Device& d, std::string_view fact, const Measure& m) {
+  if (m.a) mma_rows<true>(d, fact);
+  else mma_rows<false>(d, fact);
+}
+
+enum class MmaInputs : int { f16, bf16 };
+//: the warp-level MMA's rate, m16n8k16 f16 (or bf16) into f32 (a `tensor` row, `f16.f32` or `bf16.f32`)
+constexpr Measure mma_rate(MmaInputs inputs = MmaInputs::f16) { return {&mma_rate_run, inputs == MmaInputs::bf16 ? 1 : 0}; }
 
 enum class Issue : int { mix, float_pipe };
 

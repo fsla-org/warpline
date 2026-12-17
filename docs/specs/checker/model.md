@@ -178,7 +178,9 @@ A tensor step is ASYNC, SYNC or MBARRIER, its architecture's table says which (`
   CTA pair issues it). One thread issues it, its accumulator in tensor memory and A in shared memory (`gdesc[...]`) or tensor
   memory (`tmem[...]`), and a commit (`UTCBAR`, one of the kernel's `barriers`) arrives on a barrier when the steps before it
   complete; there is no group the model reads and no wait (the barrier's own wait is a `SYNCS` try-wait), and its shape is its
-  instruction descriptor's (`idesc[UR5]`, a register), so `commit` is false and `shape` and `operand_bytes` are None.
+  instruction descriptor's (`idesc[UR5]`, a register), so `commit` is false and `shape` and `operand_bytes` are None. The run's
+  usage reads that descriptor where the listing holds it as a constant (`warpline/checker/tcgen05.py`, [the run's
+  floor](../floor/floor.md#the-runs-floor)).
 
 A rule that reads steps states which kinds it reads ([the rules](../../guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them)):
 the rules about commit groups, waits and descriptors read `async` only; those about what surrounds a step (its branches,

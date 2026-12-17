@@ -41,12 +41,16 @@ enum KindOp : int {
   kStsLds,
   kFfma,
   kImadLop3,
+  kI2fS32,
+  kI2fS64,
+  kI2fU64,
   kKindOps
 };
 
 constexpr const char* kind_name(int op) {
   constexpr const char* names[] = {"IADD3", "LOP3", "SHF",  "IMAD", "IMAD.WIDE", "ISETP+SEL", "POPC",  "FLO", "BREV",
-                                   "SHFL",  "VOTE", "REDUX", "LDS", "STS",       "STS+LDS",   "FFMA", "IMAD+LOP3"};
+                                   "SHFL",  "VOTE", "REDUX", "LDS", "STS",       "STS+LDS",   "FFMA", "IMAD+LOP3",
+                                   "I2FP.F32.S32", "I2F.S64", "I2F.U64"};
   return names[op];
 }
 
@@ -70,7 +74,12 @@ constexpr const char* kind_step(int op) {
       "st.volatile.shared of the trip's index to the thread's own word, each a chain's word (no load: the stores alone)",
       "st.volatile.shared [a], a then a = ld.volatile.shared [a]: a store and the load of the same word, the load to its use",
       "x = x * 1 + 1 (fma.rn.f32)",
-      "IMAD and LOP3 steps alternating in each ring (the class's two pipes, if they are two)"};
+      "IMAD and LOP3 steps alternating in each ring (the class's two pipes, if they are two)",
+      "a = the f32 of c read as an s32 (cvt.rn.f32.s32: I2FP.F32.S32)",
+      "x.lo = the f32 of the register pair x read as an s64 (cvt.rn.f32.s64: I2F.S64 into the pair's own low word, its high "
+      "word held)",
+      "x.lo = the f32 of the register pair x read as a u64 (cvt.rn.f32.u64: I2F.U64 into the pair's own low word, its high "
+      "word held)"};
   return words[op];
 }
 
@@ -81,6 +90,10 @@ __host__ __device__ constexpr int kind_per_step(int op) {
   return op == kSetpSel || op == kStsLds || op == kRedux ? 2 : op == kImadWide ? 3 : 1;
 }
 
+//: a 64-bit conversion's kind: a chain a register PAIR, each step converting the pair into its own low word, its high word
+//: held (a ring of pairs converts each pair a step after another conversion of it, which the assembler finds and moves)
+__host__ __device__ constexpr bool pair_kind(int op) { return op == kI2fS64 || op == kI2fU64; }
+
 //: THE TRIP: kKindSteps steps of the kind a thread, whatever its chains (a ring kind's C rings x 3 registers x 32 / C rounds;
 //: a register kind's C chains x 96 / C rounds); kKindTable words a lane of the pointer chase's table
 constexpr int kKindSteps = 96, kKindTable = 64, kKindIters = 8192, kKindShort = 16;
@@ -89,11 +102,13 @@ constexpr int kKindWords = 96;
 
 __host__ __device__ constexpr bool ring_kind(int op) {
   return op == kIadd3 || op == kLop3 || op == kShf || op == kImad || op == kSetpSel || op == kPopc || op == kFlo ||
-         op == kBrev || op == kShfl || op == kRedux || op == kImadLop3;
+         op == kBrev || op == kShfl || op == kRedux || op == kImadLop3 || op == kI2fS32;
 }
 
 //: a thread's words of state: a ring kind 3 a chain (a 64-bit one 6), a register kind 1
-__host__ __device__ constexpr int kind_words(int op, int c) { return op == kImadWide ? 6 * c : ring_kind(op) ? 3 * c : c; }
+__host__ __device__ constexpr int kind_words(int op, int c) {
+  return op == kImadWide ? 6 * c : pair_kind(op) ? 2 * c : ring_kind(op) ? 3 * c : c;
+}
 
 //: the kind's instructions a trip, and every instruction of its loop (the kind's, the vote's predicates set and read back,
 //: and the loop's own counter, compare and branch; sm_80's 64-bit loop a fourth, under 0.4% of its trip, not counted): what
@@ -127,6 +142,8 @@ __device__ __forceinline__ void ring_step(uint32_t& a, uint32_t b, uint32_t c, b
 #if __CUDA_ARCH__ >= 800
     asm volatile("redux.sync.add.u32 %0, %1, 0xffffffff;" : "=r"(a) : "r"(c));
 #endif
+  } else if constexpr (OP == kI2fS32) {
+    asm volatile("{\n\t.reg .f32 f;\n\tcvt.rn.f32.s32 f, %1;\n\tmov.b32 %0, f;\n\t}" : "=r"(a) : "r"(c));
   } else if constexpr (OP == kImadLop3) {
     if (odd)
       asm volatile("lop3.b32 %0, %0, %1, %2, 0x78;" : "+r"(a) : "r"(b), "r"(c));
@@ -141,6 +158,18 @@ __device__ __forceinline__ void ring_step(uint32_t& a, uint32_t b, uint32_t c, b
 //: product the chain): the kind is the three, a measure alone, never its class's row
 __device__ __forceinline__ void wide_step(uint64_t& a, uint64_t b, uint64_t c) {
   asm volatile("{\n\t.reg .u32 l, h;\n\tmov.b64 {l, h}, %2;\n\tmad.wide.u32 %0, l, h, %1;\n\t}" : "=l"(a) : "l"(b), "l"(c));
+}
+
+//: a step of a 64-bit conversion's chain: x.lo = the f32 of the pair x read as an s64 (or, U64, a u64), x.hi held: the
+//: conversion's result is the pair's own low word, so no move joins it to the high one
+template <bool U64>
+__device__ __forceinline__ void convert_step(uint64_t& x) {
+  if constexpr (U64)
+    asm volatile("{\n\t.reg .f32 l;\n\t.reg .b32 lo, hi;\n\tcvt.rn.f32.u64 l, %0;\n\tmov.b64 {lo, hi}, %0;\n\t"
+                 "mov.b32 lo, l;\n\tmov.b64 %0, {lo, hi};\n\t}" : "+l"(x));
+  else
+    asm volatile("{\n\t.reg .f32 l;\n\t.reg .b32 lo, hi;\n\tcvt.rn.f32.s64 l, %0;\n\tmov.b64 {lo, hi}, %0;\n\t"
+                 "mov.b32 lo, l;\n\tmov.b64 %0, {lo, hi};\n\t}" : "+l"(x));
 }
 
 #define PROBES_R2(s) s s
@@ -211,6 +240,22 @@ __global__ void __launch_bounds__(kThreads, 1) kind_loop(int iters, uint32_t act
       for (int j = 0; j < C; ++j)
 #pragma unroll
         for (int k = 0; k < 3; ++k) o[3 * j + k] = x[j][k];
+    } else if constexpr (pair_kind(OP)) {
+      uint64_t x[C];
+#pragma unroll
+      for (int j = 0; j < C; ++j) x[j] = in[2 * j] | static_cast<uint64_t>(in[2 * j + 1]) << 32;
+#pragma unroll 1
+      for (int it = 0; it < iters; ++it) {
+#pragma unroll
+        for (int r = 0; r < kKindSteps / C; ++r)
+#pragma unroll
+          for (int j = 0; j < C; ++j) convert_step<OP == kI2fU64>(x[j]);
+      }
+#pragma unroll
+      for (int j = 0; j < C; ++j) {
+        o[2 * j] = static_cast<uint32_t>(x[j]);
+        o[2 * j + 1] = static_cast<uint32_t>(x[j] >> 32);
+      }
     } else if constexpr (OP == kImadWide) {
       uint64_t x[C][3];
 #pragma unroll
@@ -330,6 +375,11 @@ inline void host_ring_step(int op, HostWarp& w, int a, int b, int c, bool odd) {
       case kBrev: x = host_bits(z); break;
       case kShfl: x = cs[l ^ 1]; break;
       case kRedux: x = sum; break;
+      case kI2fS32: {
+        const float f = static_cast<float>(static_cast<int32_t>(z));
+        std::memcpy(&x, &f, 4);
+        break;
+      }
     }
   }
 }
@@ -342,6 +392,15 @@ void host_trips(HostWarp& w, long long trips) {
       for (int r = 0; r < kKindSteps / (3 * C); ++r)
         for (int k = 0; k < 3; ++k)
           for (int j = 0; j < C; ++j) host_ring_step(OP, w, 3 * j + k, 3 * j + (k + 1) % 3, 3 * j + (k + 2) % 3, (r * 3 + k + j) & 1);
+    } else if constexpr (pair_kind(OP)) {
+      //: a pair's conversion to an f32's bits, rounded to nearest as the instruction's .rn (the host's own rounding)
+      for (auto& v : w.lane)
+        for (int r = 0; r < kKindSteps / C; ++r)
+          for (int j = 0; j < C; ++j) {
+            const uint64_t p = v[2 * j] | static_cast<uint64_t>(v[2 * j + 1]) << 32;
+            const float f = OP == kI2fU64 ? static_cast<float>(p) : static_cast<float>(static_cast<int64_t>(p));
+            std::memcpy(&v[2 * j], &f, 4);
+          }
     } else if constexpr (OP == kImadWide) {
       for (auto& v : w.lane)
         for (int r = 0; r < kKindSteps / (3 * C); ++r)
@@ -403,7 +462,7 @@ template <int OP, int C>
 long long kind_wrong(const std::vector<uint32_t>& got, int ctas, int warp, long long trips, long long& checked) {
   HostWarp w;
   for (int l = 0; l < 32; ++l) w.lane[l] = kind_init(OP, warp * 32 + l);
-  constexpr bool simulated = ring_kind(OP) || OP == kImadWide || OP == kVote;
+  constexpr bool simulated = ring_kind(OP) || OP == kImadWide || pair_kind(OP) || OP == kVote;
   if constexpr (simulated) host_trips<OP, C>(w, trips);
   long long wrong = 0;
   for (int b = 0; b < ctas; ++b)
@@ -461,7 +520,7 @@ std::optional<Row> kind_measured(Device& d, Row head, uint32_t active, bool coun
 
 //: AN INSTRUCTION CLASS's kinds (`issue_kinds`): the checker's class (`warpline.checker.model.INSTRUCTION_CLASSES`, as a
 //: manifest spells it) and the kinds of it the probe measures, each one pipe's or unit's
-enum class KindClass : int { integer_address, select_compare, shuffle, shared_load, shared_store, other };
+enum class KindClass : int { integer_address, select_compare, shuffle, shared_load, shared_store, other, conversion_unit };
 
 constexpr const char* class_name(KindClass k) {
   return k == KindClass::integer_address ? "integer_address"
@@ -469,6 +528,7 @@ constexpr const char* class_name(KindClass k) {
        : k == KindClass::shuffle         ? "shuffle"
        : k == KindClass::shared_load     ? "shared_load"
        : k == KindClass::shared_store    ? "shared_store"
+       : k == KindClass::conversion_unit ? "conversion_unit"
                                          : "other";
 }
 
@@ -493,6 +553,8 @@ std::optional<Row> kind_swept(Device& d) {
   //: pipe's issue covers): the pairing on to 32, the 64-bit kind to the registers' limit (16 rings of 3 pairs: 96)
   else if constexpr (OP == kImadLop3) return sweep<2, 4, 8, 16, 32>(each);
   else if constexpr (OP == kImadWide) return sweep_to_limit<2, 4, 8, 16>(each);
+  //: the integer-to-float conversions to 8 chains, 16 warps x 8 independent conversions a trip (the intra's question)
+  else if constexpr (OP == kI2fS64 || OP == kI2fU64) return sweep<2, 4, 8>(each);
   else return sweep<2, 4, 8>(each);
 }
 
@@ -529,6 +591,9 @@ inline void issue_kinds_run(Device& d, std::string_view, const Measure& m) {
     case KindClass::shared_load: class_kinds<kLds>(d, KindClass::shared_load, true); break;
     case KindClass::shared_store: class_kinds<kSts>(d, KindClass::shared_store, true); break;
     case KindClass::other: class_kinds<kBrev>(d, KindClass::other, false); break;
+    //: the conversion unit's integer-to-float kinds, measures alone (the class's row is no fastest kind's: the 32-bit one
+    //: issues on another pipe than the 64-bit ones)
+    case KindClass::conversion_unit: class_kinds<kI2fS32, kI2fS64, kI2fU64>(d, KindClass::conversion_unit, false); break;
   }
 }
 
@@ -598,6 +663,20 @@ inline void placed_kinds_run(Device& d, std::string_view, const Measure& m) {
 
 //: the kinds in their placements (`issue.placed` measures)
 constexpr Measure placed_kinds() { return {&placed_kinds_run}; }
+
+//: THE INTEGER-TO-FLOAT CONVERSIONS PLACED: each kind's dependent chain on one warp (its latency, cycles a step = 1 / rate) and
+//: 8 chains on one warp (`issue.placed` measures)
+inline void placed_conversions_run(Device& d, std::string_view, const Measure&) {
+  placed<kI2fS32, 1>(d, 1, 1);
+  placed<kI2fS64, 1>(d, 1, 1);
+  placed<kI2fU64, 1>(d, 1, 1);
+  placed<kI2fS32, 8>(d, 1, 1);
+  placed<kI2fS64, 8>(d, 1, 1);
+  placed<kI2fU64, 8>(d, 1, 1);
+}
+
+//: the integer-to-float conversions in their placements: one warp, one chain and eight
+constexpr Measure placed_conversions() { return {&placed_conversions_run}; }
 
 //: BESIDE: a CTA of 32 warps an SM; the PROBE warp `probe` runs `iters` trips of 4 LOP3 rings, then raises the CTA's flag; the
 //: warps of `busy` run the same trips until they see it, each its trips counted; the rest wait at the span's barrier

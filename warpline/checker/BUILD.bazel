@@ -50,6 +50,7 @@ py_library(
         "lines.py",
         "runner.py",
         "sass_diff.py",
+        "tcgen05.py",
         "usage.py",
     ],
     visibility = ["//:__subpackages__"],

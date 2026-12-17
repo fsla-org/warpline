@@ -188,7 +188,7 @@ store_samples(
 #: THE B200's SESSION, ONE BOX (affinity `b200`: every action below runs on the one box the router places the first on; each
 #: needs the card, `card_b200`), TWO COMMANDS IN ORDER, THE CARD FIRST: the card's 8 locks and their stores, then the
 #: diagnostics' correctness pass (`b200_check`: every case once, its work cut short, at 1500 MHz), the diagnostics
-#: (`b200_diagnostics`: the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass
+#: (`b200_diagnostics`: groups 1 to 6, the core cases of every group, then the sweeps, then the optional ones, at 1500 MHz, a case the pass
 #: lost not run again) and their stores; the second command depends on nothing of the first (no edge: the order is the
 #: commands'), so a diagnostic that wedges the card costs no lock and a lock that fails costs no diagnostic. ONE FAILED ACTION
 #: COSTS ONLY ITSELF: each lock is its own sample and store (`b200_<mhz>.sample`, `.store`, at the lock's own label), so a lock
@@ -214,6 +214,14 @@ probe_diagnostics(
     name = "b200_check",
     affinity = "b200",
     clock_mhz = 1500,
+    groups = [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ],
     needs = [
         "card_b200",
         "gpu_exclusive",
@@ -251,6 +259,14 @@ probe_diagnostics(
     affinity = "b200",
     checked = ":b200_check",
     clock_mhz = 1500,
+    groups = [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ],
     needs = [
         "card_b200",
         "gpu_exclusive",
@@ -363,6 +379,95 @@ probe_recording_sample(
 store_samples(
     name = "b200_register_diagnostics.store",
     samples = [":b200_register_diagnostics.sample"],
+    venv = VENV,
+)
+
+#: THE B200's INTRA AND OBSERVER SESSION, groups 7 and 8 of the diagnostics alone (docs/specs/probes/diagnostics.md#the-groups-sm_100a:
+#: the intra's commit group, score-to-weight fragment, drain and staging copies, four i8 accumulators, the bf16 Gram's exactness;
+#: an observer warp's chain under its neighbours' copies, loads and reductions), on the B200 session's box (affinity `b200`), at
+#: the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's new rows), its pass and its run each its
+#: own sample and store, depending on no lock and no other diagnostic. ITS WORST CASE is its timeouts: 900 (the pass) + 1200 (the
+#: run) = 2,100 s, 0.58 h:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
+probe_diagnostics(
+    name = "b200_intra_check",
+    affinity = "b200",
+    clock_mhz = 1500,
+    groups = [
+        7,
+        8,
+    ],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 900,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_intra_check.sample",
+    diagnostics = True,
+    recording = "b200_intra_check",
+    recordings = [":b200_intra_check"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_intra_check.store",
+    samples = [":b200_intra_check.sample"],
+    venv = VENV,
+)
+
+probe_diagnostics(
+    name = "b200_intra_diagnostics",
+    affinity = "b200",
+    checked = ":b200_intra_check",
+    clock_mhz = 1500,
+    groups = [
+        7,
+        8,
+    ],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 1200,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_intra_diagnostics.sample",
+    diagnostics = True,
+    recording = "b200_intra_diagnostics",
+    recordings = [":b200_intra_diagnostics"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_intra_diagnostics.store",
+    samples = [":b200_intra_diagnostics.sample"],
     venv = VENV,
 )
 

@@ -77,6 +77,15 @@ kernel_outputs(
     visibility = ["//:__subpackages__"],
 )
 
+#: a tensor step's shape read off its instruction descriptor by the run's usage (`tests/checker/test_tcgen05_steps.py`): a
+#: constant descriptor, a parameter and two constants selected at run time
+kernel_outputs(
+    name = "descriptors",
+    src = "descriptors.cu",
+    arch = "sm_100a",
+    visibility = ["//:__subpackages__"],
+)
+
 #: the cursor's park / resume (`tests/checker/park_sass.py`): a held cursor and a parked one around the same register-heavy region
 kernel_outputs(
     name = "park",

@@ -9,6 +9,8 @@
 //
 //   sm100a.bin --cases cases.json
 //   sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...
+#include "common/diag_intra.cuh"
+#include "common/diag_observer.cuh"
 #include "common/diag_tensor.cuh"
 #include "common/diag_moves.cuh"
 #include "common/diag_register.cuh"
@@ -16,6 +18,7 @@
 #include "common/diag_tmem.cuh"
 #include "common/diagnose.cuh"
 #include "common/program.cuh"
+#include "common/tcgen05_i8.cuh"
 
 namespace {
 
@@ -60,9 +63,12 @@ constexpr Answer kSm100a[] = {
     {"shared.write", shared_stream(Shared::write)},
     {"shared", not_measurable("no primitive measures a mix of shared-memory loads and stores yet: a floor prices shared "
                               "memory at its read and write rows")},
-    {"tensor", mma_rate(), tcgen05_rate(64, false), tcgen05_rate(128, false), tcgen05_rate(192, false),
+    {"tensor", mma_rate(), mma_rate(MmaInputs::bf16), tcgen05_rate(64, false), tcgen05_rate(128, false), tcgen05_rate(192, false),
      tcgen05_rate(256, false), tcgen05_rate(64, true), tcgen05_rate(128, true), tcgen05_rate(192, true),
-     tcgen05_rate(256, true), tcgen05_pair_rate(128), tcgen05_pair_rate(256)},
+     tcgen05_rate(256, true), tcgen05_pair_rate(128), tcgen05_pair_rate(256), tcgen05_i8_rate(32, false, 1),
+     tcgen05_i8_rate(64, false, 1), tcgen05_i8_rate(128, false, 1), tcgen05_i8_rate(32, true, 1), tcgen05_i8_rate(64, true, 1),
+     tcgen05_i8_rate(128, true, 1), tcgen05_i8_rate(32, false, 2), tcgen05_i8_rate(64, false, 2), tcgen05_i8_rate(128, false, 2),
+     tcgen05_i8_rate(32, true, 2), tcgen05_i8_rate(64, true, 2), tcgen05_i8_rate(128, true, 2)},
     {"issue", issue_rate(Issue::mix), issue_rate(Issue::float_pipe)},
     // the rates' costs
     {"shared.port", shared_port(Port::ld_global_cg), shared_port(Port::cp_async_cg), shared_port(Port::cp_async_ca)},
@@ -75,8 +81,8 @@ constexpr Answer kSm100a[] = {
      atomic_rate(Atomic::red, 1), atomic_rate(Atomic::red, 32)},
     {"issue.kind", issue_kinds(KindClass::integer_address), issue_kinds(KindClass::select_compare),
      issue_kinds(KindClass::shuffle), issue_kinds(KindClass::shared_load), issue_kinds(KindClass::shared_store),
-     issue_kinds(KindClass::other)},
-    {"issue.placed", placed_kinds()},
+     issue_kinds(KindClass::other), issue_kinds(KindClass::conversion_unit)},
+    {"issue.placed", placed_kinds(), placed_conversions()},
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
     {"tmem.access", tmem_access(Tmem::store), tmem_access(Tmem::load)},
@@ -416,6 +422,161 @@ std::vector<DiagCase> sm100a_cases() {
                                   "), one 512-thread CTA an SM: each role alone and both together",
                               1));
       }
+  // ---- group 7: the intra's request: four i8 accumulators; the commit group; the score-to-weight fragment, the drain and the
+  // staging copies alone and beside it; the bf16 Gram's exactness
+  const std::string bf16_restricted = ": its bf16 steps M128 at an N CUTLASS refuses (not a multiple of 16), PTX-legal: isolated";
+  for (int depth : {64, 16, 32})
+    for (int n : {32, 64, 128})
+      for (int tm : {0, 1}) {
+        const std::string id = "g7.u8.c4.m128.n" + num(n) + (tm ? ".ts" : ".ss") + ".d" + num(depth);
+        const std::string params = "\"m\": 128, \"n\": " + num(n) + ", \"k\": 32, \"dtype\": \"u8.s32\", \"a\": \"" +
+                                   (tm ? "tmem" : "smem") + "\", \"accumulators\": 4, \"depth\": " + num(depth) + ", \"issue\": \"warp\"";
+        if (n == 128 && tm) {
+          if (depth == 64)
+            omitted("g7.u8.c4.m128.n128.ts", 7, "\"m\": 128, \"n\": 128, \"a\": \"tmem\", \"accumulators\": 4",
+                    "four N128 s32 accumulators take tensor memory's 512 columns, and a TS step's A needs 8 more: no layout holds "
+                    "them (the card's rows hold this shape at one and two accumulators)");
+          continue;
+        }
+        if (n == 128) {
+          if (depth == 64)
+            omitted("g7.u8.c4.m128.n128.ss", 7, "\"m\": 128, \"n\": 128, \"a\": \"smem\", \"accumulators\": 4",
+                    "the four-accumulator kernel is compiled at N32 and N64 alone (four N128 accumulators fill tensor memory's 512 "
+                    "columns; the card's rows hold this shape at one and two accumulators)");
+          continue;
+        }
+        v.push_back(diag_case(id, 7, depth == 64 ? Tier::core : Tier::sweep, i8_quad_case, {n, tm, depth}, params,
+                              "kind::i8 u8 x u8 -> s32 K32 M128 N" + num(n) + (tm ? " TS" : " SS") +
+                                  ", warp-issued, four accumulators alternating a step, " + num(depth) + " steps a commit group",
+                              0.4));
+      }
+  for (int form : {kWide, kWide32, kNarrow})
+    for (int body : {kBoth, kI8Alone, kBf16Alone})
+      for (int inflight : {2, 1}) {
+        const IntraSpec f = intra_spec(form);
+        v.push_back(diag_case(std::string("g7.group.") + kIntraFormNames[form] + "." + kIntraBodyNames[body] + ".f" + num(inflight), 7,
+                              Tier::core, intra_mma_case, {form, body, inflight},
+                              std::string("\"form\": \"") + kIntraFormNames[form] + "\", \"body\": \"" + kIntraBodyNames[body] +
+                                  "\", \"i8\": \"" + num(f.i8_steps) + " x m128n" + num(f.i8_n) + "k32 SS into " + num(f.i8_accs) +
+                                  "\", \"bf16\": \"" + num(f.bf_steps) + " x m128n" + num(f.bf_n) + "k16 TS\", \"in_flight\": " +
+                                  num(inflight) + ", \"issue\": \"warp\"",
+                              "the commit group warp-issued, " + num(inflight) + " in flight, each group its own barrier" +
+                                  (body == kI8Alone ? std::string(": the i8 steps alone") : bf16_restricted),
+                              0.4));
+        isolate(body != kI8Alone);
+      }
+  for (int side : {kFragLevel, kFragPair})
+    for (int warps : {4, 8, 16})
+      for (int F : {1, 2})
+        for (int beside : {0, 1}) {
+          v.push_back(diag_case(std::string("g7.fragment.") + kIntraSideNames[side] + ".w" + num(warps) + ".f" + num(F) +
+                                    (beside ? ".beside" : ".alone"),
+                                7, warps == 4 || beside ? Tier::core : Tier::sweep, intra_side_case, {side, warps, F, beside, 0},
+                                std::string("\"fragment\": \"") + kIntraSideNames[side] + "\", \"warps\": " + num(warps) +
+                                    ", \"in_flight\": " + num(F) + ", \"beside\": " + (beside ? "\"wide\"" : "null"),
+                                std::string("the score-to-weight fragment ") + (side == kFragLevel ? "per level" : "pairwise") + " on " +
+                                    num(warps) + " warps, " + num(F) + " in flight" +
+                                    (beside ? ", beside the WIDE commit group" + bf16_restricted : std::string(", alone")),
+                                0.4));
+          isolate(beside);
+        }
+  for (int side : {kDrainBulk, kDrainRedV2, kDrainRedV4, kDrainStage, kDrainReduce})
+    for (int size : side == kDrainBulk ? std::initializer_list<int>{32768, 4096, 256} : std::initializer_list<int>{32768})
+      for (int beside : {0, 1}) {
+        const std::string name = side == kDrainBulk ? "bulk" + num(size) : std::string(kIntraSideNames[side]);
+        v.push_back(diag_case("g7.drain." + name + (beside ? ".beside" : ".alone"), 7, Tier::core, intra_side_case,
+                              {side, 4, 1, beside, size},
+                              "\"drain\": \"" + name + "\", \"accumulator\": \"m128 x 72 f32\", \"bytes_an_instruction\": " +
+                                  (side == kDrainBulk || side == kDrainReduce ? num(size) : std::string("null")) + ", \"beside\": " +
+                                  (beside ? "\"wide\"" : "null"),
+                              "the M128 x 72 accumulator drained to its CTA's contiguous range: " + name +
+                                  (beside ? ", beside the WIDE commit group" + bf16_restricted : std::string(", alone")),
+                              0.4));
+        isolate(beside || side == kDrainBulk || side == kDrainRedV4 || side == kDrainReduce);
+      }
+  for (int bytes : {1024, 2048, 16384, 32768, 65536})
+    v.push_back(diag_case("g7.copy.bulk." + num(bytes / 1024) + "k", 7, Tier::core, intra_copy_case, {kCopyBulk, bytes, 1},
+                          "\"copy\": \"cp.async.bulk\", \"bytes\": " + num(bytes) + ", \"copies_a_slot\": 1, \"slots_in_flight\": 2, \"source\": \"l2\"",
+                          "1-D bulk copies of " + num(bytes / 1024) + " KiB from a warmed 16 MiB table, two in flight", 0.4));
+  v.push_back(diag_case("g7.copy.bulk.1k.x16", 7, Tier::core, intra_copy_case, {kCopyBulk, 1024, 16},
+                        "\"copy\": \"cp.async.bulk\", \"bytes\": 1024, \"copies_a_slot\": 16, \"slots_in_flight\": 2, \"source\": \"l2\"",
+                        "16 1-D bulk copies of 1 KiB a slot from one lane: its own copies a cycle", 0.4));
+  v.push_back(diag_case("g7.copy.beside_steps.16k", 7, Tier::core, intra_copy_case, {kCopyBesideSteps, 16384, 1},
+                        "\"copy\": \"cp.async.bulk\", \"bytes\": 16384, \"steps\": \"8 x m128n64k32 SS, B the copied tile\", \"source\": \"l2\"",
+                        "16 KiB copies, each the B operands of 8 integer SS steps (its barrier waited first, their commit freeing it)", 0.4));
+  v.push_back(diag_case("g7.copy.steps_alone.16k", 7, Tier::core, intra_copy_case, {kStepsAlone, 16384, 1},
+                        "\"copy\": null, \"steps\": \"8 x m128n64k32 SS, B a fixed tile\"",
+                        "the same steps alone, the same counts", 0.4));
+  v.push_back(diag_case("g7.copy.tensor_map.64x128.sw128", 7, Tier::core, intra_copy_case, {kCopyTensorMap, 8192, 1},
+                        "\"copy\": \"cp.async.bulk.tensor.2d tile\", \"box\": \"64 x 128 bytes\", \"row_stride\": 512, \"swizzle\": \"128B\", \"source\": \"l2\"",
+                        "a tile-mode tensor-map copy of a 64-row x 128-byte box at a row stride of 512 bytes, swizzle 128B", 0.4));
+  isolate(true);
+  for (int fill : {1, 0}) {
+    v.push_back(diag_case(std::string("g7.bf16_gram.") + (fill ? "all255" : "mixed"), 7, Tier::optional, bf16_gram_case, {fill},
+                          std::string("\"kind\": \"f16\", \"dtype\": \"bf16.f32\", \"m\": 128, \"n\": 64, \"k\": 16, \"steps\": 16, \"values\": \"") +
+                              (fill ? "255" : "0 to 255") + "\"",
+                          "bf16 operands holding integers, 16 K16 steps into one f32 accumulator: the Gram held bitwise", 0.2));
+    isolate(true);
+  }
+  omitted("g7.tcgen05_cp.u8", 7, "\"op\": \"tcgen05.cp 128 lanes x 32 bytes\"",
+          "the hand-off's optional tcgen05.cp of the read block into tensor memory, wanted only if case 1 (the card's i8 rows) shows "
+          "SS bound by the shared-memory port: those rows decide it first");
+  // ---- group 8: an observer under load (four observer warps, traffic warps beside them on all four sub-cores); THE MATCHED
+  // L1-BYPASS CELLS first (16-byte cp.async .cg and .ca, adjacent and scattered over one address set, both working sets, the
+  // idle and arithmetic controls, the BFLY and LDS observers), then the 4-byte copy, LDG and REDG, then the other observers
+  const auto obs_params = [&](int obs, int traffic, int T, int spread, int l1, int collide) {
+    return std::string("\"observer\": \"") + kObsNames[obs] + "\", \"traffic\": \"" + kTrafficNames[traffic] + "\", \"spread\": " +
+           (traffic <= kArith ? std::string("null") : "\"" + std::string(kSpreadNames[spread]) + "\"") + ", \"working_set\": " +
+           (traffic <= kArith ? std::string("null") : l1 ? "\"l1\"" : "\"l2\"") + ", \"collide\": " + (collide ? "true" : "false") +
+           ", \"observer_warps\": 4, \"traffic_warps\": " + num(traffic == kIdle ? 0 : T);
+  };
+  const auto obs_add = [&](int obs, int traffic, int T, int spread, int l1, int collide, Tier tier) {
+    std::string id = std::string("g8.") + kObsNames[obs] + "." + kTrafficNames[traffic];
+    if (traffic > kArith) id += std::string(".") + kSpreadNames[spread] + (l1 ? ".l1" : ".l2");
+    if (collide) id += ".collide";
+    id += ".t" + num(traffic == kIdle ? 0 : T);
+    v.push_back(diag_case(id, 8, tier, obs_case, {obs, traffic, T, spread, l1, collide}, obs_params(obs, traffic, T, spread, l1, collide),
+                          std::string("4 observer warps' ") + kObsNames[obs] + " beside " +
+                              (traffic == kIdle ? std::string("idle neighbours") : num(T) + " warps of " + kTrafficNames[traffic]),
+                          0.3));
+  };
+  for (int obs : {kObsBfly, kObsLds}) {
+    obs_add(obs, kIdle, 4, 0, 0, 0, Tier::core);
+    obs_add(obs, kArith, 4, 0, 0, 0, Tier::core);
+    for (int traffic : {kCopyCg16, kCopyCa16})
+      for (int spread : {kAdjacent, kScattered})
+        for (int l1 : {0, 1}) obs_add(obs, traffic, 4, spread, l1, 0, Tier::core);
+  }
+  for (int obs : {kObsBfly, kObsLds})
+    for (int T : {8, 12}) {
+      obs_add(obs, kArith, T, 0, 0, 0, Tier::sweep);
+      for (int traffic : {kCopyCg16, kCopyCa16})
+        for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, T, spread, 0, 0, Tier::sweep);
+    }
+  for (int obs : {kObsBfly, kObsLds}) {
+    for (int traffic : {kCopyCa4, kLdg4, kRedg})
+      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::sweep);
+    obs_add(obs, kLdg4, 4, kSame, 0, 0, Tier::sweep);
+    obs_add(obs, kCopyCa16, 4, kSame, 0, 0, Tier::sweep);
+    obs_add(obs, kRedg, 4, kAdjacent, 0, 1, Tier::sweep);
+  }
+  for (int obs : {kObsIdx0, kObsIdx8, kObsIdx24}) {
+    obs_add(obs, kIdle, 4, 0, 0, 0, Tier::sweep);
+    obs_add(obs, kArith, 4, 0, 0, 0, Tier::sweep);
+    for (int traffic : {kCopyCg16, kCopyCa16})
+      for (int spread : {kAdjacent, kScattered}) obs_add(obs, traffic, 4, spread, 0, 0, Tier::sweep);
+  }
+  omitted("g8.s2r.tid", 8, "\"observer\": \"s2r.tid\"",
+          "the S2R observer: the assembler reads %tid.x once before the loop and keeps it in a register (no S2R in the trip, "
+          "held in the listing), so the compiled loop does not retain the instruction the case would time");
+  omitted("g8.counters.l1_bypass", 8, "\"cells\": \"cp.async.cg and .ca 16 B, adjacent and scattered\", \"counters\": \"source and scheduler\"",
+          "the request's counters on the four primary cells (L1 tag requests a warp instruction, shared and excess wavefronts, L2 "
+          "sectors, scoreboard and throttle samples, eligible warps): the diagnostics' runner times and checks a case and runs no "
+          "profiler; a profiled pass of those cells is a session of the run layer, not built here");
+  omitted("g8.redg_lifetime", 8, "\"op\": \"red.global.add.v2.f32 x 8\", \"second_bank\": [\"early overwrite\", \"disjoint\"]",
+          "the request's second priority, REDG's source lifetime: PTX names no physical register, so whether a second burst's "
+          "sources reuse the first's is ptxas's choice, held by no check here yet (a case the assembler renamed away would be no "
+          "early reuse)");
   return v;
 }
 

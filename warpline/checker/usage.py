@@ -8,7 +8,11 @@ are counted in, spelled as their `class/<name>` figures are: `integer_address`, 
 
 - `issue/<class>`: its warp instructions executed, every class but `tensor`, but a wait's RETRIES (`retries`);
 - `tensor/<shape>.<dtype>`: a tensor instruction's executions, MMA warp instructions (a warpgroup MMA one of each of its 4
-  warps'), its shape and its types read off its opcode (`tensor_key`: `HGMMA.64x64x16.F32.BF16` is `m64n64k16.bf16.f32`);
+  warps'), its shape and its types read off its opcode (`tensor_key`: `HGMMA.64x64x16.F32.BF16` is `m64n64k16.bf16.f32`); a
+  Blackwell step's (`tcgen05.mma`, `UTCHMMA`: no shape in its opcode) off its instruction descriptor where that is a constant
+  the page's own graph holds (`tcgen05.steps`), with the situation it states, where its A comes from
+  (`m128n64k16.bf16.f32@a_tmem=true`); an MMA whose shape is read off neither is UNKEYED, `tensor/<opcode>` (`tensor/UTCHMMA`),
+  which no card's row prices: the floor names it unpriced and counts its warp instructions at the front end's cap;
 - `shared/read`, `shared/write`: the bytes of its shared-memory wavefronts (each the counters' bytes a wavefront,
   `warpline.floor.COUNTERS`), a store's (`STS`, `STSM`: what the counter of shared writes counts) written, every other's read
   (an atomic counted once), but an asynchronous copy's;
@@ -38,7 +42,7 @@ from pathlib import Path
 from typing import Callable
 
 from .. import floor
-from . import isa, model, ncu, regions as regions_mod
+from . import isa, model, ncu, regions as regions_mod, tcgen05
 from .readers import ReaderError
 
 #: a warpgroup MMA's shape modifier (`64x64x16`) and a warp MMA's (`16816`: m16 n8 k16)
@@ -112,9 +116,34 @@ def retry_rows(rows: list[ncu.SourceRow]) -> frozenset[int]:
     return frozenset(out)
 
 
-def usage_of(rows: list[ncu.SourceRow], sectors: bool, retries: frozenset[int] = frozenset()) -> dict:
+def tensor_name(op: str, step: tcgen05.Step | None = None) -> str:
+    """A tensor instruction's usage key: its shape and types (`tensor_key`, or a Blackwell step's descriptor's with its
+    situation, `step.key`), else its opcode's base, UNKEYED (`UTCHMMA`)."""
+    if step is not None:
+        return step.key or op.split(".")[0]
+    key = tensor_key(op)
+    return ".".join(key) if key else op.split(".")[0]
+
+
+def blackwell_steps(rows: list[ncu.SourceRow]) -> dict[int, tcgen05.Step]:
+    """The page's tcgen05 MMAs, each keyed off its instruction descriptor where the page's own graph holds it as a constant
+    (`tcgen05.steps`); every one unkeyed where the page holds no graph."""
+    if not any(r.opcode.split(".")[0] in tcgen05.STEPS for r in rows):
+        return {}
+    g = tcgen05.graph_of((r.address, r.source) for r in rows)
+    if g is not None:
+        return tcgen05.steps(g)
+    return {r.address: tcgen05.Step(r.address, r.opcode, None, None, tcgen05.a_tmem(r.source.split(r.opcode, 1)[-1]), None,
+                                    "the page holds no graph to follow its descriptor in")
+            for r in rows if r.opcode.split(".")[0] in tcgen05.STEPS}
+
+
+def usage_of(rows: list[ncu.SourceRow], sectors: bool, retries: frozenset[int] = frozenset(),
+             steps: dict[int, tcgen05.Step] | None = None) -> dict:
     """The rows' usage (`issue`, `tensor`, `shared`, `shared_port`, `l2`; the L2's only where the page exports its sectors), the
-    page's figures (`page`) and `kinds`; `retries` the addresses of a wait's retry loops (`retry_rows`, of the whole page)."""
+    page's figures (`page`) and `kinds`; `retries` the addresses of a wait's retry loops (`retry_rows`, of the whole page) and
+    `steps` its Blackwell steps (`blackwell_steps`, of the whole page)."""
+    steps = steps or {}
     issue: dict[str, int] = {}
     tensor: dict[str, int] = {}
     kinds: dict[str, dict[str, int]] = {}
@@ -132,8 +161,8 @@ def usage_of(rows: list[ncu.SourceRow], sectors: bool, retries: frozenset[int] =
             page["instructions"] += row.executed
             if row.address in retries:
                 page["retries"] += row.executed
-            elif klass == "tensor" and (key := tensor_key(op)):
-                name = ".".join(key)
+            elif klass == "tensor":
+                name = tensor_name(op, steps.get(row.address))
                 tensor[name] = tensor.get(name, 0) + row.executed
             else:
                 issue[klass] = issue.get(klass, 0) + row.executed
@@ -163,7 +192,12 @@ def run_usage(texts: list[str], place: str | None, listing: str | None = None, r
         said.append(f"note: floor: the source page exports no L2 sectors ({', '.join(ncu.L2_COLUMNS)}): the L2's stream is not "
                     f"counted from it")
     retries = retry_rows(list(page.rows))
-    kernel = usage_of(list(page.rows), page.sectors, retries)
+    steps = blackwell_steps(list(page.rows))
+    executed = {r.address for r in page.rows if r.executed}
+    said += [f"note: floor: the {s.opcode} at {s.address:#x} is unkeyed (tensor/{s.opcode.split('.')[0]}): {s.why}; no tensor row "
+             f"prices it, its warp instructions are counted at the front end's cap" for s in steps.values()
+             if s.key is None and s.address in executed]
+    kernel = usage_of(list(page.rows), page.sectors, retries, steps)
     if listing is None:
         return kernel, None, said
     if demangle is None:
@@ -173,4 +207,4 @@ def run_usage(texts: list[str], place: str | None, listing: str | None = None, r
     placed, _ = regions_mod.placed(page, table, marked)
     names = (*marked, regions_mod.OTHER)
     by = {n: [row for row, where in placed if where == n] for n in names}
-    return kernel, {n: usage_of(by[n], page.sectors, retries) for n in names}, said
+    return kernel, {n: usage_of(by[n], page.sectors, retries, steps) for n in names}, said

@@ -153,7 +153,8 @@ given); a place a profile names that is not it has `rules` and no `figures`. A r
     built with line info, and refuses, naming it, a profile or a binary without them. One launch's page.
   - `floor` (with `--rates CARD`: the checker's usage, the common part's price): THE RUN'S FLOOR ([the floor](../floor/floor.md#the-runs-floor)),
     what the launch executed by stream at the card's best rates: `clock_ghz` and `sms` (the clock and the SMs it is priced at),
-    `usage` (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read`, `shared/write`, `shared_port/<op>`, `l2/bytes`,
+    `usage` (`issue/<class>`, `tensor/<shape>.<dtype>` (a Blackwell step's with the situation it states, `@a_tmem=true`; an unkeyed
+    MMA's its opcode, `tensor/UTCHMMA`), `shared/read`, `shared/write`, `shared_port/<op>`, `l2/bytes`,
     `hbm/read`, `hbm/write`), `sources/<part>` (what each part of the usage was read from, a counter's metrics or `page`: a
     note, never a field), `page` (the source page's own counts: `instructions`, a wait's `retries`, the asynchronous copies'
     `copies/wavefronts` and `copies/ideal`), `streams/<row>/cycles` and `ns`, `cycles`, `ns` and `binding` (the binding
