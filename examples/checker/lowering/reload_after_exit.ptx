@@ -1,0 +1,47 @@
+// examples/checker/lowering/reload_after_exit.ptx -- `load_write_after_write` stays quiet: the kernel of `reload_predicated.ptx`
+// with the continuation's load issued only on a trip that reads it (its exit test before the load), into its own register. Nothing
+// is outstanding when the next trip's fetch writes its register.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry reload_after_exit(.param .u64 p, .param .u64 q, .param .u32 n, .param .u32 k)
+{
+.reg .b64 %P, %Q, %A, %S, %T, %C;
+.reg .b32 %a, %c, %s, %i, %j, %N, %K, %l, %x;
+.reg .pred %more, %last;
+ld.param.u64 %P, [p];
+ld.param.u64 %Q, [q];
+ld.param.u32 %N, [n];
+ld.param.u32 %K, [k];
+mov.u32 %l, %laneid;
+mul.wide.u32 %T, %l, 4;
+add.s64 %A, %T, %P;
+add.s64 %S, %T, %Q;
+mov.u32 %i, 0;
+mov.u32 %x, 0;
+LOOP:
+ld.global.u32 %s, [%S];
+ld.global.u32 %a, [%A];
+add.u32 %x, %x, %s;
+mov.u32 %j, 0;
+mov.b64 %C, %A;
+add.u32 %x, %x, %a;
+st.shared.u32 [%l+64], %x;
+WIDE:
+add.u32 %j, %j, 1;
+setp.ge.u32 %last, %j, %K;
+@%last bra.uni DONE;
+add.s64 %C, %C, 512;
+ld.global.u32 %c, [%C];
+add.u32 %x, %x, %c;
+st.shared.u32 [%l+64], %x;
+bra.uni WIDE;
+DONE:
+st.shared.u32 [%l+128], %x;
+add.s64 %A, %A, 1024;
+add.s64 %S, %S, 1024;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %N;
+@%more bra.uni LOOP;
+ret;
+}

@@ -2,7 +2,8 @@
 {"pinned_at": "50819ec2bb07", "reviewed": true, "sha256": "6025ff40ee3d50de", "target": "docs/guides/checking.md#what-a-loop-holds"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "55b4f62aa27847e7", "target": "docs/guides/declaring.md#a-site"}
 {"pinned_at": "a4bedbcca68f", "reviewed": true, "sha256": "4d3466668b6f7c84", "target": "docs/guides/run-layer.md#the-breakdown-the-profilers-samples-in-the-kernels-regions"}
-{"pinned_at": "a7ae4bee6a50", "reviewed": true, "sha256": "a58eb0eaddb9a9da", "target": "docs/guides/writing-a-rule.md#what-made-a-value"}
+{"pinned_at": "8d6c17aa0462", "reviewed": true, "sha256": "e1a600bb2fec11d8", "target": "docs/guides/writing-a-rule.md#the-scoreboard-flow"}
+{"pinned_at": "8d6c17aa0462", "reviewed": true, "sha256": "ffdda0eae04477f1", "target": "docs/guides/writing-a-rule.md#what-made-a-value"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "a51fedd1e642afc4", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "48dd1d1db6ea", "reviewed": true, "sha256": "0d2c7799675c2cb2", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "e2927cbae72f", "reviewed": true, "sha256": "8f8fe0b623179905", "target": "docs/specs/checker/model.md#step-kinds"}
@@ -31,3 +32,4 @@
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checker/rules"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "warpline/checker/rules/_expansions.py"}
 {"pinned_at": "a7ae4bee6a50", "reviewed": true, "sha256": "", "target": "warpline/checker/rules/_lowering.py"}
+{"pinned_at": "8d6c17aa0462", "reviewed": true, "sha256": "", "target": "warpline/checker/rules/_scoreboards.py"}

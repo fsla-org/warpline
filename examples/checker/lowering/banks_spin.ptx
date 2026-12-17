@@ -1,0 +1,48 @@
+// examples/checker/lowering/banks_spin.ptx -- `scoreboard_shared` fires (2): the loop of `banks_one_block.ptx` with a barrier's
+// try-wait spin loop before each reader (a ring consumer's shape). As in `banks_skippable.ptx`, both banks' loads are on SB5:
+// bank a's reader waits for bank b's reload, and the trip's first load drains the previous trip's reload (the loop's head drain).
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry banks_spin(.param .u64 p, .param .u64 q, .param .u32 n, .param .u32 m)
+{
+.reg .b64 %P, %Q, %A, %B, %T;
+.reg .b32 %a, %b, %i, %N, %M, %l, %x, %y;
+.reg .pred %more, %ready0, %ready1;
+.reg .f32 %f;
+ld.param.u64 %P, [p];
+ld.param.u64 %Q, [q];
+ld.param.u32 %N, [n];
+ld.param.u32 %M, [m];
+mov.u32 %l, %laneid;
+mul.wide.u32 %T, %l, 4;
+add.s64 %A, %T, %P;
+add.s64 %B, %T, %Q;
+mov.u32 %i, 0;
+ld.global.u32 %b, [%B];
+LOOP:
+ld.global.u32 %a, [%A];
+SPIN0:
+mbarrier.try_wait.parity.shared.b64 %ready0, [%M], %i;
+vote.sync.all.pred %ready0, %ready0, 0xffffffff;
+@!%ready0 bra.uni SPIN0;
+or.b32 %x, %b, 0x4b000000; mov.b32 %f, %x; sub.rn.f32 %f, %f, 0f4b000000; mul.rn.f32 %f, %f, %f; mov.b32 %x, %f;
+shfl.sync.bfly.b32 %y, %x, 1, 31, 0xffffffff; add.u32 %x, %x, %y;
+st.shared.u32 [%l], %x;
+add.s64 %B, %B, 128;
+ld.global.u32 %b, [%B];
+SPIN1:
+mbarrier.try_wait.parity.shared.b64 %ready1, [%M+8], %i;
+vote.sync.all.pred %ready1, %ready1, 0xffffffff;
+@!%ready1 bra.uni SPIN1;
+or.b32 %x, %a, 0x4b000000; mov.b32 %f, %x; sub.rn.f32 %f, %f, 0f4b000000; mul.rn.f32 %f, %f, %f; mov.b32 %x, %f;
+shfl.sync.bfly.b32 %y, %x, 1, 31, 0xffffffff; add.u32 %x, %x, %y;
+st.shared.u32 [%l+64], %x;
+add.s64 %A, %A, 128;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %N;
+@%more bra.uni LOOP;
+or.b32 %x, %b, 0x4b000000;
+st.shared.u32 [%l+128], %x;
+ret;
+}

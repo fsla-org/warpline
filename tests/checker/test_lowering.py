@@ -7,7 +7,7 @@ from pathlib import Path
 
 from warpline import declare
 from warpline.checker import manifest as collection, runner
-from warpline.checker.rules import registry
+from warpline.checker.rules import _scoreboards, registry
 
 RULES = Path(__file__).parent / "fixtures" / "rules"
 R = registry()
@@ -27,7 +27,8 @@ class Figures(unittest.TestCase):
     def test_each_is_a_figure_never_refused_undeclared(self):
         for rule, fixture, count in (("address_unfused", "address_parts", 3), ("uniform_waterfall", "reduced_ticket", 2),
                                      ("uniform_moves", "issue_predicated", 23), ("copy_zero_fill", "copy_size_guarded", 1),
-                                     ("scoreboard_shared", "three_banks", 1)):
+                                     ("scoreboard_shared", "three_banks", 1), ("load_write_after_write", "reload_predicated", 1),
+                                     ("test_branch_stall", "test_at_branch", 48), ("tmem_load_waits", "tmem_two_waits", 1)):
             with self.subTest(rule=rule):
                 found = declare.compare(collection.collect([kernel(rule, fixture)], R), [])
                 self.assertFalse([r for r in found.refusals if r.rule == rule])
@@ -103,6 +104,78 @@ class Scoreboard(unittest.TestCase):
     def test_a_listing_without_encoding_words_has_no_site(self):
         k = kernel("uniform_waterfall", "reduced_ticket")
         self.assertEqual((dict(k.controls), R["scoreboard_shared"].check(k)), ({}, []))
+        for rule in ("load_write_after_write", "test_branch_stall", "tmem_load_waits"):
+            self.assertEqual(R[rule].check(k), [], rule)
+
+    def test_the_operand_read_barrier_is_decoded_beside_the_result_one_and_a_write_after_read_needs_it(self):
+        k = kernel("scoreboard_shared", "banks_one_block")
+        at = {i.address: i for i in k.instructions}
+        self.assertEqual([(k.controls[a]["wr"], k.controls[a]["rd"]) for a in (0x0070, 0x0100, 0x0180)], [(5, 0), (2, 0), (5, 0)])
+        # MOV R4, R10 at 0x0150 waits SB0: the load at 0x0100 still reads its address R4.64, which the move overwrites
+        self.assertEqual((_scoreboards.needs(k, at, at[0x0150], 0x0100, "rd"), _scoreboards.needs(k, at, at[0x0150], 0x0100, "wr")),
+                         (frozenset({"R4"}), frozenset()))
+
+    def test_a_loop_of_one_block_keeps_the_two_banks_on_two_barriers(self):
+        k = kernel("scoreboard_shared", "banks_one_block")
+        self.assertEqual((k.controls[0x0100]["wr"], k.controls[0x0180]["wr"]), (2, 5))
+        self.assertEqual(sites("scoreboard_shared", "banks_one_block"), ())
+
+    def test_a_skippable_reader_puts_both_banks_on_one_barrier_and_drains_it_at_the_head(self):
+        (site,) = sites("scoreboard_shared", "banks_skippable")
+        self.assertEqual((site.where, site.count), ("0x0110", 2))
+        self.assertIn("LDG.E at 0x0110 waits SB5 for LDG.E at 0x01c0, issued in the previous trip, whose results it does not read (the "
+                      "loop's head drain); LOP3.LUT at 0x0200 waits SB5 for LDG.E at 0x0110 and for LDG.E at 0x01c0, issued after them",
+                      site.what)
+
+    def test_a_spin_loop_before_each_reader_shares_the_barrier_and_drains_it_each_trip(self):
+        (site,) = sites("scoreboard_shared", "banks_spin")
+        self.assertIn("LOP3.LUT at 0x0260 waits SB5 for LDG.E at 0x00f0 and for LDG.E at 0x01a0, issued after them", site.what)
+
+
+class WriteAfterWrite(unittest.TestCase):
+    def test_the_fetch_waits_for_the_continuations_predicated_last_load(self):
+        (site,) = sites("load_write_after_write", "reload_predicated")
+        self.assertEqual((site.where, site.count), ("0x0120", 1))
+        self.assertIn("LDG.E at 0x0120 waits SB5 to write R7, which LDG.E at 0x01b0 writes, still outstanding", site.what)
+        (load,) = [i for i in kernel("load_write_after_write", "reload_predicated").instructions if i.address == 0x01b0]
+        self.assertEqual((load.predicate, load.opcode), ("@!P1", "LDG.E"))
+
+    def test_a_load_issued_only_on_a_trip_that_reads_it_leaves_nothing(self):
+        self.assertEqual(sites("load_write_after_write", "reload_after_exit"), ())
+
+    def test_a_loads_own_issue_of_the_trip_before_is_the_head_drain(self):
+        self.assertEqual(R["load_write_after_write"].check(kernel("scoreboard_shared", "banks_skippable")), [])
+
+
+class TestBranch(unittest.TestCase):
+    def test_each_test_formed_at_its_branch_weighs_its_stall(self):
+        found = {s.where: (s.count, s.what) for s in sites("test_branch_stall", "test_at_branch")}
+        self.assertEqual({w: c for w, (c, _) in found.items()}, {"0x0160": 13, "0x0190": 22, "0x01e0": 13})
+        self.assertIn("in the loop headed at 0x0060: ISETP.EQ.U32.AND at 0x0180 S13 before @P0 BRA at 0x0190; UISETP.NE.U32.AND at "
+                      "0x0200 S09 before BRA.U at 0x0210", found["0x0190"][1])
+        self.assertIn("VOTE.ALL at 0x0150 S13 before @!P0 BRA at 0x0160", found["0x0160"][1])
+
+    def test_tests_formed_early_leave_the_probes_votes_alone(self):
+        found = sites("test_branch_stall", "test_early")
+        self.assertEqual(sum(s.count for s in found), 26)
+        self.assertTrue(all("VOTE.ALL" in s.what and "SETP" not in s.what for s in found))
+
+
+class TensorMemory(unittest.TestCase):
+    def test_the_wait_between_two_groups_is_on_the_second_groups_load(self):
+        (site,) = sites("tmem_load_waits", "tmem_two_waits")
+        self.assertEqual((site.where, site.count), ("0x00c0", 1))
+        self.assertIn("LDTM.x8 at 0x00c0 waits SB0 for the tensor-memory load group ending at LDTM.x8 at 0x00a0, into registers of its "
+                      "own", site.what)
+
+    def test_a_tensor_memory_loads_registers_are_its_run(self):
+        k = kernel("tmem_load_waits", "tmem_two_waits")
+        at = {i.address: i for i in k.instructions}
+        self.assertEqual(sorted(_scoreboards.registers(k, at[0x00a0])[1], key=_scoreboards.register_order),
+                         [f"R{n}" for n in range(12, 20)])
+
+    def test_one_wait_after_both_groups_leaves_none(self):
+        self.assertEqual(sites("tmem_load_waits", "tmem_one_wait"), ())
 
 
 class Notes(unittest.TestCase):

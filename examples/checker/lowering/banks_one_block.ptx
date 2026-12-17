@@ -1,0 +1,39 @@
+// examples/checker/lowering/banks_one_block.ptx -- `scoreboard_shared` stays quiet: a loop that loads bank a, reads bank b, loads
+// bank b and reads bank a, its body ONE basic block. The assembler gives the two banks two scoreboard barriers and lets bank b's
+// load stay in flight across the back edge: each reader waits for its own bank, and the loop's head drains nothing.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry banks_one_block(.param .u64 p, .param .u64 q, .param .u32 n)
+{
+.reg .b64 %P, %Q, %A, %B, %T;
+.reg .b32 %a, %b, %i, %N, %l, %x, %y;
+.reg .pred %more;
+.reg .f32 %f;
+ld.param.u64 %P, [p];
+ld.param.u64 %Q, [q];
+ld.param.u32 %N, [n];
+mov.u32 %l, %laneid;
+mul.wide.u32 %T, %l, 4;
+add.s64 %A, %T, %P;
+add.s64 %B, %T, %Q;
+mov.u32 %i, 0;
+ld.global.u32 %b, [%B];
+LOOP:
+ld.global.u32 %a, [%A];
+or.b32 %x, %b, 0x4b000000; mov.b32 %f, %x; sub.rn.f32 %f, %f, 0f4b000000; mul.rn.f32 %f, %f, %f; mov.b32 %x, %f;
+shfl.sync.bfly.b32 %y, %x, 1, 31, 0xffffffff; add.u32 %x, %x, %y;
+st.shared.u32 [%l], %x;
+add.s64 %B, %B, 128;
+ld.global.u32 %b, [%B];
+or.b32 %x, %a, 0x4b000000; mov.b32 %f, %x; sub.rn.f32 %f, %f, 0f4b000000; mul.rn.f32 %f, %f, %f; mov.b32 %x, %f;
+shfl.sync.bfly.b32 %y, %x, 1, 31, 0xffffffff; add.u32 %x, %x, %y;
+st.shared.u32 [%l+64], %x;
+add.s64 %A, %A, 128;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %N;
+@%more bra.uni LOOP;
+or.b32 %x, %b, 0x4b000000;
+st.shared.u32 [%l+128], %x;
+ret;
+}

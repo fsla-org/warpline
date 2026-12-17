@@ -135,9 +135,11 @@ def region_of(kernel: Kernel, ins: Instruction) -> Loop | None:
     return min(holding, key=lambda lp: len(lp.blocks), default=None)
 
 
-def by_region(kernel: Kernel, sites: list[tuple[Instruction, str]], what: str) -> list[Finding]:
+def by_region(kernel: Kernel, sites: list[tuple[Instruction, str]], what: str,
+              weight: Callable[[Instruction], int] | None = None) -> list[Finding]:
     """One finding a region (`region_of`; the sites outside every loop one more), sited at its first site's address, its count the
-    region's sites and its text `what` and each site's text."""
+    region's sites (with `weight`, the sum of its sites' weights: the stall cycles they carry) and its text `what` and each site's
+    text."""
     groups: dict[int | None, list[tuple[Instruction, str]]] = {}
     for ins, text in sorted(sites, key=lambda s: s[0].address):
         if ins.dead or kernel.block(ins.block).cold:
@@ -147,6 +149,7 @@ def by_region(kernel: Kernel, sites: list[tuple[Instruction, str]], what: str) -
     found = []
     for header, group in sorted(groups.items(), key=lambda g: g[1][0][0].address):
         where = f"in the loop headed at {header:#06x}" if header is not None else "outside every loop"
-        found.append(Finding(f"{group[0][0].address:#06x}", len(group),
-                             f"{len(group)} {what} {where}: " + "; ".join(text for _, text in group)))
+        count = sum(weight(ins) for ins, _ in group) if weight is not None else len(group)
+        found.append(Finding(f"{group[0][0].address:#06x}", count,
+                             f"{count} {what} {where}: " + "; ".join(text for _, text in group)))
     return found

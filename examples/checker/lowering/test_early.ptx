@@ -1,0 +1,32 @@
+// examples/checker/lowering/test_early.ptx -- `test_branch_stall` counts the probes' votes alone (26): the loop of
+// `test_at_branch.ptx` with its three tests formed together before the first branch, each in its own predicate. The assembler
+// interleaves them with the work (UISETP S02, S02, S01), each branch issues S05 after other work, and every test is uniform.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry test_early(.param .u32 a, .param .u32 b, .param .u32 c, .param .u32 d)
+{
+.reg .b32 %A, %B, %C, %D, %l, %x, %y, %i;
+.reg .pred %p0, %p1, %p2, %q;
+ld.param.u32 %A, [a];
+ld.param.u32 %B, [b];
+ld.param.u32 %C, [c];
+ld.param.u32 %D, [d];
+mov.u32 %l, %laneid;
+mov.u32 %i, 0;
+LOOP:
+ld.shared.u32 %x, [%l];
+add.u32 %x, %x, %i; xor.b32 %y, %x, %l; shl.b32 %y, %y, 3; add.u32 %y, %y, %x; st.shared.u32 [%l+64], %y;
+add.u32 %A, %A, %B; add.u32 %C, %C, %D; xor.b32 %D, %D, %A;
+setp.ne.u32 %p0, %A, 0; setp.eq.u32 %p1, %C, 0; setp.ne.u32 %p2, %D, 0;
+@%p0 bra.uni SKIP1;
+SPIN1: mbarrier.try_wait.parity.shared.b64 %q, [%B], %i; vote.sync.all.pred %q, %q, 0xffffffff; @!%q bra.uni SPIN1;
+add.u32 %i, %i, 1;
+SKIP1:
+@%p1 bra.uni SKIP2;
+SPIN2: mbarrier.try_wait.parity.shared.b64 %q, [%B+8], %i; vote.sync.all.pred %q, %q, 0xffffffff; @!%q bra.uni SPIN2;
+add.u32 %i, %i, 2;
+SKIP2:
+@%p2 bra.uni LOOP;
+ret;
+}

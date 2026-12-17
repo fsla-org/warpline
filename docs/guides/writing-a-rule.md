@@ -290,12 +290,12 @@ trip (`constant_reload_in_loop`'s shared half: whether another warp writes the w
 
 <a id="the-lowering-figures"></a>
 
-Five bound rules over patterns the assembler emits for a PTX form it cannot lower better, each a FIGURE: reported, and refused only
+Eight bound rules over patterns the assembler emits for a PTX form it cannot lower better, each a FIGURE: reported, and refused only
 above a declared bound, never undeclared, until the pattern's cost is priced against a profile's counters. Each finding's text names
 the CAUSE and the rule's `fix` the FIX. They share `warpline/checker/rules/_lowering.py`: a lowering figure's sites are grouped BY
 REGION, one finding for each innermost natural loop that holds sites (a barrier's retry loop is no region: its sites are its
-parent's) sited at the first site's address, and one for the sites outside every loop; code a converged warp never runs and `@!PT`
-code hold no site.
+parent's) sited at the first site's address, and one for the sites outside every loop, its count the region's sites or, for a figure
+of cycles, the sum of its sites' weights; code a converged warp never runs and `@!PT` code hold no site.
 
 | rule | flags | count | fixtures |
 |---|---|---|---|
@@ -303,7 +303,23 @@ code hold no site.
 | `uniform_waterfall` | a value the assembler could not prove warp-uniform where it may be uniform by design: each WATERFALL, a loop closed by `BRA.U.ANY` (its `R2UR` takes one distinct value of a per-thread register at a time for an instruction that needs a uniform operand), and each convergence region whose divergent branch is taken on a barrier reduction's result or a register several definitions reach; the finding names the instruction that controls it | 1 a waterfall or a region, a finding each | `reduced_ticket` 2; `voted_ticket` 0 |
 | `uniform_moves` | the `UMOV`s each innermost loop that holds one executes a trip; the text adds the most uniform registers held across one of its instructions (`flow.pressure`) | `UMOV`s, a finding a loop | `issue_predicated` 23, `issue_one_guard` 9 |
 | `copy_zero_fill` | an asynchronous copy with a per-thread source size (`LDGSTS....ZFILL`); the text names the instructions before it in its block under its own guard (the size's arithmetic) | sites, a finding a region | `copy_size_guarded` 1; `copy_size_select` 0 |
-| `scoreboard_shared` | a wait in a loop on a scoreboard barrier (`SB0`..`SB5`, read from the listing's encoding words, `Kernel.controls`) where an outstanding setter writes a register it reads and another, issued after it, writes none: the reader of one load group waits for an independent group tagged alike | sites, a finding a loop | `three_banks` 1; `two_banks` 0 |
+| `scoreboard_shared` | a wait in a loop on a scoreboard barrier ([the scoreboard flow](#the-scoreboard-flow)) that also drains loads it does not read: SHARED, it needs an outstanding setter (a result it reads or overwrites, or a source operand a setter still reads that it overwrites) and another setter's result, issued after one of those, it does not need; DRAIN, the loop's head drain, it needs no outstanding setter (or only its own issue of the trip before) and a load of the previous trip, carried round the back edge, is outstanding | sites, a finding a loop | `three_banks` 1, `banks_skippable` 2, `banks_spin` 1; `two_banks` 0, `banks_one_block` 0 |
+| `load_write_after_write` | a variable-latency load that waits on a barrier where another outstanding load writes a register it writes and does not read; the text names every other setter the wait drains with it | sites, a finding a region | `reload_predicated` 1; `reload_after_exit` 0 |
+| `test_branch_stall` | a conditional branch in a loop whose instruction just before it in its block writes the predicate it is taken on (a compare, a vote) with a stall of 9 cycles or more (`STALL`): the test's latency spent with nothing to issue | the tests' stall cycles, a finding a loop | `test_at_branch` 48, `test_early` 26; `banks_one_block` 0 |
+| `tmem_load_waits` | a tensor-memory load (`LDTM`) that waits on a barrier an outstanding `LDTM` set: the `tcgen05.wait::ld` between two groups, which is no instruction but this wait; the text says whether it overwrites registers of that group | sites, a finding a region | `tmem_two_waits` 1; `tmem_one_wait` 0 |
+
+<a id="the-scoreboard-flow"></a>
+
+THE SCOREBOARD FLOW (`warpline/checker/rules/_scoreboards.py`), what the four scoreboard figures read: a listing's encoding words
+(`cuobjdump -sass` prints them; `Kernel.controls`, each instruction's `wr`, the barrier its RESULT sets, and `rd`, the barrier the
+READ of its source operands sets, released once they are read, beside its wait mask) and a forward flow over the graph, the back
+edges carried, of each barrier's outstanding setters of both kinds; a wait on a barrier clears them all (a barrier is a counter: it
+drains every setter, wanted or not). A WAITER NEEDS a result setter that writes a register it reads or writes, and an operand setter
+that reads a register it writes (a write after read: `MOV R4, R10` waiting `SB0` while an `LDG.E R6, [R4.64]` still reads its
+address). A setter inside a loop still outstanding at the loop's header was issued in the previous trip. A tensor-memory access's
+registers are its run (`LDTM.x8 R12` writes R12..R19, `LDTM.16dp256bit.x8` 32 registers), which the operands do not say. The
+examples below print an instruction's control as `B<mask>:R<rd>:W<wr>:S<stall>` (`B5-321-` waits on SB5, SB3, SB2 and SB1; 7 is no
+barrier).
 
 <a id="what-made-a-value"></a>
 
@@ -352,25 +368,76 @@ THE SIGNATURES, each with its cause, its fix and the forms that show it (the pin
                                                                        @!P0 IADD3 ; @!P0 IMAD.X ; @!P0 LDGSTS.E.BYPASS.128.ZFILL
       Good  selp.u32 %size, 16, 0, %live; @%issue cp.async... 16, %size;          ->  @!P0 LDGSTS.E.BYPASS.128 [R7], ..., !P1
 
-- `scoreboard_shared`. CAUSE: the assembler assigns the six barriers; with more load groups in flight than it keeps apart it gives
-  two groups one barrier, and the older group's reader waits for the newer group too. FIX: order the loads and their readers so the
-  waits split, or carry the prefetch on an asynchronous copy an mbarrier tracks (`cp.async` with an mbarrier arrival, a tensor-map
-  copy), which takes no warp scoreboard.
+- `scoreboard_shared`. CAUSE: the assembler assigns the six barriers by the loop's BLOCK STRUCTURE. In a loop of one basic block it
+  gives two load groups two barriers and lets one stay in flight across the back edge; as soon as the loop has internal control flow
+  (a branch around a reader, a barrier's try-wait spin loop) it puts every load whose result is read in another block on one barrier
+  (SB5) and drains that barrier at the loop's head, where a path that skips a reader leaves a load outstanding round the back edge.
+  Register names, the order of the loads in a half and the number in flight do not change it; with more groups in flight than it
+  keeps apart, a single block shares a barrier too. FIX: carry the prefetch on an asynchronous copy tracked by an mbarrier or a copy
+  group (`cp.async` with `cp.async.wait_group`, which waits on `SB0` with `DEPBAR.LE SB0, n`, the one partial wait the ISA has; a
+  tensor-map copy), which takes no warp scoreboard; or make the loop body one basic block; or order the loads and their readers so
+  the drain falls where it is free (a bank's first reader before the next bank's loads are issued).
 
-      Bad   three banks: bank 0's and bank 1's reloads both SB5  ->  IMAD.IADD R12, R9, 0x1, R0 waits SB5 for bank 1's reloads too
-      Good  two banks: SB5 and SB2                               ->  each reader waits for its own bank's loads
+      Bad   loop with a spin loop before each bank's reader     ->  both banks' LDG.E W5; 0x6940 LOP3.LUT R4, R3 B5-321- (needs R3
+                                                                   of bank 0, drains bank 1's loads issued 18-34 positions before);
+                                                                   head 0x5860 BRA.U UP0 B5-321- (drains what a skipped reader left)
+            banks_skippable: each reader behind a uniform branch ->  0x0110 LDG.E R12 B5-----:R1:W5 drains 0x01c0, the reload of the trip
+                                                                   before; 0x0200 LOP3.LUT R4, R12 B5----0 waits for 0x01c0 too
+      Good  the bank's scalars in the copy group, read from shared memory after cp.async.wait_group 1  ->  no SB5 in the loop; head
+                                                                   B--321-
+            banks_one_block: the same loop as one basic block    ->  0x0100 LDG.E R6 W2, 0x0180 LDG.E R3 W5; 0x0110 waits B5----- (bank
+                                                                   b only), 0x01f0 B---2-- (bank a only); no head drain
+
+- `load_write_after_write`. CAUSE: one register written by two loads with nothing between that waits for the first, most often a
+  load predicated off on the path that leaves a loop (a continuation's last trip, `@!P0 LDG`, no reader after it) into the register a
+  load after the loop writes again, or a loop's scratch reusing another group's register: the assembler cannot know the predicated
+  load issued nothing, and the later load waits for it, draining every other load of the barrier with it. FIX: the load into its own
+  register, one no load still in flight writes, and no load predicated off on a loop's exit path (branch out before the load).
+
+      Bad   a continuation loop reloading the next bank's register  ->  0xd520 LDG.E.U8 R66 B5-----:R1:W5 waits for 0xc4d0 @!P0 LDG.E.U8
+                                                                   R66 (the continuation's last trip, predicated off) and drains the
+                                                                   scale load 0xd4c0 issued 5 positions before
+            reload_predicated                                    ->  0x0120 LDG.E R7 B5----- waits for 0x01b0 @!P1 LDG.E R7
+      Good  the continuation in registers of its own (reload_after_exit: its load after its exit test)  ->  no wait to write
+
+- `test_branch_stall`. CAUSE: a test written right before its branch: the assembler spaces it from the branch by its full latency
+  with nothing else to issue (S09 a uniform test, S13 a per-lane test or a vote, then the branch's S05); one predicate register
+  reused for several tests also keeps it from making a later test uniform. FIX: each test formed a block early, among earlier work, in
+  a predicate register of its own, so the branch issues on a value already made; a barrier probe's vote has no earlier value: issue
+  the probe earlier or paired with another, so its result is ready at its branch.
+
+      Bad   setp.ne p0,A,0; @p0 bra X1; ... setp.eq p0,C,0; @p0 bra X2  ->  0x0180 ISETP.EQ.U32.AND P0 S13; 0x0190 @P0 BRA S05;
+                                                                   0x0200 UISETP.NE.U32.AND UP0 S09; 0x0210 BRA.U S05 (test_at_branch)
+      Good  setp.ne p0,A,0; setp.eq p1,C,0; setp.ne p2,D,0; then the branches  ->  UISETP S02, S02, S01 among the work;
+                                                                   0x01a0 BRA.U !UP1 S05 (test_early)
+
+- `tmem_load_waits`. CAUSE: a group of tensor-memory loads waited on (`tcgen05.wait::ld`) before the next group is issued, to reuse
+  its registers. The wait is no instruction: the assembler marks the group's last `LDTM` with a barrier and puts the wait on the next
+  instruction after it, the next group's `LDTM` where it hoists that one above the first group's readers, so the second group is not
+  issued until the first has landed; it renames the registers and keeps the wait. FIX: the groups one wait serves issued together,
+  each into registers of its own, then one `tcgen05.wait::ld` before their first reader.
+
+      Bad   4 x tcgen05.ld.x8; wait::ld; 4 x x8 + x1; wait::ld (one register set)  ->  0x48f0 LDTM.x8 R36 W1; 0x4910 LDTM.x8 R28
+                                                                   B----1-:W1, a wait two positions after it, four a window
+      Good  8 x x8 + x1 into registers of their own; one wait::ld  ->  the LDTMs back to back (tmem_one_wait: 0x00a0 W0, 0x00b0 W1,
+                                                                   no LDTM waits on another)
 
 The fixtures are the toolkit's own output of PTX: `examples/checker/lowering/<kernel>.ptx` (`sm_100a`; `kernel_outputs` takes a `.ptx`
 as it takes a `.cu`, nvcc handing it to the assembler as written), laid out under `tests/checker/fixtures/rules/<rule>/<kernel>/` by
-`//tests/checker/fixtures:built`. `uniform_waterfall`'s two are listings cut by hand from the assembler's output of a ring's ticket
+`//tests/checker/fixtures:built`; `banks_*` and `test_*` are the assembler probes of the scoreboard and branch-test causes, their
+addresses as the assembler places them. `uniform_waterfall`'s two are listings cut by hand from the assembler's output of a ring's ticket
 loop (13.5, `sm_100a`, no encoding words): `reduced_ticket`, the reduction's result deciding the back edge (one waterfall, one region
 controlled by `B2R.RESULT`), and `voted_ticket`, the same voted. `tests/checker/test_lowering.py` holds what each finding names.
 
 WHAT THEY DO NOT DECIDE: whether a site is in a hot path (each is a figure a region; the profile prices it), whether a value is
 uniform by design (a `merged` root is a loop-carried value as often as a reused register: the finding names it, the author knows),
-whether a zero-filled copy's size is truly partial (a tail of a row needs the arithmetic), and a scoreboard wait's cost (a newer
-group that completes first costs nothing). A listing without encoding words (`cuobjdump -sass` prints them; one cut by hand does
-not) has no `scoreboard_shared` site.
+whether a zero-filled copy's size is truly partial (a tail of a row needs the arithmetic), a scoreboard wait's cost (a newer
+group that completes first costs nothing; a head drain where the trip's last reader drained the barrier is free; a predicated-off
+load may release its barrier at once), and whether a test could be formed earlier (a barrier probe's vote cannot). The flow is over
+every path, so a site may wait only on some. A barrier's retry loop the model reads as a spin loop (`Loop.spin`) holds no region of
+its own; a retry written with an inline vote (`VOTE.ALL` after the try-wait) is a loop of its own, so its vote's stall is a
+`test_branch_stall` finding of its own. A listing without encoding words (`cuobjdump -sass` prints them; one cut by hand does not)
+has no site of the four scoreboard figures.
 
 ## Facts of the pinned toolkit
 

@@ -1,0 +1,35 @@
+// examples/checker/lowering/test_at_branch.ptx -- `test_branch_stall` fires (48): each of a loop's three branches tests a value in
+// one reused predicate immediately before it. The assembler spaces a test from its branch by its full latency, nothing between:
+// ISETP S13 then @P0 BRA (the reused predicate made the second test per-lane) and UISETP S09 then BRA.U; the barrier probes'
+// VOTE.ALL S13 count too.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry test_at_branch(.param .u32 a, .param .u32 b, .param .u32 c, .param .u32 d)
+{
+.reg .b32 %A, %B, %C, %D, %l, %x, %y, %i;
+.reg .pred %p0, %q;
+ld.param.u32 %A, [a];
+ld.param.u32 %B, [b];
+ld.param.u32 %C, [c];
+ld.param.u32 %D, [d];
+mov.u32 %l, %laneid;
+mov.u32 %i, 0;
+LOOP:
+ld.shared.u32 %x, [%l];
+add.u32 %x, %x, %i; xor.b32 %y, %x, %l; shl.b32 %y, %y, 3; add.u32 %y, %y, %x; st.shared.u32 [%l+64], %y;
+add.u32 %A, %A, %B; add.u32 %C, %C, %D; xor.b32 %D, %D, %A;
+setp.ne.u32 %p0, %A, 0;
+@%p0 bra.uni SKIP1;
+SPIN1: mbarrier.try_wait.parity.shared.b64 %q, [%B], %i; vote.sync.all.pred %q, %q, 0xffffffff; @!%q bra.uni SPIN1;
+add.u32 %i, %i, 1;
+SKIP1:
+setp.eq.u32 %p0, %C, 0;
+@%p0 bra.uni SKIP2;
+SPIN2: mbarrier.try_wait.parity.shared.b64 %q, [%B+8], %i; vote.sync.all.pred %q, %q, 0xffffffff; @!%q bra.uni SPIN2;
+add.u32 %i, %i, 2;
+SKIP2:
+setp.ne.u32 %p0, %D, 0;
+@%p0 bra.uni LOOP;
+ret;
+}

@@ -1,0 +1,32 @@
+// examples/checker/lowering/tmem_one_wait.ptx -- `tmem_load_waits` stays quiet: the loop of `tmem_two_waits.ptx` with both groups
+// issued into registers of their own before one `tcgen05.wait::ld`. The two LDTMs issue back to back and one wait covers both.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry tmem_one_wait(.param .u32 n)
+{
+.reg .b32 %t, %i, %n, %l, %o, %a<8>, %b<8>, %h<8>;
+.reg .pred %more;
+.shared .align 16 .b8 out[8192];
+.shared .align 4 .b32 base;
+ld.param.u32 %n, [n];
+ld.shared.u32 %t, [base];
+mov.u32 %l, %laneid;
+shl.b32 %o, %l, 4;
+mov.u32 %h0, out;
+add.u32 %o, %o, %h0;
+mov.u32 %i, 0;
+LOOP:
+tcgen05.ld.sync.aligned.32x32b.x8.b32 {%a0, %a1, %a2, %a3, %a4, %a5, %a6, %a7}, [%t];
+tcgen05.ld.sync.aligned.32x32b.x8.b32 {%b0, %b1, %b2, %b3, %b4, %b5, %b6, %b7}, [%t+8];
+tcgen05.wait::ld.sync.aligned;
+cvt.rn.bf16x2.f32 %h0, %a1, %a0; cvt.rn.bf16x2.f32 %h1, %a3, %a2; cvt.rn.bf16x2.f32 %h2, %a5, %a4; cvt.rn.bf16x2.f32 %h3, %a7, %a6;
+st.shared.v4.b32 [%o], {%h0, %h1, %h2, %h3};
+cvt.rn.bf16x2.f32 %h4, %b1, %b0; cvt.rn.bf16x2.f32 %h5, %b3, %b2; cvt.rn.bf16x2.f32 %h6, %b5, %b4; cvt.rn.bf16x2.f32 %h7, %b7, %b6;
+st.shared.v4.b32 [%o+512], {%h4, %h5, %h6, %h7};
+add.u32 %t, %t, 16;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %n;
+@%more bra.uni LOOP;
+ret;
+}

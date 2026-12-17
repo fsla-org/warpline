@@ -2,7 +2,7 @@
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "943aa2752ffa849c", "target": "docs/guides/writing-a-rule.md#loop_held"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "60507140fdb708bd", "target": "docs/guides/writing-a-rule.md#region_marks"}
 {"pinned_at": "e2927cbae72f", "reviewed": true, "sha256": "7b056ab08914433f", "target": "docs/guides/writing-a-rule.md#step-kinds-and-the-rules-that-read-them"}
-{"pinned_at": "a7ae4bee6a50", "reviewed": true, "sha256": "b0f506124d2f126b", "target": "docs/guides/writing-a-rule.md#the-lowering-figures"}
+{"pinned_at": "8d6c17aa0462", "reviewed": true, "sha256": "e1a600bb2fec11d8", "target": "docs/guides/writing-a-rule.md#the-scoreboard-flow"}
 {"pinned_at": "1699668b27b2", "reviewed": true, "sha256": "1d9de55009387ce4", "target": "docs/guides/writing-a-rule.md#the-step-pattern-rules"}
 {"pinned_at": "29ea885e6f41", "reviewed": true, "sha256": "a51fedd1e642afc4", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "48dd1d1db6ea", "reviewed": true, "sha256": "0d2c7799675c2cb2", "target": "docs/specs/checker/model.md#register-liveness"}

@@ -1,0 +1,44 @@
+// examples/checker/lowering/reload_predicated.ptx -- `load_write_after_write` fires (1): a fetch, then a continuation loop that
+// rereads the fetched register and reloads it, the reload predicated off on the trip that leaves. The assembler gives the fetch and
+// the continuation one register; the predicated last load leaves its barrier outstanding on the way out, so the next trip's fetch
+// waits SB5 for it before it can write the register again.
+.version 9.4
+.target sm_100a
+.address_size 64
+.visible .entry reload_predicated(.param .u64 p, .param .u64 q, .param .u32 n, .param .u32 k)
+{
+.reg .b64 %P, %Q, %A, %S, %T, %C;
+.reg .b32 %a, %s, %i, %j, %N, %K, %l, %x;
+.reg .pred %more, %last;
+ld.param.u64 %P, [p];
+ld.param.u64 %Q, [q];
+ld.param.u32 %N, [n];
+ld.param.u32 %K, [k];
+mov.u32 %l, %laneid;
+mul.wide.u32 %T, %l, 4;
+add.s64 %A, %T, %P;
+add.s64 %S, %T, %Q;
+mov.u32 %i, 0;
+mov.u32 %x, 0;
+LOOP:
+ld.global.u32 %s, [%S];
+ld.global.u32 %a, [%A];
+add.u32 %x, %x, %s;
+mov.u32 %j, 0;
+mov.b64 %C, %A;
+WIDE:
+add.u32 %x, %x, %a;
+st.shared.u32 [%l+64], %x;
+add.u32 %j, %j, 1;
+setp.ge.u32 %last, %j, %K;
+add.s64 %C, %C, 512;
+@!%last ld.global.u32 %a, [%C];
+@!%last bra.uni WIDE;
+st.shared.u32 [%l+128], %x;
+add.s64 %A, %A, 1024;
+add.s64 %S, %S, 1024;
+add.u32 %i, %i, 1;
+setp.lt.u32 %more, %i, %N;
+@%more bra.uni LOOP;
+ret;
+}

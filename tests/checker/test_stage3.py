@@ -252,10 +252,11 @@ class Bounds(unittest.TestCase):
         self.assertEqual((refusal.count, refusal.allowed, refusal.reason), (2560, 2559, "the design's bound"))
         self.assertEqual(lines, [])
 
-    def test_the_twelve_bound_rules(self):
+    def test_the_fifteen_bound_rules(self):
         self.assertEqual(sorted(n for n, r in R.items() if r.bound),
-                         ["address_unfused", "constant_reload_in_loop", "copy_zero_fill", "function_size", "loop_held", "scoreboard_shared",
-                          "step_density", "step_gap", "step_port", "step_work", "uniform_moves", "uniform_waterfall"])
+                         ["address_unfused", "constant_reload_in_loop", "copy_zero_fill", "function_size", "load_write_after_write",
+                          "loop_held", "scoreboard_shared", "step_density", "step_gap", "step_port", "step_work", "test_branch_stall",
+                          "tmem_load_waits", "uniform_moves", "uniform_waterfall"])
 
     def test_a_count_rule_is_refused_with_no_declaration(self):
         (refusal,), _ = self.check("load_in_trip", "read_in_trip")
@@ -335,7 +336,7 @@ class Toolkit(unittest.TestCase):
                                "tensor_load_in_trip": 0,
                                "wait_all_with_work": 1, **{n: 0 for n in R if n.startswith("expansion_")},
                                "address_unfused": 0, "copy_zero_fill": 0, "scoreboard_shared": 0, "uniform_moves": 6,
-                               "uniform_waterfall": 0})
+                               "uniform_waterfall": 0, "load_write_after_write": 0, "test_branch_stall": 13, "tmem_load_waits": 0})
 
 
 class NaturalLoopsAgainstSpans(unittest.TestCase):
