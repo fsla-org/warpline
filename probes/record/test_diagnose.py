@@ -43,7 +43,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(seen), len(self.cases))
 
     def test_every_group_has_core_cases(self):
-        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6, 7, 8})
+        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6, 7, 8, 9})
 
     def test_an_omitted_item_says_why_and_is_never_run(self):
         omitted = [c for c in self.cases if not c["supported"]]
@@ -177,6 +177,53 @@ class Manifest(unittest.TestCase):
             self.assertIn(f"g8.shfl.idx_pair.gap{gap}.cp.async.cg.16.scattered.l2.t4", by)
         for omitted in ("g8.s2r.tid", "g8.counters.l1_bypass", "g8.redg_lifetime"):
             self.assertFalse(by[omitted]["supported"])
+
+    def test_the_producers_request_is_whole(self):
+        """Group 9: the drain's .32x32b loads at x16, x32 and x64, 2 and 4 in flight, on 4 and 8 warps (a batch past the registers
+        listed with why, x128 too); the sweep's max and its three instructions on 4 warps alone and beside the M128 N256 chain, on 8
+        warps over two tiles, and the chain alone (the spilling x64 three-instruction sweep listed with why); the tile-mode supply at
+        16 to 128 KiB, both swizzles, 1 and 2 stages, both tables (a 512-byte row at 128B as four boxes; the single box and two
+        128 KiB stages listed with why); the fed step, A resident, and both streamed at N256 and N128, ring depth 2 to 4, B from the
+        L2 and past it, each isolated; the stores' four forms on 4 and 8 warps (the bulk store isolated; the profiler's DRAM reads
+        listed); the optional row-pair loads isolated, and the whole fragment listed."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 9}
+        for warps in (4, 8):
+            for n in (16, 32, 64):
+                for batch in (2, 4):
+                    case = by[f"g9.ld.32x32b.x{n}.b{batch}.w{warps}"]
+                    self.assertEqual(case["supported"], n * batch <= 128, case["case"])
+        self.assertFalse(by["g9.ld.32x32b.x128"]["supported"])
+        for name in ("max", "three"):
+            for n in (16, 32, 64):
+                if name == "three" and n == 64:
+                    continue
+                for tail in ("w4.alone", "w4.beside"):
+                    self.assertEqual(by[f"g9.sweep.{name}.n{n}.{tail}"]["tier"], "core")
+                self.assertEqual(by[f"g9.sweep.{name}.n{n}.w8.alone"]["tier"], "sweep")
+        self.assertFalse(by["g9.sweep.three.n64"]["supported"])
+        self.assertEqual(by["g9.sweep.chain_alone"]["tier"], "core")
+        for size in ("16k", "32k", "64k", "128k"):
+            sw = "sw128x4" if size in ("64k", "128k") else "sw128"
+            for form in ("none", sw):
+                for stages in (1, 2) if size != "128k" else (1,):
+                    for table in ("shared", "own"):
+                        self.assertEqual(by[f"g9.tile.{size}.{form}.s{stages}.{table}"]["tier"], "core")
+        for omitted in ("g9.tile.64k.sw128", "g9.tile.128k.sw128", "g9.tile.128k.s2", "g9.store.dram_reads", "g9.fragment.whole",
+                        "g9.ld.16x128b.x64"):
+            self.assertFalse(by[omitted]["supported"], omitted)
+        self.assertTrue(by["g9.fed.resident.n256.d2"]["isolated"])
+        for n in (256, 128):
+            for depth in (2, 3, 4):
+                for source in ("l2", "hbm"):
+                    case = by[f"g9.fed.stream.n{n}.d{depth}.{source}"]
+                    self.assertEqual((case["tier"], case["isolated"]), ("core", True))
+        for store in ("direct", "direct_ffma", "lane", "staged"):
+            for warps in (4, 8):
+                self.assertEqual(by[f"g9.store.{store}.w{warps}"]["isolated"], store == "staged")
+        for shape, ns in (("16x64b", (16, 32, 64)), ("16x128b", (16, 32))):
+            for n in ns:
+                case = by[f"g9.ld.{shape}.x{n}.b2.w4"]
+                self.assertEqual((case["tier"], case["isolated"]), ("optional", True))
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:
@@ -421,6 +468,9 @@ class Reader(unittest.TestCase):
         #: the intra's and the observer's groups read as any other: their series and checks
         self.assertIn("g7.group.wide.both.f2: valid", self.text)
         self.assertIn("g8.shfl.bfly.cp.async.cg.16.scattered.l2.t4: valid", self.text)
+        #: the producer's group: a line of observations judged, a store that lost words invalid
+        self.assertIn("g9.fed.stream.n256.d3.l2: valid", self.text)
+        self.assertIn("g9.store.direct.w4: INVALID", self.text)
 
     def test_the_readers_flags(self):
         lines = {line.split(":")[0]: line for line in self.text.splitlines() if line.startswith("g")}

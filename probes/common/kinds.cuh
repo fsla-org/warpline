@@ -9,13 +9,18 @@
 //   `placed_kinds()`: a kind in a PLACEMENT (`issue.placed`): the warps of the CTA that issue it, the sub-cores they sit on
 //      (warp % 4) and its chains, the rest of the CTA's warps waiting at the span's barrier: one warp's dependent chain (the
 //      kind's latency, 1 / rate cycles a step), one warp alone with 1 to 8 chains, the memory instructions from 1, 4 and 16 warps
+//   `issue_kinds(float_class | pack | ballot)`, `placed_floats()`: sm_100a's solve kinds (`float_kind`: a chain two registers and the
+//      kind's two operands kernel words), each alone and in its placements, the FFMA and FMNMX+FFMA at 4, 8 and 12 warps
 //   `beside_kinds()`: a lone warp's LOP3 rings beside k warps issuing LOP3 without end, on its sub-core or the others, it the
 //      oldest or the youngest of its sub-core's warps (`issue.beside`)
 //   `taken_branches()`: the LOP3 rings with a taken branch every E steps, warp-uniform or divergent-wrapped (`branch.taken`)
 #pragma once
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string_view>
+
+#include <cuda_fp16.h>
 
 #include "core.cuh"
 #include "descriptor.cuh"
@@ -44,13 +49,33 @@ enum KindOp : int {
   kI2fS32,
   kI2fS64,
   kI2fU64,
+  kFmnmx,
+  kFadd,
+  kFmul,
+  kMufuEx2,
+  kMufuLg2,
+  kFmnmxFfma,
+  kEx2Ffma4,
+  kFsetpVote,
+  kLop3pVote,
+  kHadd2,
+  kHmul2,
+  kHfma2,
+  kHmnmx2,
+  kHfma2Ffma,
+  kHfma2x2Ffma,
+  kF2fpPack,
+  kHadd2F32,
+  kFmnmx3,
   kKindOps
 };
 
 constexpr const char* kind_name(int op) {
   constexpr const char* names[] = {"IADD3", "LOP3", "SHF",  "IMAD", "IMAD.WIDE", "ISETP+SEL", "POPC",  "FLO", "BREV",
                                    "SHFL",  "VOTE", "REDUX", "LDS", "STS",       "STS+LDS",   "FFMA", "IMAD+LOP3",
-                                   "I2FP.F32.S32", "I2F.S64", "I2F.U64"};
+                                   "I2FP.F32.S32", "I2F.S64", "I2F.U64", "FMNMX", "FADD", "FMUL", "MUFU.EX2", "MUFU.LG2",
+                                   "FMNMX+FFMA", "MUFU.EX2+4FFMA", "FSETP+VOTE", "LOP3.P+VOTE", "HADD2+HFMA2", "HMUL2+HFMA2", "HFMA2",
+                                   "HMNMX2", "HFMA2+FFMA", "2HFMA2+FFMA", "F2FP.F16.F32.PACK_AB", "HADD2.F32", "FMNMX3"};
   return names[op];
 }
 
@@ -79,7 +104,36 @@ constexpr const char* kind_step(int op) {
       "x.lo = the f32 of the register pair x read as an s64 (cvt.rn.f32.s64: I2F.S64 into the pair's own low word, its high "
       "word held)",
       "x.lo = the f32 of the register pair x read as a u64 (cvt.rn.f32.u64: I2F.U64 into the pair's own low word, its high "
-      "word held)"};
+      "word held)",
+      "x = max(x, y) and x = min(x, z) alternating (max.f32, min.f32: FMNMX), y -100 and z 100 kernel words, x back at its seed",
+      "x = x + y and x = x + z alternating (add.rn.f32: FADD), y 3 and z -3 kernel words, x back at its seed",
+      "x = x * y (mul.rn.f32: FMUL), y -1 a kernel word, x back at its seed every second step",
+      "x = ex2(-x) (ex2.approx.ftz.f32, the negation an operand modifier: MUFU.EX2 alone), x at its fixed point 0.6411857",
+      "x = lg2(x) (lg2.approx.ftz.f32: MUFU.LG2 alone), x at its fixed point +inf (log2 of +inf), a non-finite operand",
+      "x = max(x, y) (FMNMX) and x = x * 1 + 1 (FFMA) alternating in each chain (whether the two share a pipe)",
+      "e = ex2(-e) (MUFU.EX2) then four f = f * 1 + 1 (FFMA) on a second register of the chain: 4 FFMA to 1 EX2, two "
+      "independent streams (5 instructions a step; the FFMA's rate is 4/5 of the kind's)",
+      "p = w read as an f32 > t (setp.gt.f32: FSETP), then w = the warp's ballot of p (vote.sync.ballot.b32: VOTE.ANY into a "
+      "register), each lane's threshold t set so the ballot is the chain's constructed word, w at that word (2 a step)",
+      "p = (w & m) != 0 (lop3.b32 with a predicate destination: LOP3.LUT P), then w = the warp's ballot of p (VOTE.ANY into "
+      "a register), m a byte of the word a lane, w at its constructed word (2 a step)",
+      "x = x + y and x = x + z alternating (add.rn.f16x2), y (3, -5) and z (-3, 5) kernel halves, x back at its seed: the "
+      "assembler compiles every second add to HFMA2 (x * 1 + y) in every form tried (.rn, .ftz, one operand, a temporary), "
+      "so no listing holds HADD2 alone: 48 HADD2 and 48 HFMA2 a trip",
+      "x = x * y (mul.rn.f16x2), y (-1, -1) kernel halves, x back at its seed every second step: the assembler compiles every "
+      "second multiply to HFMA2 (x * y + -0), so no listing holds HMUL2 alone: 48 HMUL2 and 48 HFMA2 a trip",
+      "x = x * y + z (fma.rn.f16x2: HFMA2), y (-1, -1) and z (3, 5) kernel halves, x back at its seed every second step",
+      "x = max(x, y) and x = min(x, z) alternating (max.f16x2, min.f16x2: HMNMX2), y (-100, -100) and z (100, 100), x back "
+      "at its seed",
+      "h = h * y + z (fma.rn.f16x2: HFMA2) and f = f * 1 + 1 (FFMA) alternating, one to one, h and f two registers of the "
+      "chain",
+      "h = h * y + z twice (HFMA2) then f = f * 1 + 1 (FFMA), two to one, h and f two registers of the chain",
+      "x = {y, x} packed to an f16 pair (cvt.rn.f16x2.f32: F2FP.F16.F32.PACK_AB), its high half y's (2.0, a kernel word) and "
+      "its low half x's: x at its fixed point, the f32 bits 0x40004002 (the conversion alone, no inverse)",
+      "x = the f32 of x's high half read as an f16 (cvt.f32.f16: HADD2.F32), x at its fixed point 2.0 (the conversion alone, "
+      "no inverse)",
+      "x = max(x, y, z) (the three-input max.f32: FMNMX3, which the assembler also makes of two two-input maxes in a row), y "
+      "-100 and z -50 kernel words, x back at its seed"};
   return words[op];
 }
 
@@ -87,8 +141,16 @@ constexpr const char* kind_step(int op) {
 //: move of its uniform result into the lane's register; the 64-bit multiply-add's IMAD.WIDE, IADD3 and IADD3.X (or IMAD.X:
 //: the assembler splits the add off a sum the next step reads at once, `wide_step`)
 __host__ __device__ constexpr int kind_per_step(int op) {
-  return op == kSetpSel || op == kStsLds || op == kRedux ? 2 : op == kImadWide ? 3 : 1;
+  return op == kSetpSel || op == kStsLds || op == kRedux || op == kFsetpVote || op == kLop3pVote ? 2
+       : op == kImadWide                                                                        ? 3
+       : op == kEx2Ffma4                                                                        ? 5
+                                                                                                : 1;
 }
+
+//: A FLOAT KIND (sm_100a's solve and packed-half kinds): a chain two registers (`x`, and `u`: a mixed kind's second stream, a
+//: ballot's threshold or byte mask), the kind's two operands the thread's words kKindWords - 2 and - 1 (`y`, `z`), read once
+//: before the loop; a chain's step index decides an alternating kind's instruction
+__host__ __device__ constexpr bool float_kind(int op) { return op >= kFmnmx && op <= kFmnmx3; }
 
 //: a 64-bit conversion's kind: a chain a register PAIR, each step converting the pair into its own low word, its high word
 //: held (a ring of pairs converts each pair a step after another conversion of it, which the assembler finds and moves)
@@ -107,14 +169,18 @@ __host__ __device__ constexpr bool ring_kind(int op) {
 
 //: a thread's words of state: a ring kind 3 a chain (a 64-bit one 6), a register kind 1
 __host__ __device__ constexpr int kind_words(int op, int c) {
-  return op == kImadWide ? 6 * c : pair_kind(op) ? 2 * c : ring_kind(op) ? 3 * c : c;
+  return op == kImadWide ? 6 * c : pair_kind(op) || float_kind(op) ? 2 * c : ring_kind(op) ? 3 * c : c;
 }
 
 //: the kind's instructions a trip, and every instruction of its loop (the kind's, the vote's predicates set and read back,
 //: and the loop's own counter, compare and branch; sm_80's 64-bit loop a fourth, under 0.4% of its trip, not counted): what
 //: the SASS check holds
 __host__ __device__ constexpr int kind_trip(int op) { return kKindSteps * kind_per_step(op); }
-__host__ __device__ constexpr int kind_loop_instructions(int op, int c) { return kind_trip(op) + (op == kVote ? 2 * c : 0) + 3; }
+//: (the mixed float kinds' loops hold one more: a constant the assembler moves into a register a trip, held by the SASS check)
+__host__ __device__ constexpr int kind_loop_instructions(int op, int c) {
+  return kind_trip(op) + (op == kVote ? 2 * c : 0) + 3 +
+         (op == kFmnmxFfma || op == kEx2Ffma4 || op == kHfma2Ffma || op == kHfma2x2Ffma ? 1 : 0);
+}
 
 //: A RING'S STEP of kind OP: `a` from itself and the ring's two others, `b` the next and `c` the one before it (the step just
 //: done): three distinct inputs, so no two steps fold; a one-input kind reads `c` alone. `odd`: the mixed kind's LOP3 steps
@@ -170,6 +236,73 @@ __device__ __forceinline__ void convert_step(uint64_t& x) {
   else
     asm volatile("{\n\t.reg .f32 l;\n\t.reg .b32 lo, hi;\n\tcvt.rn.f32.s64 l, %0;\n\tmov.b64 {lo, hi}, %0;\n\t"
                  "mov.b32 lo, l;\n\tmov.b64 %0, {lo, hi};\n\t}" : "+l"(x));
+}
+
+//: A FLOAT KIND'S STEP, the chain's `s`-th of its trip (an unrolled index: an alternating kind's choice is the assembler's
+//: constant): `x` the chain's register, `u` its second (a mixed kind's other stream, a ballot's threshold or byte mask), `y` and
+//: `z` the kind's operands (kernel words, so the assembler folds none of them away)
+template <int OP>
+__device__ __forceinline__ void float_step(uint32_t& x, uint32_t& u, uint32_t y, uint32_t z, int s) {
+  float a = __uint_as_float(x), b = __uint_as_float(u);
+  const float fy = __uint_as_float(y), fz = __uint_as_float(z);
+  if constexpr (OP == kFmnmx) {
+    if (s & 1) asm volatile("min.f32 %0, %0, %1;" : "+f"(a) : "f"(fz));
+    else asm volatile("max.f32 %0, %0, %1;" : "+f"(a) : "f"(fy));
+  } else if constexpr (OP == kFmnmx3) {
+    asm volatile("max.f32 %0, %0, %1, %2;" : "+f"(a) : "f"(fy), "f"(fz));
+  } else if constexpr (OP == kFadd) {
+    asm volatile("add.rn.f32 %0, %0, %1;" : "+f"(a) : "f"((s & 1) ? fz : fy));
+  } else if constexpr (OP == kFmul) {
+    asm volatile("mul.rn.f32 %0, %0, %1;" : "+f"(a) : "f"(fy));
+  } else if constexpr (OP == kMufuEx2) {
+    asm volatile("{\n\t.reg .f32 n;\n\tneg.f32 n, %0;\n\tex2.approx.ftz.f32 %0, n;\n\t}" : "+f"(a));
+  } else if constexpr (OP == kMufuLg2) {
+    asm volatile("lg2.approx.ftz.f32 %0, %0;" : "+f"(a));
+  } else if constexpr (OP == kFmnmxFfma) {
+    if (s & 1) asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(a));
+    else asm volatile("max.f32 %0, %0, %1;" : "+f"(a) : "f"(fy));
+  } else if constexpr (OP == kEx2Ffma4) {
+    asm volatile("{\n\t.reg .f32 n;\n\tneg.f32 n, %0;\n\tex2.approx.ftz.f32 %0, n;\n\t}" : "+f"(a));
+    asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;\n\tfma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;\n\t"
+                 "fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;\n\tfma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(b));
+  } else if constexpr (OP == kFsetpVote) {
+    asm volatile("{\n\t.reg .pred p;\n\t.reg .f32 w, t;\n\tmov.b32 w, %0;\n\tmov.b32 t, %1;\n\tsetp.gt.f32 p, w, t;\n\t"
+                 "vote.sync.ballot.b32 %0, p, 0xffffffff;\n\t}" : "+r"(x) : "r"(u));
+    return;
+  } else if constexpr (OP == kLop3pVote) {
+    asm volatile("{\n\t.reg .pred p;\n\t.reg .b32 d;\n\tlop3.or.b32 d|p, %0, %1, 0, 0xc0, 0;\n\t"
+                 "vote.sync.ballot.b32 %0, p, 0xffffffff;\n\t}" : "+r"(x) : "r"(u));
+    return;
+  } else if constexpr (OP == kHadd2) {
+    asm volatile("add.rn.f16x2 %0, %0, %1;" : "+r"(x) : "r"((s & 1) ? z : y));
+    return;
+  } else if constexpr (OP == kHmul2) {
+    asm volatile("mul.rn.f16x2 %0, %0, %1;" : "+r"(x) : "r"(y));
+    return;
+  } else if constexpr (OP == kHfma2) {
+    asm volatile("fma.rn.f16x2 %0, %0, %1, %2;" : "+r"(x) : "r"(y), "r"(z));
+    return;
+  } else if constexpr (OP == kHmnmx2) {
+    if (s & 1) asm volatile("min.f16x2 %0, %0, %1;" : "+r"(x) : "r"(z));
+    else asm volatile("max.f16x2 %0, %0, %1;" : "+r"(x) : "r"(y));
+    return;
+  } else if constexpr (OP == kHfma2Ffma || OP == kHfma2x2Ffma) {
+    if ((OP == kHfma2Ffma && (s & 1)) || (OP == kHfma2x2Ffma && s % 3 == 2))
+      asm volatile("fma.rn.f32 %0, %0, 0f3F800000, 0f3F800000;" : "+f"(b));
+    else
+      asm volatile("fma.rn.f16x2 %0, %0, %1, %2;" : "+r"(x) : "r"(y), "r"(z));
+    u = __float_as_uint(b);
+    return;
+  } else if constexpr (OP == kF2fpPack) {
+    asm volatile("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(x) : "f"(fy), "f"(a));
+    return;
+  } else if constexpr (OP == kHadd2F32) {
+    asm volatile("{\n\t.reg .b16 l, h;\n\t.reg .f32 f;\n\tmov.b32 {l, h}, %0;\n\tcvt.f32.f16 f, h;\n\tmov.b32 %0, f;\n\t}"
+                 : "+r"(x));
+    return;
+  }
+  x = __float_as_uint(a);
+  u = __float_as_uint(b);
 }
 
 #define PROBES_R2(s) s s
@@ -256,6 +389,29 @@ __global__ void __launch_bounds__(kThreads, 1) kind_loop(int iters, uint32_t act
         o[2 * j] = static_cast<uint32_t>(x[j]);
         o[2 * j + 1] = static_cast<uint32_t>(x[j] >> 32);
       }
+    } else if constexpr (float_kind(OP)) {
+      //: sm_100a's kinds alone (a descriptor before it measures none of them: its kernels are empty)
+#if __CUDA_ARCH__ >= 1000
+      uint32_t x[C], u[C];
+      const uint32_t y = in[kKindWords - 2], z = in[kKindWords - 1];
+#pragma unroll
+      for (int j = 0; j < C; ++j) {
+        x[j] = in[2 * j];
+        u[j] = in[2 * j + 1];
+      }
+#pragma unroll 1
+      for (int it = 0; it < iters; ++it) {
+#pragma unroll
+        for (int r = 0; r < kKindSteps / C; ++r)
+#pragma unroll
+          for (int j = 0; j < C; ++j) float_step<OP>(x[j], u[j], y, z, r);
+      }
+#pragma unroll
+      for (int j = 0; j < C; ++j) {
+        o[2 * j] = x[j];
+        o[2 * j + 1] = u[j];
+      }
+#endif
     } else if constexpr (OP == kImadWide) {
       uint64_t x[C][3];
 #pragma unroll
@@ -422,9 +578,96 @@ void host_trips(HostWarp& w, long long trips) {
   }
 }
 
+inline uint32_t kind_bits(float f) {
+  uint32_t u;
+  std::memcpy(&u, &f, 4);
+  return u;
+}
+
+inline float kind_float(uint32_t u) {
+  float f;
+  std::memcpy(&f, &u, 4);
+  return f;
+}
+
+//: an f16 pair of two small integers (exact in f16), the low half first
+inline uint32_t host_halves(int lo, int hi) {
+  return static_cast<uint32_t>(__half_as_ushort(__float2half_rn(static_cast<float>(lo)))) |
+         static_cast<uint32_t>(__half_as_ushort(__float2half_rn(static_cast<float>(hi)))) << 16;
+}
+
+//: x = 2^-x's fixed point (MUFU.EX2's chains converge to it within the approximation's error)
+constexpr float kEx2Fixed = 0.641185744f;
+
+//: a ballot chain's constructed word: lanes 24 to 29 always set (an f32 in [0.5, 1) read as a float), the rest by the chain
+inline uint32_t ballot_word(int j) { return 0x3F000000u | ((0x5A5A5Au ^ (static_cast<uint32_t>(j) * 0x2468ACu)) & 0x00FFFFFFu); }
+
+//: A FLOAT KIND's state: chain j's `x` (word 2j) and `u` (2j + 1), and the kind's operands `y` and `z` (the last two words).
+//: The values are small integers (exact in f32 and f16), a fixed point or a constructed ballot word: every chain's end is known
+//: exactly (`float_want`)
+inline std::array<uint32_t, kKindWords> float_init(int op, int thread) {
+  std::array<uint32_t, kKindWords> v{};
+  const int lane = thread % 32;
+  for (int j = 0; j < (kKindWords - 2) / 2; ++j) {
+    uint32_t x = kind_bits(static_cast<float>(1 + (thread + 3 * j) % 64)), u = kind_bits(static_cast<float>((thread + j) % 64));
+    if (op == kMufuEx2 || op == kEx2Ffma4) x = kind_bits(0.5f + 0.01f * static_cast<float>(j % 8));
+    if (op == kMufuLg2) x = 0x7F800000u;
+    if (op == kFsetpVote) {
+      x = ballot_word(j);
+      u = kind_bits(((x >> lane) & 1) ? kind_float(x) - 0.25f : kind_float(x) + 0.25f);
+    }
+    if (op == kLop3pVote) {
+      x = (j & 1) ? 0xFF00FF00u : 0x00FF00FFu;
+      u = 0xFFu << (8 * (lane / 8));
+    }
+    if (op == kHadd2 || op == kHmul2 || op == kHfma2 || op == kHmnmx2 || op == kHfma2Ffma || op == kHfma2x2Ffma)
+      x = host_halves(1 + (thread + j) % 16, -(1 + (thread + 2 * j) % 16));
+    if (op == kF2fpPack) x = 0x40004002u;
+    if (op == kHadd2F32) x = 0x40000000u;
+    v[2 * j] = x;
+    v[2 * j + 1] = u;
+  }
+  uint32_t y = 0, z = 0;
+  switch (op) {
+    case kFmnmx: y = kind_bits(-100.0f), z = kind_bits(100.0f); break;
+    case kFmnmx3: y = kind_bits(-100.0f), z = kind_bits(-50.0f); break;
+    case kFadd: y = kind_bits(3.0f), z = kind_bits(-3.0f); break;
+    case kFmul: y = kind_bits(-1.0f); break;
+    case kFmnmxFfma: y = kind_bits(-1000.0f); break;
+    case kHadd2: y = host_halves(3, -5), z = host_halves(-3, 5); break;
+    case kHmul2: y = host_halves(-1, -1); break;
+    case kHfma2:
+    case kHfma2Ffma:
+    case kHfma2x2Ffma: y = host_halves(-1, -1), z = host_halves(3, 5); break;
+    case kHmnmx2: y = host_halves(-100, -100), z = host_halves(100, 100); break;
+    case kF2fpPack: y = kind_bits(2.0f); break;
+    default: break;
+  }
+  v[kKindWords - 2] = y;
+  v[kKindWords - 1] = z;
+  return v;
+}
+
+//: a float kind's word `i` after `trips` trips with C chains, from its initial `init`: back at its seed (the alternating and
+//: sign-flipping kinds after their even steps, the fixed points, the ballots' constructed words), or its FFMA count's sum
+template <int OP, int C>
+uint32_t float_want(int i, uint32_t init, long long trips) {
+  const long long steps = trips * (kKindSteps / C);
+  if (i % 2 == 0) {
+    if (OP == kMufuEx2 || OP == kEx2Ffma4) return kind_bits(kEx2Fixed);
+    if (OP == kFmnmxFfma) return kind_bits(kind_float(init) + static_cast<float>(steps / 2));
+    return init;
+  }
+  if (OP == kEx2Ffma4) return kind_bits(kind_float(init) + static_cast<float>(4 * steps));
+  if (OP == kHfma2Ffma) return kind_bits(kind_float(init) + static_cast<float>(steps / 2));
+  if (OP == kHfma2x2Ffma) return kind_bits(kind_float(init) + static_cast<float>(steps / 3));
+  return init;
+}
+
 //: the state a thread's kind starts from: the table's words, a thread its own (`word_of`), never 0 (a vote's chains start
 //: some lanes 0: lane 0 alone set, every lane set, or none, by chain)
 inline std::array<uint32_t, kKindWords> kind_init(int op, int thread) {
+  if (float_kind(op)) return float_init(op, thread);
   std::array<uint32_t, kKindWords> v{};
   for (int i = 0; i < kKindWords; ++i) v[i] = word_of(static_cast<uint64_t>(thread) * kKindWords + i) | 1u;
   if (op == kVote)
@@ -477,7 +720,13 @@ long long kind_wrong(const std::vector<uint32_t>& got, int ctas, int warp, long 
         if constexpr (OP == kLds) want = 4u * (((j * (kKindTable / 8)) + trips * (kKindSteps / C)) % kKindTable * 32 + lane);
         if constexpr (OP == kStsLds) want = 4u * ((warp * 8 + j) * 32 + lane);
         if constexpr (OP == kSts) want = static_cast<uint32_t>(trips - 1);
-        wrong += got[(static_cast<size_t>(b) * kThreads + warp * 32 + l) * kKindWords + i] != want;
+        if constexpr (float_kind(OP)) want = float_want<OP, C>(i, w.lane[l][i], trips);
+        const uint32_t g = got[(static_cast<size_t>(b) * kThreads + warp * 32 + l) * kKindWords + i];
+        //: the approximate exponential's chains: within 1e-6 of its fixed point
+        if (float_kind(OP) && (OP == kMufuEx2 || OP == kEx2Ffma4) && i % 2 == 0)
+          wrong += !(std::fabs(kind_float(g) - kEx2Fixed) <= 1e-6f);
+        else
+          wrong += g != want;
         ++checked;
       }
   return wrong;
@@ -520,7 +769,18 @@ std::optional<Row> kind_measured(Device& d, Row head, uint32_t active, bool coun
 
 //: AN INSTRUCTION CLASS's kinds (`issue_kinds`): the checker's class (`warpline.checker.model.INSTRUCTION_CLASSES`, as a
 //: manifest spells it) and the kinds of it the probe measures, each one pipe's or unit's
-enum class KindClass : int { integer_address, select_compare, shuffle, shared_load, shared_store, other, conversion_unit };
+enum class KindClass : int {
+  integer_address,
+  select_compare,
+  shuffle,
+  shared_load,
+  shared_store,
+  other,
+  conversion_unit,
+  float_class,
+  pack,
+  ballot
+};
 
 constexpr const char* class_name(KindClass k) {
   return k == KindClass::integer_address ? "integer_address"
@@ -529,6 +789,9 @@ constexpr const char* class_name(KindClass k) {
        : k == KindClass::shared_load     ? "shared_load"
        : k == KindClass::shared_store    ? "shared_store"
        : k == KindClass::conversion_unit ? "conversion_unit"
+       : k == KindClass::float_class     ? "float"
+       : k == KindClass::pack            ? "pack"
+       : k == KindClass::ballot          ? "select_compare"
                                          : "other";
 }
 
@@ -594,6 +857,16 @@ inline void issue_kinds_run(Device& d, std::string_view, const Measure& m) {
     //: the conversion unit's integer-to-float kinds, measures alone (the class's row is no fastest kind's: the 32-bit one
     //: issues on another pipe than the 64-bit ones)
     case KindClass::conversion_unit: class_kinds<kI2fS32, kI2fS64, kI2fU64>(d, KindClass::conversion_unit, false); break;
+    //: sm_100a's solve: the float pipe's kinds and the packed halves', measures alone (the class's row is `issue.float`, the
+    //: FFMA's, `issue_rate`'s); the special-function unit's exponential and logarithm, alone and the exponential beside four
+    //: FFMA; the pair's pack; the ballot of a compare (the mask fragment), float and integer
+    case KindClass::float_class:
+      class_kinds<kFmnmx, kFmnmx3, kFadd, kFmul, kFmnmxFfma, kHadd2, kHmul2, kHfma2, kHmnmx2, kHfma2Ffma, kHfma2x2Ffma, kHadd2F32>(
+          d, KindClass::float_class, false);
+      class_kinds<kMufuEx2, kMufuLg2, kEx2Ffma4>(d, KindClass::conversion_unit, false);
+      break;
+    case KindClass::pack: class_kinds<kF2fpPack>(d, KindClass::pack, false); break;
+    case KindClass::ballot: class_kinds<kFsetpVote, kLop3pVote>(d, KindClass::ballot, false); break;
   }
 }
 
@@ -677,6 +950,43 @@ inline void placed_conversions_run(Device& d, std::string_view, const Measure&) 
 
 //: the integer-to-float conversions in their placements: one warp, one chain and eight
 constexpr Measure placed_conversions() { return {&placed_conversions_run}; }
+
+//: THE SOLVE'S KINDS PLACED: each float, packed-half, special-function, pack and ballot kind's dependent chain on one warp (its
+//: latency, cycles a step = 1 / rate), and FFMA and FMNMX+FFMA on 4 warps (one a sub-core) at 4 and 8 chains, 8 warps (two a
+//: sub-core) at 4 and 8, and 12 (three a sub-core) at 4: whether one group of four warps reaches the float pipe's rate
+inline void placed_floats_run(Device& d, std::string_view, const Measure&) {
+  placed<kFmnmx, 1>(d, 1, 1);
+  placed<kFmnmx3, 1>(d, 1, 1);
+  placed<kFadd, 1>(d, 1, 1);
+  placed<kFmul, 1>(d, 1, 1);
+  placed<kMufuEx2, 1>(d, 1, 1);
+  placed<kMufuLg2, 1>(d, 1, 1);
+  placed<kFmnmxFfma, 1>(d, 1, 1);
+  placed<kEx2Ffma4, 1>(d, 1, 1);
+  placed<kFsetpVote, 1>(d, 1, 1);
+  placed<kLop3pVote, 1>(d, 1, 1);
+  placed<kHadd2, 1>(d, 1, 1);
+  placed<kHmul2, 1>(d, 1, 1);
+  placed<kHfma2, 1>(d, 1, 1);
+  placed<kHmnmx2, 1>(d, 1, 1);
+  placed<kHfma2Ffma, 1>(d, 1, 1);
+  placed<kHfma2x2Ffma, 1>(d, 1, 1);
+  placed<kF2fpPack, 1>(d, 1, 1);
+  placed<kHadd2F32, 1>(d, 1, 1);
+  placed<kFfma, 4>(d, 0x000fu, 4);
+  placed<kFfma, 8>(d, 0x000fu, 4);
+  placed<kFfma, 4>(d, 0x00ffu, 4);
+  placed<kFfma, 8>(d, 0x00ffu, 4);
+  placed<kFfma, 4>(d, 0x0fffu, 4);
+  placed<kFmnmxFfma, 4>(d, 0x000fu, 4);
+  placed<kFmnmxFfma, 8>(d, 0x000fu, 4);
+  placed<kFmnmxFfma, 4>(d, 0x00ffu, 4);
+  placed<kFmnmxFfma, 8>(d, 0x00ffu, 4);
+  placed<kFmnmxFfma, 4>(d, 0x0fffu, 4);
+}
+
+//: the solve's kinds in their placements (`issue.placed` measures)
+constexpr Measure placed_floats() { return {&placed_floats_run}; }
 
 //: BESIDE: a CTA of 32 warps an SM; the PROBE warp `probe` runs `iters` trips of 4 LOP3 rings, then raises the CTA's flag; the
 //: warps of `busy` run the same trips until they see it, each its trips counted; the rest wait at the span's barrier

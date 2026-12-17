@@ -471,6 +471,89 @@ store_samples(
     venv = VENV,
 )
 
+#: THE B200's PRODUCER SESSION, group 9 of the diagnostics alone (docs/specs/probes/diagnostics.md#the-groups-sm_100a: the drain a row a
+#: lane, the sweep alone and beside an M128 N256 chain, the tile-mode supply from the L2 and the step it feeds, the output stores),
+#: on the B200 session's box (affinity `b200`), at the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's
+#: new solve rows: the float, packed-half, special-function and ballot kinds' `issue.kind` and `issue.placed` measures), its pass and
+#: its run each its own sample and store, depending on no lock and no other diagnostic; in the second command beside the intra's.
+#: ITS WORST CASE is its timeouts: 600 (the pass) + 900 (the run) = 1,500 s, 0.42 h:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
+probe_diagnostics(
+    name = "b200_producer_check",
+    affinity = "b200",
+    clock_mhz = 1500,
+    groups = [9],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 600,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_producer_check.sample",
+    diagnostics = True,
+    recording = "b200_producer_check",
+    recordings = [":b200_producer_check"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_producer_check.store",
+    samples = [":b200_producer_check.sample"],
+    venv = VENV,
+)
+
+probe_diagnostics(
+    name = "b200_producer_diagnostics",
+    affinity = "b200",
+    checked = ":b200_producer_check",
+    clock_mhz = 1500,
+    groups = [9],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 900,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_producer_diagnostics.sample",
+    diagnostics = True,
+    recording = "b200_producer_diagnostics",
+    recordings = [":b200_producer_diagnostics"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_producer_diagnostics.store",
+    samples = [":b200_producer_diagnostics.sample"],
+    venv = VENV,
+)
+
 #: THE B200's RECORDING AT ITS CLOCKS: the probe sm_100a's on a B200 the router places (`card_b200`; the card to itself, its SM
 #: clock locked), 900 to 1950 MHz 150 MHz apart, each fact at the clocks that move it (`once_at_highest`): every fact at 1950
 #: MHz, and below it the facts the schema situates by the clock alone (HBM's and the L2's streams, and the L2- and HBM-bound

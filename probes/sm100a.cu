@@ -11,6 +11,7 @@
 //   sm100a.bin --diagnose OUT.jsonl COMMIT [--quick] CASE...
 #include "common/diag_intra.cuh"
 #include "common/diag_observer.cuh"
+#include "common/diag_producer.cuh"
 #include "common/diag_tensor.cuh"
 #include "common/diag_moves.cuh"
 #include "common/diag_register.cuh"
@@ -81,8 +82,9 @@ constexpr Answer kSm100a[] = {
      atomic_rate(Atomic::red, 1), atomic_rate(Atomic::red, 32)},
     {"issue.kind", issue_kinds(KindClass::integer_address), issue_kinds(KindClass::select_compare),
      issue_kinds(KindClass::shuffle), issue_kinds(KindClass::shared_load), issue_kinds(KindClass::shared_store),
-     issue_kinds(KindClass::other), issue_kinds(KindClass::conversion_unit)},
-    {"issue.placed", placed_kinds(), placed_conversions()},
+     issue_kinds(KindClass::other), issue_kinds(KindClass::conversion_unit), issue_kinds(KindClass::float_class),
+     issue_kinds(KindClass::pack), issue_kinds(KindClass::ballot)},
+    {"issue.placed", placed_kinds(), placed_conversions(), placed_floats()},
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
     {"tmem.access", tmem_access(Tmem::store), tmem_access(Tmem::load)},
@@ -101,7 +103,9 @@ std::string bf16_params(int m, int n, int depth, const std::string& mode, const 
 //: THE DIAGNOSTIC CASES (docs/specs/probes/diagnostics.md), each group's core cases first: group 1 (the tensor step's shapes,
 //: lane placements, issue and bursts), 2 (tensor memory's transfers and their overlap with the step), 3 (the unsigned integer Gram
 //: and its mix with bf16), 4 (hand-offs, matrix moves, instruction issue), 5 (contention and supply), 6 (the register MMA carry:
-//: the warp MMA's rate, the wide tensor-memory round trip, the fold and the readout on one SM). Every shape run is legal by
+//: the warp MMA's rate, the wide tensor-memory round trip, the fold and the readout on one SM), 7 (the intra's request), 8 (an
+//: observer under load), 9 (the producer's request: the drain a row a lane, the supply from the L2 and the step it feeds, the
+//: output stores). Every shape run is legal by
 //: the PTX ISA (Table 48: kind::f16, cta_group::1, M64 and M128 take N 8 to 256 in steps of 8); the M128 widths CUTLASS's UMMA
 //: refuses (N not a multiple of 16) are ISOLATED (each its own process, early in the correctness pass), their neighbour 8
 //: columns wider run beside them. A hand-off item not implemented is listed, never run, with its reason
@@ -577,6 +581,146 @@ std::vector<DiagCase> sm100a_cases() {
           "the request's second priority, REDG's source lifetime: PTX names no physical register, so whether a second burst's "
           "sources reuse the first's is ptxas's choice, held by no check here yet (a case the assembler renamed away would be no "
           "early reuse)");
+  // ---- group 9: the producer's request: the drain a row a lane (the loads alone, then the sweep alone and beside an M128 N256
+  // chain), the supply from the L2 (tile-mode loads, then the step fed by them, A resident or both streamed), the output stores
+  for (int warps : {4, 8})
+    for (int n : {16, 32, 64})
+      for (int batch : {2, 4}) {
+        const std::string id = "g9.ld.32x32b.x" + num(n) + ".b" + num(batch) + ".w" + num(warps);
+        const std::string params = "\"op\": \"tcgen05.ld.32x32b.x" + num(n) + "\", \"n\": " + num(n) + ", \"batch\": " + num(batch) +
+                                   ", \"warps\": " + num(warps) + ", \"registers\": " + num(batch * n);
+        if (n * batch > 128) {
+          omitted(id, 9, params, "a batch of " + num(batch) + " loads of " + num(n) + " registers each holds " + num(n * batch) +
+                                     " a thread in flight, past the most a thread's 255 registers leave beside the fold");
+          continue;
+        }
+        v.push_back(diag_case(id, 9, Tier::core, pd_load_case, {kPd32x32b, n, batch, warps}, params,
+                              "tcgen05.ld.32x32b.x" + num(n) + ", " + num(batch) + " a trip independent (one wait a trip, folded a trip "
+                              "late), on " + num(warps) + " warps" + (warps == 8 ? " (two a lane quarter, disjoint column halves)" : " (one a lane quarter)"),
+                              0.3));
+      }
+  omitted("g9.ld.32x32b.x128", 9, "\"op\": \"tcgen05.ld.32x32b.x128\", \"n\": 128, \"batch\": [2, 4]",
+          "an x128 load is 128 registers a thread: two in flight need 256, past the 255 a thread holds (one at a time is no "
+          "independent batch)");
+  for (int ops : {1, 3})
+    for (int n : {32, 16, 64})
+      for (int warps : {4, 8})
+        for (int mode : {kSweepAlone, kSweepBeside}) {
+          if (warps == 8 && mode == kSweepBeside) continue;
+          const std::string name = ops == 1 ? "max" : "three";
+          if (ops == 3 && n == 64) {
+            if (warps == 4 && mode == kSweepAlone)
+              omitted("g9.sweep.three.n64", 9, "\"sweep\": \"FMNMX+FADD+FFMA\", \"n\": 64",
+                      "the three-instruction sweep in chunks of x64: the assembler spills 64 words (512 bytes of stores) of its two "
+                      "64-register buffers beside the three running values, so its time would be local memory's; x16 and x32 run, "
+                      "and the max alone at x64");
+            continue;
+          }
+          v.push_back(diag_case("g9.sweep." + name + ".n" + num(n) + ".w" + num(warps) + "." + kPdSweepModeNames[mode], 9,
+                                warps == 4 ? Tier::core : Tier::sweep, pd_sweep_case, {n, ops, warps, mode},
+                                "\"sweep\": \"" + std::string(ops == 1 ? "FMNMX" : "FMNMX+FADD+FFMA") + "\", \"n\": " + num(n) +
+                                    ", \"warps\": " + num(warps) + ", \"tiles\": " + num(warps / 4) + ", \"beside\": " +
+                                    (mode == kSweepBeside ? "\"m128n256k16 bf16 SS chain\"" : "null"),
+                                num(warps) + " warps sweep " + (warps == 4 ? "a 128 x 256 f32 tile" : "two 128 x 256 f32 tiles") +
+                                    " a row a lane in chunks of x" + num(n) + ", the next chunk's load in flight, " +
+                                    (ops == 1 ? "one FMNMX a word" : "FMNMX, FADD and FFMA a word") +
+                                    (mode == kSweepBeside ? ", beside an M128 N256 K16 bf16 SS chain into the other 256 columns" : ", alone"),
+                                0.4));
+        }
+  v.push_back(diag_case("g9.sweep.chain_alone", 9, Tier::core, pd_sweep_case, {32, 1, 4, kMmaAlone},
+                        "\"sweep\": null, \"beside\": \"m128n256k16 bf16 SS chain\", \"steps\": 32768",
+                        "the M128 N256 K16 bf16 SS chain alone (warp 4, groups of 8 steps, the one before waited)", 0.4));
+  for (int bytes : {16384, 32768, 65536, 131072}) {
+    const int rows = bytes == 16384 || bytes == 65536 ? 128 : 256, row_bytes = bytes / rows;
+    const std::string size = num(bytes / 1024) + "k";
+    if (row_bytes == 512)
+      omitted("g9.tile." + size + ".sw128", 9, "\"bytes\": " + num(bytes) + ", \"row_bytes\": 512, \"swizzle\": \"128B\", \"boxes\": 1",
+              "one box of 512-byte rows at the 128B swizzle: a swizzled box's inner extent is at most its swizzle span (128 bytes), "
+              "which the driver's tensor-map encoder refuses past; the same tile as four 128-byte boxes on one barrier is run "
+              "(`g9.tile." + size + ".sw128x4.*`)");
+    if (bytes == 131072)
+      omitted("g9.tile.128k.s2", 9, "\"bytes\": 131072, \"stages\": 2",
+              "two 128 KiB stages are 256 KiB of shared memory, past the 227 KiB a CTA holds");
+    for (int sw : {0, 1})
+      for (int stages : {2, 1})
+        for (int own : {0, 1}) {
+          if (bytes == 131072 && stages == 2) continue;
+          const int boxes = sw && row_bytes == 512 ? 4 : 1;
+          const std::string form = !sw ? "none" : boxes == 4 ? "sw128x4" : "sw128";
+          v.push_back(diag_case("g9.tile." + size + "." + form + ".s" + num(stages) + (own ? ".own" : ".shared"), 9, Tier::core,
+                                pd_tile_case, {bytes, rows, sw, stages, own, boxes},
+                                "\"bytes\": " + num(bytes) + ", \"rows\": " + num(rows) + ", \"row_bytes\": " + num(row_bytes) +
+                                    ", \"swizzle\": \"" + (sw ? "128B" : "none") + "\", \"boxes\": " + num(boxes) + ", \"stages\": " +
+                                    num(stages) + ", \"table\": \"" + (own ? "32 MiB, a distinct tile a CTA" : "2 MiB, every CTA") +
+                                    "\", \"source\": \"l2\"",
+                                "tile-mode tensor-map loads of " + num(rows) + " bf16 rows of " + num(row_bytes) + " bytes" +
+                                    (boxes == 4 ? " (four 128-byte boxes)" : "") + ", swizzle " + (sw ? "128B" : "none") + ", " +
+                                    num(stages) + (stages == 1 ? " stage" : " stages") + ", from " +
+                                    (own ? "a 32 MiB table, a distinct tile a CTA" : "a 2 MiB table every CTA reads"),
+                                0.3));
+        }
+  }
+  v.push_back(diag_case("g9.fed.resident.n256.d2", 9, Tier::core, pd_fed_case, {256, 2, 1, 0},
+                        "\"m\": 128, \"n\": 256, \"k\": 16, \"dtype\": \"bf16.f32\", \"a\": \"resident 64 KiB (128 x 256)\", "
+                        "\"b\": \"2 MiB table, every CTA\", \"stage\": \"K 64: 32 KiB\", \"depth\": 2, \"swizzle\": \"128B\"",
+                        "M128 N256 K16 bf16 SS, A one resident 64 KiB tile, B streamed from a 2 MiB table in K-64 stages of 32 KiB, two in "
+                        "flight, the full barrier waited before a stage's four steps",
+                        0.5));
+  isolate(true);
+  for (int n : {256, 128})
+    for (int depth : {2, 3, 4})
+      for (int big : {0, 1}) {
+        v.push_back(diag_case("g9.fed.stream.n" + num(n) + ".d" + num(depth) + (big ? ".hbm" : ".l2"), 9, Tier::core, pd_fed_case,
+                              {n, depth, 0, big},
+                              "\"m\": 128, \"n\": " + num(n) + ", \"k\": 16, \"dtype\": \"bf16.f32\", \"a\": \"512 MiB table, a "
+                              "distinct tile a CTA\", \"b\": \"" + (big ? "512 MiB table, past the L2" : "16 MiB table, every CTA") +
+                                  "\", \"k_a_tile\": 4096, \"stage\": \"K 64: " + num(16 + n / 8) + " KiB\", \"depth\": " + num(depth) +
+                                  ", \"swizzle\": \"128B\"",
+                              "M128 N" + num(n) + " K16 bf16 SS, A and B both streamed in K-64 stages (" + num(16 + n / 8) +
+                                  " KiB a stage), ring depth " + num(depth) + ", K 4,096 a tile, tile after tile, B from " +
+                                  (big ? "a 512 MiB table past the L2" : "a 16 MiB table every CTA reads"),
+                              0.5));
+        isolate(true);
+      }
+  for (int mode : {kStDirect, kStDirectFfma, kStLane, kStStaged})
+    for (int warps : {4, 8}) {
+      v.push_back(diag_case(std::string("g9.store.") + kPdStoreNames[mode] + ".w" + num(warps), 9, Tier::core, pd_store_case,
+                            {mode, warps},
+                            std::string("\"store\": \"") + kPdStoreNames[mode] + "\", \"warps\": " + num(warps) +
+                                ", \"bytes_a_launch\": \"1 GiB over the card\"",
+                            std::string("the output stores on ") + num(warps) + " warps: " +
+                                (mode == kStDirect       ? "st.global.v4.u32, 16 a warp at 1 KiB strides, 512 contiguous bytes each"
+                                 : mode == kStDirectFfma ? "the direct stores with 32 FFMA (4 chains) a store"
+                                 : mode == kStLane       ? "8 st.global.v4.u32 a lane contiguous (128 bytes a lane), lanes 512 bytes apart"
+                                                         : "st.shared.v4 into a 16 KiB block, fence.proxy.async, one cp.async.bulk of the block"),
+                            0.5));
+      isolate(mode == kStStaged);
+    }
+  omitted("g9.store.dram_reads", 9, "\"store\": \"direct\", \"counter\": \"dram__bytes_read.sum\"",
+          "the DRAM bytes read during the direct stores (whether a partly written 128-byte line is fetched first): the diagnostics' "
+          "runner times and checks a case and runs no profiler; a profiled pass is a session of the run layer, not built here");
+  for (int n : {16, 32, 64}) {
+    v.push_back(diag_case("g9.ld.16x64b.x" + num(n) + ".b2.w4", 9, Tier::optional, pd_load_case, {kPd16x64b, n, 2, 4},
+                          "\"op\": \"tcgen05.ld.16x64b.x" + num(n) + "\", \"n\": " + num(n) + ", \"batch\": 2, \"warps\": 4, \"registers\": " +
+                              num(2 * n),
+                          "tcgen05.ld.16x64b.x" + num(n) + " (a row split across a lane pair), 2 a trip independent, 4 warps, the 16 lanes "
+                          "alternating halves of the quarter",
+                          0.3));
+    isolate(true);
+  }
+  for (int n : {16, 32}) {
+    v.push_back(diag_case("g9.ld.16x128b.x" + num(n) + ".b2.w4", 9, Tier::optional, pd_load_case, {kPd16x128b, n, 2, 4},
+                          "\"op\": \"tcgen05.ld.16x128b.x" + num(n) + "\", \"n\": " + num(n) + ", \"batch\": 2, \"warps\": 4, \"registers\": " +
+                              num(4 * n),
+                          "tcgen05.ld.16x128b.x" + num(n) + ", 2 a trip independent, 4 warps, the 16 lanes alternating halves of the quarter",
+                          0.3));
+    isolate(true);
+  }
+  omitted("g9.ld.16x128b.x64", 9, "\"op\": \"tcgen05.ld.16x128b.x64\", \"n\": 64, \"batch\": 2",
+          "an x64 of 16x128b is 128 registers a thread: two in flight need 256, past the 255 a thread holds");
+  omitted("g9.fragment.whole", 9, "\"fragment\": \"128 x 256 drained, solved (softmax and entmax), digits and mask words stored\"",
+          "the request's optional whole fragment, wanted only if items 1 to 6 leave the per-logit price uncertain: their card rows "
+          "and cases decide it first");
   return v;
 }
 

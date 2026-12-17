@@ -1,4 +1,8 @@
 {"declarations": [
+  {"kernel": "^void probes::pd_fed<\\(int\\)[0-9]+, \\(int\\)[0-9]+, \\(bool\\)0>\\(", "rule": "clock_read", "at": "global timer", "allow": 10,
+   "reason": "sm_100a's fed step: the span's two edges, two role-end stamps (the producer's last load, the issuer's end), and three bounded waits (the producer's empty slot, the issuer's full slot, its last commit), each two reads once a try past its first"},
+  {"kernel": "^void probes::pd_fed<\\(int\\)[0-9]+, \\(int\\)[0-9]+, \\(bool\\)1>\\(", "rule": "clock_read", "at": "global timer", "allow": 12,
+   "reason": "sm_100a's fed step with A resident: the streamed form's ten and the bounded wait for the resident A's load before the span"},
   {"kernel": "^void probes::intra_copy<\\(int\\)1, ", "rule": "clock_read", "at": "global timer", "allow": 9,
    "reason": "sm_100a's staging copies beside the steps: the span's two edges, a role's end stamp, and three bounded waits (the producer's slot, the steps' full slot, their last commit), each once a try past its first"},
   {"kernel": "probes::", "rule": "clock_read", "at": "global timer", "allow": 8,
