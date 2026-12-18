@@ -6,9 +6,12 @@ the ones before it) -- the value is decoded by the PTX ISA's table of the instru
 kind::f8f6f4 and kind::i8: bit 2 sparsity, bits 4-5 D's type, 7-9 A's, 10-12 B's, 17-22 N >> 3, 24-28 M >> 4) into the card's
 `tensor` key: the shape (`m128n64k16`, K the kind's: 16 for f16, 8 for tf32, 32 for i8) and the types (`bf16.f32`, `u8.s32`), and
 the situation the step states, WHERE A COMES FROM (`a_tmem`: its A operand `tmem[...]` true, a shared tile's descriptor
-`gdesc[...]` false). A step whose descriptor is no one constant (a kernel's parameter, a value loaded, two constants selected
-at run time) or of a kind this does not decode (`UTCQMMA`, `UTCOMMA`: their block-scaled forms' descriptors differ) is
-UNKEYED, with why. Reads text, runs nothing.
+`gdesc[...]` false). A descriptor that is A SET OF CONSTANTS (a selection of constants at run time, `USEL`/`SEL`, each path a
+constant) whose members decode to several keys is keyed by THE SET, its members' keys sorted and joined by `|` before the
+situation (`m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true`, `SET`): the floor prices it at the cheapest of its members'
+rows and names the ambiguity (docs/specs/floor/floor.md#the-runs-floor). A step whose descriptor is no constant the listing
+holds (a kernel's parameter, a value loaded), a set any member of which does not decode, or of a kind this does not decode
+(`UTCQMMA`, `UTCOMMA`: their block-scaled forms' descriptors differ) is UNKEYED, with why. Reads text, runs nothing.
 
     steps(graph)            # address -> Step, every tcgen05 MMA of a graph (`graph.Graph`, `model.Kernel`)
     graph_of(lines)         # a graph from (address, instruction text) pairs: a profiler's source page, a listing's lines
@@ -27,6 +30,8 @@ _KINDS = {"UTCHMMA": {0: ("f16", 16), 1: ("bf16", 16), 2: ("tf32", 8)},
           "UTCIMMA": {0: ("u8", 32), 1: ("s8", 32)},
           "UTCQMMA": None, "UTCOMMA": None}
 STEPS = tuple(_KINDS)
+#: what joins a set's members in its key (`m128n72k16.bf16.f32|m64n72k16.bf16.f32`)
+SET = "|"
 #: D's type by the descriptor's bits 4-5
 _D = {0: "f16", 1: "f32", 2: "s32"}
 #: the most constants a register's value set holds before it is unknown
@@ -41,8 +46,10 @@ _MASK = 0xFFFFFFFF
 @dataclass(frozen=True)
 class Step:
     """One tcgen05 MMA: its `address` and `opcode`, its key (`shape`, `dtype`) where its descriptor is one constant of a decoded
-    kind, else None and `why`; `values` the constants its descriptor register may hold (None: not every one a constant), and
-    `a_tmem` whether its A operand is in tensor memory."""
+    kind, or its members' keys (`members`, sorted `(shape, dtype)` pairs, `shape` and `dtype` None) where it is a set of
+    constants that decode to several, else None and `why` (a set's `why` names its constants and their keys); `values` the
+    constants its descriptor register may hold (None: not every one a constant), and `a_tmem` whether its A operand is in
+    tensor memory."""
     address: int
     opcode: str
     shape: str | None
@@ -50,13 +57,18 @@ class Step:
     a_tmem: bool
     values: frozenset[int] | None
     why: str | None = None
+    members: tuple[tuple[str, str], ...] = ()
 
     @property
     def key(self) -> str | None:
-        """The card's `tensor` key with the situation the step states: `m128n64k16.bf16.f32@a_tmem=true`; None where unkeyed."""
+        """The card's `tensor` key with the situation the step states: `m128n64k16.bf16.f32@a_tmem=true`, a set's its members'
+        joined (`m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true`); None where unkeyed."""
+        where = f"@a_tmem={'true' if self.a_tmem else 'false'}"
+        if self.members:
+            return SET.join(f"{shape}.{dtype}" for shape, dtype in self.members) + where
         if self.shape is None:
             return None
-        return f"{self.shape}.{self.dtype}@a_tmem={'true' if self.a_tmem else 'false'}"
+        return f"{self.shape}.{self.dtype}{where}"
 
 
 def decode(opcode: str, value: int) -> tuple[str, str] | str:
@@ -267,7 +279,8 @@ def steps(g) -> dict[int, Step]:
             why = (f"its instruction descriptor ({m.group(0)}) is one of {len(found)} constants "
                    f"({', '.join(f'{v:#010x}' for v in sorted(found))}: {named})" if len(found) > 1
                    else f"its instruction descriptor ({m.group(0)} = {next(iter(found)):#010x}): {named}")
-            out[ins.address] = Step(ins.address, ins.opcode, None, None, tm, found, why)
+            members = tuple(sorted(keys)) if all(isinstance(k, tuple) for k in keys) else ()
+            out[ins.address] = Step(ins.address, ins.opcode, None, None, tm, found, why, members)
     return out
 
 

@@ -399,7 +399,8 @@ $3.3/h before the box's start:
 THE B200's INTRA, OBSERVER AND PRODUCER SESSION is groups 7 and 8 (`:b200_intra_check` and `:b200_intra_diagnostics`, `groups =
 [7, 8]`) and group 9 (`:b200_producer_check` and `:b200_producer_diagnostics`, `groups = [9]`), on the same box (affinity `b200`,
 `card_b200`) at the same lock (1500 MHz), after the card's 8 locks (the first command above, which records the card's rows: the
-u8 `tensor` rows swept to 1,024 steps a group, the bf16 rows to 64 (128 where still rising), the integer-to-float and the solve's
+u8 `tensor` rows swept to 1,024 steps a group, the bf16 rows to 64 (128 where still rising; M64 and M128 at N72 with B
+MN-major among them, the carry's steps), the integer-to-float and the solve's
 float, packed-half, special-function and ballot `issue.kind` and `issue.placed` measures, the mixed half-and-float kinds to their
 chains' limit and the slow class together), each pass and run its own sample and store, depending on no lock and no other
 diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its

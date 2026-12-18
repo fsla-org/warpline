@@ -11,8 +11,10 @@ are counted in, spelled as their `class/<name>` figures are: `integer_address`, 
   warps'), its shape and its types read off its opcode (`tensor_key`: `HGMMA.64x64x16.F32.BF16` is `m64n64k16.bf16.f32`); a
   Blackwell step's (`tcgen05.mma`, `UTCHMMA`: no shape in its opcode) off its instruction descriptor where that is a constant
   the page's own graph holds (`tcgen05.steps`), with the situation it states, where its A comes from
-  (`m128n64k16.bf16.f32@a_tmem=true`); an MMA whose shape is read off neither is UNKEYED, `tensor/<opcode>` (`tensor/UTCHMMA`),
-  which no card's row prices: the floor names it unpriced and counts its warp instructions at the front end's cap;
+  (`m128n64k16.bf16.f32@a_tmem=true`), or the SET of shapes its descriptor's constants decode to where it is one of several
+  chosen at run time (`m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true`), which the floor prices at the cheapest of the
+  set's rows; an MMA whose shape is read off neither is UNKEYED, `tensor/<opcode>` (`tensor/UTCHMMA`), which no card's row
+  prices: the floor names it unpriced and counts its warp instructions at the front end's cap;
 - `shared/read`, `shared/write`: the bytes of its shared-memory wavefronts (each the counters' bytes a wavefront,
   `warpline.floor.COUNTERS`), a store's (`STS`, `STSM`: what the counter of shared writes counts) written, every other's read
   (an atomic counted once), but an asynchronous copy's;
@@ -118,7 +120,7 @@ def retry_rows(rows: list[ncu.SourceRow]) -> frozenset[int]:
 
 def tensor_name(op: str, step: tcgen05.Step | None = None) -> str:
     """A tensor instruction's usage key: its shape and types (`tensor_key`, or a Blackwell step's descriptor's with its
-    situation, `step.key`), else its opcode's base, UNKEYED (`UTCHMMA`)."""
+    situation, `step.key`, a set of constants' its members' joined), else its opcode's base, UNKEYED (`UTCHMMA`)."""
     if step is not None:
         return step.key or op.split(".")[0]
     key = tensor_key(op)

@@ -2,8 +2,9 @@
 card's best rates as a run manifest's `floor` part (`run-manifest --rates`), and compared with a measured time (`floor --run`). The
 profile is the checker's usage fixture (`tests/checker/fixtures/usage/`: its source page, line listing, marked source and a details
 page of the counters), the rates a synthetic card's and the H100's (the shipped card, and `tests/run_floor/h100-issue-rows.card.json`,
-the shipped card with the issue rows its probes' recording measured), and a real cut of an H100 session's page
-(`tests/checker/fixtures/usage_real/`, placed in four neutral regions). A KERNEL'S TIME against it is a timing session's output
+the shipped card with the issue rows its probes' recording measured), a real cut of an H100 session's page
+(`tests/checker/fixtures/usage_real/`, placed in four neutral regions), and a real sm_100a kernel's listing whose tensor steps'
+instruction descriptor is one of two constants chosen at run time (`tests/checker/fixtures/descriptor_listing/`). A KERNEL'S TIME against it is a timing session's output
 (`tests/run_floor/timing/`: a cut of a real one, fsla-devtools' `device_session`'s sample directory, its kernel renamed) and the
 run's floor a real session's (`tests/run_floor/session/`: a priced session's run manifest, its floor part alone, on the H100);
 a priced session's summary is a stub run's (`tests/run_stub.py`). No GPU."""
@@ -16,10 +17,14 @@ from pathlib import Path
 
 from tests.test_run import Run, STUB, call
 from warpline import facts, floor, manifest, session
+from warpline.checker import ncu, tcgen05, usage as usage_mod
 
 HERE = Path(__file__).parent
 USAGE = HERE / "checker" / "fixtures" / "usage"
 REAL = HERE / "checker" / "fixtures" / "usage_real"
+#: a real sm_100a kernel's listing (`<address> <instruction>` a line): eight TS kind::f16 steps whose descriptor a USEL chooses
+#: at run time between two constants, 0x04130490 (m64n72k16) and 0x08130490 (m128n72k16), bf16.f32, B MN-major
+SELECTED = HERE / "checker" / "fixtures" / "descriptor_listing" / "selected.txt"
 ISSUE_ROWS = HERE / "run_floor" / "h100-issue-rows.card.json"
 #: a timing session's output (its sample directory) and a priced session's directory, cut from real ones
 TIMING = HERE / "run_floor" / "timing"
@@ -197,6 +202,66 @@ class BlackwellSteps(unittest.TestCase):
         for path in ("tensor/m128n64k16.bf16.f32@a_tmem=false", "tensor/UTCHMMA"):
             self.assertIn(f"{path} is priced by no row of test card's: left out of the floor, its warp instructions counted at "
                           f"the front end's cap (issue)", text)
+
+
+class SelectedSteps(unittest.TestCase):
+    """A STEP WHOSE DESCRIPTOR IS A SET OF CONSTANTS (the real listing's eight UTCHMMA, M64 or M128 at N72 chosen by a USEL): keyed
+    by the set, priced at the cheapest of its members' rows once the card holds a row of each (a lower bound whichever ran), the
+    ambiguity named; a set one of whose members no row prices stays unpriced and named, its warp instructions at the cap."""
+
+    SET = "m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true"
+    COUNTERS = {"sm__cycles_elapsed.avg.per_second": 1e9, "launch__grid_size": 4}
+
+    def kernel(self) -> dict:
+        lines = [line.partition(" ") for line in SELECTED.read_text().splitlines()]
+        rows = [ncu.SourceRow(int(a, 16), text, 2, "", 0, 0, 0, {}) for a, _, text in lines]
+        return usage_mod.usage_of(rows, False, frozenset(), usage_mod.blackwell_steps(rows))
+
+    def card(self, m64: float | None, m128: float | None):
+        rows = [{"stream": "issue", "rate": 4}, {"stream": "tensor", "shape": "m16n8k16", "dtype": "bf16.f32", "rate": 0.5}]
+        rows += [{"stream": "tensor", "shape": f"m{m}n72k16", "dtype": "bf16.f32",
+                  "points": [{"a_tmem": True, "chain": c, "rate": r} for c in (True, False)]}
+                 for m, r in ((64, m64), (128, m128)) if r is not None]
+        return facts.load_rates(json.dumps({**CARD, "rows": rows}))
+
+    def test_the_checker_and_the_floor_join_a_set_alike(self):
+        self.assertEqual(tcgen05.SET, floor.TENSOR_SET)
+        self.assertEqual([m for m, _ in floor.tensor_keys(self.SET)], ["m128n72k16.bf16.f32", "m64n72k16.bf16.f32"])
+        self.assertEqual(floor.tensor_keys(self.SET)[1][1], (("m64n72k16", "bf16.f32"), (("a_tmem", True),)))
+
+    def test_its_eight_steps_are_priced_at_the_cheapest_member_once_the_card_holds_both(self):
+        kernel = self.kernel()
+        self.assertEqual(kernel["tensor"][self.SET], 16)
+        part, said = floor.run_floor(kernel, None, self.COUNTERS, self.card(m64=1 / 32, m128=1 / 40))
+        text = "\n".join(said)
+        #: 16 steps over 4 SMs at M64's 32 cycles a step, the cheaper; no row of M128 prices them
+        self.assertEqual(part["streams"]["tensor m64n72k16 bf16.f32"]["cycles"], 16 / 4 * 32)
+        self.assertNotIn("tensor m128n72k16 bf16.f32", part["streams"])
+        self.assertNotIn(f"tensor/{self.SET} is priced by no row", text)
+        self.assertIn(f"tensor/{self.SET}: its steps' instruction descriptor is one of 2 constants chosen at run time, each a "
+                      f"shape: priced at the cheapest of their rows, m64n72k16.bf16.f32's", text)
+        #: the cheaper member is the card's: M128 where it is the faster
+        part, said = floor.run_floor(kernel, None, self.COUNTERS, self.card(m64=1 / 40, m128=1 / 36))
+        self.assertEqual(part["streams"]["tensor m128n72k16 bf16.f32"]["cycles"], 16 / 4 * 36)
+        self.assertIn("priced at the cheapest of their rows, m128n72k16.bf16.f32's", "\n".join(said))
+
+    def test_a_set_a_member_of_which_no_row_prices_stays_unpriced_and_named(self):
+        kernel = self.kernel()
+        for card, missing in ((self.card(m64=None, m128=1 / 36), "m64n72k16.bf16.f32"), (CARD_OF_NONE, None)):
+            part, said = floor.run_floor(kernel, None, self.COUNTERS, card)
+            text = "\n".join(said)
+            self.assertFalse(any("n72k16" in row for row in part["streams"]))
+            self.assertIn(f"tensor/{self.SET} is priced by no row of test card's (no row prices its "
+                          f"{missing or 'm128n72k16.bf16.f32, m64n72k16.bf16.f32'}: a set is priced only where a row prices "
+                          f"each of its members): left out of the floor, its warp instructions counted at the front end's cap "
+                          f"(issue)", text)
+            #: every step's warp instruction at the cap all the same, beside every other instruction: 4 SMs at 4 a cycle
+            issued = sum(kernel["issue"].values()) + sum(kernel["tensor"].values())
+            self.assertEqual(part["streams"]["issue"]["cycles"], issued / 4 / 4)
+
+
+#: a card with no tensor row of N72
+CARD_OF_NONE = facts.load_rates(json.dumps({**CARD, "rows": [{"stream": "issue", "rate": 4}]}))
 
 
 class RealCut(Written):

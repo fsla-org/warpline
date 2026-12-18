@@ -3,8 +3,8 @@ constant, and the run's usage keyed by it (`usage.blackwell_steps`). The example
 out in `fixtures/descriptors/`): two constant descriptors (an SS kind::f16 step, a TS kind::i8 step), a kernel parameter, and
 two constants selected at run time. A real sm_100a kernel's listing (`fixtures/descriptor_listing/selected.txt`, `<address>
 <instruction>` a line): eight TS kind::f16 steps, each under `@UP1` behind its descriptor's move under `@UP0` (two `VOTEU.ANY` of
-one predicate), whose descriptor is one of two constants a `USEL` chooses at run time (M64 or M128 at N72), so no step is keyed,
-each named with its two constants."""
+one predicate), whose descriptor is one of two constants a `USEL` chooses at run time (M64 or M128 at N72), so each step is
+keyed by the SET of the two shapes, named with its two constants."""
 import unittest
 from pathlib import Path
 
@@ -59,22 +59,39 @@ class Resolved(unittest.TestCase):
         self.assertIsNone(step.values)
         self.assertIn("is not a constant the listing holds", step.why)
 
-    def test_two_constants_selected_at_run_time_are_no_one_constant(self):
+    def test_two_constants_selected_at_run_time_key_the_step_by_their_set(self):
         (step,) = tcgen05.steps(self.k["selected_steps"]).values()
-        self.assertIsNone(step.key)
+        self.assertEqual((step.shape, step.dtype), (None, None))
+        self.assertEqual(step.members, (("m128n128k16", "bf16.f32"), ("m64n128k16", "bf16.f32")))
+        self.assertEqual(step.key, "m128n128k16.bf16.f32|m64n128k16.bf16.f32@a_tmem=false")
         self.assertEqual(len(step.values), 2)
         self.assertIn("one of 2 constants", step.why)
-        self.assertIn("m128n128k16.bf16.f32", step.why)
-        self.assertIn("m64n128k16.bf16.f32", step.why)
+
+    def test_a_set_a_member_of_which_does_not_decode_is_unkeyed(self):
+        """A selection of a decoded constant and a sparse one: no set, the step unkeyed and both named."""
+        bf16 = (1 << 4) | (1 << 7) | (1 << 10) | (9 << 17)
+        g = tcgen05.graph_of([(0x10, f"UMOV UR39, {bf16 | (4 << 24):#x}"),
+                              (0x20, f"USEL UR5, UR39, {bf16 | 0b100 | (8 << 24):#x}, !UP0"),
+                              (0x30, "UTCHMMA tmem[UR49], gdesc[UR28], tmem[UR8], tmem[UR4], idesc[UR5], UR24, UPT"),
+                              (0x40, "EXIT")])
+        (step,) = tcgen05.steps(g).values()
+        self.assertIsNone(step.key)
+        self.assertEqual(step.members, ())
+        self.assertIn("a sparse step", step.why)
+        self.assertIn("m64n72k16.bf16.f32", step.why)
+
+
+#: the real listing's steps' key: the set of the two shapes its descriptor's constants decode to, A in tensor memory
+CARRY = "m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true"
 
 
 class RealListing(unittest.TestCase):
-    def test_its_steps_are_named_with_the_two_constants_they_may_hold(self):
+    def test_its_steps_are_keyed_by_the_set_of_the_two_constants_they_may_hold(self):
         g = tcgen05.graph_of(listing())
         steps = tcgen05.steps(g)
         self.assertEqual(len(steps), 8)
         for s in steps.values():
-            self.assertEqual((s.opcode, s.key, s.a_tmem), ("UTCHMMA", None, True))
+            self.assertEqual((s.opcode, s.key, s.a_tmem), ("UTCHMMA", CARRY, True))
             self.assertEqual(s.values, frozenset({0x04130490, 0x08130490}))
             self.assertIn("one of 2 constants (0x04130490, 0x08130490: m128n72k16.bf16.f32, m64n72k16.bf16.f32)", s.why)
 
@@ -92,12 +109,19 @@ class Usage(unittest.TestCase):
         self.assertEqual(found["tensor"], {"m128n64k16.bf16.f32@a_tmem=false": 3, "m128n32k32.u8.s32@a_tmem=true": 3})
         self.assertNotIn("tensor", found["issue"])
 
-    def test_an_unkeyed_step_is_its_opcode_never_an_issue_class(self):
+    def test_a_set_keyed_step_is_its_set_never_an_issue_class(self):
         rows = page(listing(), 2)
         found = usage.usage_of(rows, False, frozenset(), usage.blackwell_steps(rows))
-        #: its warp MMAs keyed off their opcode, its eight Blackwell steps unkeyed: its opcode
-        self.assertEqual(found["tensor"]["UTCHMMA"], 16)
-        self.assertEqual(set(found["tensor"]), {"UTCHMMA", "m16n8k16.bf16.f32"})
+        #: its warp MMAs keyed off their opcode, its eight Blackwell steps by their set
+        self.assertEqual(found["tensor"][CARRY], 16)
+        self.assertEqual(set(found["tensor"]), {CARRY, "m16n8k16.bf16.f32"})
+        self.assertNotIn("tensor", found["issue"])
+
+    def test_an_unkeyed_step_is_its_opcode_never_an_issue_class(self):
+        k = examples()["parameter_steps"]
+        rows = page([(i.address, f"{i.predicate} {i.opcode} {i.operands}".strip()) for i in k.instructions], 2)
+        found = usage.usage_of(rows, False, frozenset(), usage.blackwell_steps(rows))
+        self.assertEqual(found["tensor"], {"UTCHMMA": 2})
         self.assertNotIn("tensor", found["issue"])
 
 

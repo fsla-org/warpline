@@ -83,6 +83,9 @@ from .facts import SCHEMA, Card, Rate, Rates
 WORK_FORMAT = "warpline-work/1"
 #: the work a phase may declare, by kind
 WORK_KINDS = ("hbm", "l2", "shared", "tensor", "issue", "shared_port", "reduce")
+#: what joins the members of a run usage's TENSOR SET (`m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true`: a Blackwell step
+#: whose instruction descriptor is one of several constants chosen at run time), as the checker's usage writes it
+TENSOR_SET = "|"
 #: an issue class: the checker's instruction class spelled as a manifest's `class/<name>` (`select/compare` -> `select_compare`)
 _CLASS = re.compile(r"^[a-z][a-z_]*$")
 #: what an EXPRESSION may hold: numbers, the declaration's parameters, + - * / // % **, parentheses and these functions
@@ -1236,7 +1239,7 @@ def _launch_issue(issue: dict[str, float], tensor: float, counted: float) -> tup
 def tensor_key(key: str) -> tuple[tuple[str, str], tuple]:
     """A run usage's tensor key, `<shape>.<dtype>[@<situation key>=<value>,...]` (`m128n64k16.bf16.f32@a_tmem=true`: the
     situation the instruction states), as a tensor usage's key and situation; an unkeyed MMA's (`UTCHMMA`) is its opcode, a
-    key no row has."""
+    key no row has. A set's key is `tensor_keys`'."""
     name, _, where = key.partition("@")
     shape, _, dtype = name.partition(".")
     situation = []
@@ -1246,9 +1249,19 @@ def tensor_key(key: str) -> tuple[tuple[str, str], tuple]:
     return (shape, dtype), tuple(situation)
 
 
+def tensor_keys(key: str) -> list[tuple[str, tuple[tuple[str, str], tuple]]]:
+    """A run usage's tensor key as its MEMBERS: one where it names one shape, several where it is A SET (a Blackwell step whose
+    instruction descriptor is one of several constants chosen at run time, `TENSOR_SET` joining its members' shapes and
+    types before the situation they share: `m128n72k16.bf16.f32|m64n72k16.bf16.f32@a_tmem=true`), each its own name and its
+    `tensor_key`."""
+    name, at, where = key.partition("@")
+    return [(member, tensor_key(member + at + where)) for member in name.split(TENSOR_SET)]
+
+
 def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
     """A run's usage (`issue/<class>`, `tensor/<shape>.<dtype>`, `shared/read|write`, `shared_port/<op>`, `l2/bytes`,
-    `hbm/read|write`) as the pricing primitive's usages, each with its path: an asynchronous copy's landing at the card's
+    `hbm/read|write`) as the pricing primitive's usages, each with its path, but a tensor SET's (`_set_usages`, which the
+    card's rows choose among): an asynchronous copy's landing at the card's
     `shared.port` cost of its op. The L2's bytes are priced as a shared read of no footprint, so at the L2's
     fastest row (the smallest footprint's, [the footprint rule](docs/specs/floor/floor.md#the-rates-warpline-rates2)): a counter
     tells no line an SM reads alone from one every SM shares."""
@@ -1256,7 +1269,8 @@ def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
     for klass, n in usage.get("issue", {}).items():
         out.append((f"issue/{klass}", pricing.Usage("issue", n, (klass,))))
     for key, n in usage.get("tensor", {}).items():
-        out.append((f"tensor/{key}", pricing.Usage("tensor", n, *tensor_key(key))))
+        if TENSOR_SET not in key:
+            out.append((f"tensor/{key}", pricing.Usage("tensor", n, *tensor_key(key))))
     for op in ("read", "write"):
         out.append((f"shared/{op}", pricing.Usage(f"shared.{op}", usage.get("shared", {}).get(op, 0))))
         out.append((f"hbm/{op}", pricing.Usage(f"hbm.{op}", usage.get("hbm", {}).get(op, 0))))
@@ -1269,22 +1283,57 @@ def _usages(usage: dict) -> list[tuple[str, pricing.Usage]]:
 @dataclass(frozen=True)
 class RunPrice:
     """A run's usage priced: each row that prices some of it (its Rate, the usage's paths it prices, its cycles and its
-    nanoseconds), the floor (the largest, in cycles and nanoseconds) and its binding row, and the paths no row prices."""
+    nanoseconds), the floor (the largest, in cycles and nanoseconds) and its binding row, the paths no row prices, and each
+    tensor SET's path with the member it is priced at (None where a member is priced by no row) and its members no row
+    prices (`sets`)."""
     rows: tuple[tuple[Rate, tuple[str, ...], float, float], ...]
     cycles: float
     ns: float
     binding: Rate | None
     unpriced: tuple[str, ...]
+    sets: tuple[tuple[str, str | None, tuple[str, ...]], ...] = ()
+
+
+def _set_usages(usage: dict, rates: Rates, sms: int, clock_ghz: float) -> tuple[list, list]:
+    """THE TENSOR SETS (`tensor_keys`: a step whose descriptor is one of several constants, each decoded to its shape): each
+    set's usage at THE CHEAPEST of its members' rows, each member priced alone at the clock and the SMs and the one of fewest
+    tensor cycles taken (its row's, not the cap's every MMA shares), so the floor stays a lower bound whichever constant ran; a set any member of which no row prices is priced
+    at none of them, its warp instructions at the front end's cap alone (`tensor`, as an unpriced MMA's). Returns the usages
+    with their paths, and each set's path, the member taken (None: unpriced) and its members no row prices."""
+    out, sets = [], []
+    for key, n in usage.get("tensor", {}).items():
+        if TENSOR_SET not in key:
+            continue
+        path = f"tensor/{key}"
+        priced, missing = [], []
+        for member, (shape, situation) in tensor_keys(key):
+            u = pricing.Usage("tensor", n, shape, situation)
+            p = pricing.price(rates, [u], rates.sms, sms, clock_ghz)
+            if p.refused >= 0:
+                missing.append(member)
+            else:
+                priced.append((sum(c for r, c, _ in p.rows if r.stream == "tensor"), member, u))
+        if missing:
+            out.append((path, pricing.Usage("issue", n, ("tensor",))))
+            sets.append((path, None, tuple(missing)))
+        else:
+            _, member, u = min(priced, key=lambda x: x[0])
+            out.append((path, u))
+            sets.append((path, member, ()))
+    return out, sets
 
 
 def price_run(usage: dict, rates: Rates, sms: int, clock_ghz: float) -> RunPrice:
     """A run's usage at the card's best rates, its work spread over `sms` SMs, at the SM clock `clock_ghz`: each stream's cycles
     with nothing stalled, through the pricing primitive (an issue class at its own row where the card has one and every
-    instruction at the front end's cap, `issue`; an MMA at its tensor row and the cap). A usage no row prices (a tensor shape
-    the card has no probe of, an unkeyed MMA) is left out and named (`unpriced`); an MMA's warp instructions are counted at the
-    front end's cap all the same (an issue usage of no class of its own, `tensor`), so no MMA leaves the issue's floor."""
+    instruction at the front end's cap, `issue`; an MMA at its tensor row and the cap; a tensor set at its cheapest member's
+    row, `_set_usages`). A usage no row prices (a tensor shape the card has no probe of, a set one of whose members is one, an
+    unkeyed MMA) is left out and named (`unpriced`); an MMA's warp instructions are counted at the front end's cap all the
+    same (an issue usage of no class of its own, `tensor`), so no MMA leaves the issue's floor."""
     items = _usages(usage)
-    unpriced = []
+    chosen, sets = _set_usages(usage, rates, sms, clock_ghz)
+    items += chosen
+    unpriced = [path for path, member, _ in sets if member is None]
     while True:
         p = pricing.price(rates, [u for _, u in items], rates.sms, sms, clock_ghz)
         if p.refused < 0:
@@ -1297,7 +1346,7 @@ def price_run(usage: dict, rates: Rates, sms: int, clock_ghz: float) -> RunPrice
     for r, cycles, ns in p.rows:
         paths = tuple(path for path, u in items if pricing.prices(rates, r, u, rates.sms))
         rows.append((r, paths, cycles, ns))
-    return RunPrice(tuple(rows), p.cycles, p.ns, p.binding, tuple(unpriced))
+    return RunPrice(tuple(rows), p.cycles, p.ns, p.binding, tuple(unpriced), tuple(sets))
 
 
 def _figures(price: RunPrice) -> dict:
@@ -1398,9 +1447,15 @@ def run_floor(kernel: dict, regions: dict | None, counters: dict | None, rates: 
                     f"), from the page's threads and access sizes, never a shared write: their {copies.get('wavefronts', 0):.10g} "
                     f"data-stage wavefronts ({copies.get('ideal', 0):.10g} ideal) are a figure, not priced")
     price = price_run(usage, rates, sms, clock)
-    said += [f"note: floor: {path} is priced by no row of {rates.device}'s: left out of the floor" +
+    missing = {path: members for path, _, members in price.sets if members}
+    said += [f"note: floor: {path} is priced by no row of {rates.device}'s" +
+             (f" (no row prices its {', '.join(missing[path])}: a set is priced only where a row prices each of its "
+              f"members)" if path in missing else "") + ": left out of the floor" +
              (", its warp instructions counted at the front end's cap (issue)" if path.startswith("tensor/") else "")
              for path in price.unpriced]
+    said += [f"note: floor: {path}: its steps' instruction descriptor is one of {len(tensor_keys(path.removeprefix('tensor/')))} "
+             f"constants chosen at run time, each a shape: priced at the cheapest of their rows, {member}'s (a lower bound "
+             f"whichever ran)" for path, member, _ in price.sets if member is not None]
     said += _said_rows(usage, kernel.get("kinds", {}), rates, clock)
     out = {"clock_ghz": round(clock, 6), "sms": sms, "usage": usage, "sources": sources, **_figures(price)}
     if page:

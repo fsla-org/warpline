@@ -22,6 +22,7 @@
 #include "common/diagnose.cuh"
 #include "common/program.cuh"
 #include "common/tcgen05_i8.cuh"
+#include "common/tcgen05_mn.cuh"
 
 namespace {
 
@@ -71,7 +72,11 @@ constexpr Answer kSm100a[] = {
      tcgen05_rate(256, true), tcgen05_pair_rate(128), tcgen05_pair_rate(256), tcgen05_i8_rate(32, false, 1),
      tcgen05_i8_rate(64, false, 1), tcgen05_i8_rate(128, false, 1), tcgen05_i8_rate(32, true, 1), tcgen05_i8_rate(64, true, 1),
      tcgen05_i8_rate(128, true, 1), tcgen05_i8_rate(32, false, 2), tcgen05_i8_rate(64, false, 2), tcgen05_i8_rate(128, false, 2),
-     tcgen05_i8_rate(32, true, 2), tcgen05_i8_rate(64, true, 2), tcgen05_i8_rate(128, true, 2)},
+     tcgen05_i8_rate(32, true, 2), tcgen05_i8_rate(64, true, 2), tcgen05_i8_rate(128, true, 2), tcgen05_mn_rate(64, 72, true, 1),
+     tcgen05_mn_rate(64, 72, false, 1), tcgen05_mn_rate(64, 72, true, 2), tcgen05_mn_rate(64, 72, false, 2),
+     // M128 N72, PTX-legal and CUTLASS-refused: isolated, each its own measure, the fact's last
+     tcgen05_mn_rate(128, 72, true, 1), tcgen05_mn_rate(128, 72, false, 1), tcgen05_mn_rate(128, 72, true, 2),
+     tcgen05_mn_rate(128, 72, false, 2)},
     {"issue", issue_rate(Issue::mix), issue_rate(Issue::float_pipe)},
     // the rates' costs
     {"shared.port", shared_port(Port::ld_global_cg), shared_port(Port::cp_async_cg), shared_port(Port::cp_async_ca)},
