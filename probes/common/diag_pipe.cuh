@@ -33,7 +33,11 @@
 // thread's row, one wait, then its reductions: the accumulator released at that wait, the cycles from the first load issued to the
 // wait's return summed), by every CTA or one in `every`, alone or beside the TS staged N72 pipeline.
 #pragma once
+#include <algorithm>
+#include <functional>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "diag_intra.cuh"
 #include "diag_producer.cuh"
@@ -101,6 +105,64 @@ __device__ __forceinline__ uint64_t pipe_desc(uint32_t addr, uint32_t lbo, uint3
 //: slice k of the shared read block as the copy lands it
 __device__ __forceinline__ uint64_t pipe_a_desc(uint32_t rb, bool wide, int k) {
   return wide ? pipe_desc(rb + (k / 8) * 32768 + (k % 8) * 4096, 2048, 128) : pipe_desc(rb + k * 4096, 2048, 128);
+}
+
+//: THE `tcgen05.cp` ROUTE'S WORDS, A LANE AND A SLICE AT A TIME: the A columns the copy wrote (token `lane`'s word at column `kPipeA + c`, slice c / 8) held to the words the resident
+//: form's fill writes there (`pipe_a_word`, which the TS step reads), the wrong ones counted by lane, by slice and by word of the slice, and (for one CTA) told apart: the
+//: never-written (the columns' zeros before the copy, or the sentinel), a word that is another lane's at the same column (a lane shift: a layout), a word that is
+//: this lane's at another column (a slice or word shift: a layout), and a word that is none of them (a copy cut short or a stale one: a race). A race moves between launches
+//: and has no lane or slice of its own; a layout puts the same lanes and slices wrong every time
+struct PipeCpReport {
+  std::vector<double> by_lane = std::vector<double>(128, 0.0), by_slice = std::vector<double>(16, 0.0), by_word = std::vector<double>(8, 0.0);
+  long long wrong = 0, checked = 0, never_written = 0, classified = 0, other_lane = 0, other_column = 0, neither = 0;
+  std::map<int, long long> lane_delta;   //: (the lane holding the word the host expects at this lane's column) - this lane, mod 128: the wrong words equal to some lane's word
+  std::map<int, long long> column_delta; //: the same lane's column that holds the word, less this one
+  std::string first;
+};
+
+//: `got(lane, c)` is the word read back at column kPipeA + c of `lane`; `classify` tells the wrong words apart (a CTA's worth: 128 lanes' 128 columns' lookups each)
+inline void pipe_cp_compare(PipeCpReport& rep, const uint8_t* table, uint32_t cta, bool wide, const std::function<uint32_t(int, int)>& got, bool classify) {
+  for (int l = 0; l < 128; ++l)
+    for (int c = 0; c < 128; ++c, ++rep.checked) {
+      const uint32_t want = pipe_a_word(table, cta, wide, l, c), have = got(l, c);
+      if (have == want) continue;
+      ++rep.wrong;
+      ++rep.by_lane[l];
+      ++rep.by_slice[c / 8];
+      ++rep.by_word[c % 8];
+      if (rep.first.empty())
+        rep.first = "{\"cta\": " + std::to_string(cta) + ", \"lane\": " + std::to_string(l) + ", \"slice\": " + std::to_string(c / 8) + ", \"word\": " + std::to_string(c % 8) +
+                    ", \"got\": " + std::to_string(have) + ", \"want\": " + std::to_string(want) + "}";
+      if (!classify) continue;
+      ++rep.classified;
+      if (have == 0u || have == 0xFFFFFFFFu) {
+        ++rep.never_written;
+        continue;
+      }
+      bool found = false;
+      for (int l2 = 0; l2 < 128 && !found; ++l2)
+        if (l2 != l && pipe_a_word(table, cta, wide, l2, c) == have) {
+          ++rep.lane_delta[(l2 - l + 128) % 128];
+          ++rep.other_lane;
+          found = true;
+        }
+      for (int c2 = 0; c2 < 128 && !found; ++c2)
+        if (c2 != c && pipe_a_word(table, cta, wide, l, c2) == have) {
+          ++rep.column_delta[c2 - c];
+          ++rep.other_column;
+          found = true;
+        }
+      if (!found) ++rep.neither;
+    }
+}
+
+inline std::string pipe_top_deltas(const std::map<int, long long>& m) {
+  std::vector<std::pair<long long, int>> v;
+  for (const auto& kv : m) v.push_back({kv.second, kv.first});
+  std::sort(v.rbegin(), v.rend());
+  std::string out = "[";
+  for (size_t i = 0; i < v.size() && i < 4; ++i) out += (i ? ", " : "") + std::string("{\"delta\": ") + std::to_string(v[i].second) + ", \"words\": " + std::to_string(v[i].first) + "}";
+  return out + "]";
 }
 
 struct PipeArgs {
@@ -593,6 +655,126 @@ inline void pipe_own_tables(int regions, uint8_t*& coef, uint8_t*& values) {
   values = value_own;
 }
 
+//: THE SHAPES OF `tcgen05.cp` (u8 data, no decompression): each shape copies one tagged 4 KiB source (word w holds 0xA5000000 | w, K-major no-swizzle: row r's byte b of half h at
+//: 128 (r / 8) + 16 (r % 8) + b + 2048 h, the descriptor of `pipe_a_desc`) into the first 8 columns of a tensor memory the sentinel fills, and the host reads off every lane's
+//: words: which source rows and halves each lane holds, which lanes are written, and how many lanes hold the same source row (the multicast shapes replicate)
+enum CpShape : int { kCp128x256 = 0, kCp4x256, kCp128x128, kCp64x128_02_13, kCp64x128_01_23, kCp32x128x4, kCpShapes };
+constexpr const char* kCpShapeNames[] = {"128x256b", "4x256b", "128x128b", "64x128b.warpx2::02_13", "64x128b.warpx2::01_23", "32x128b.warpx4"};
+constexpr const char* kCpShapeIds[] = {"128x256b", "4x256b", "128x128b", "64x128b_warpx2_02_13", "64x128b_warpx2_01_23", "32x128b_warpx4"};
+
+#define PIPE_CP_ASM(SHAPE_STR) \
+  asm volatile("{.reg .pred e; setp.ne.b32 e, %2, 0;\n@e tcgen05.cp.cta_group::1." SHAPE_STR " [%0], %1;}" ::"r"(base), "l"(desc), "r"(one) : "memory")
+
+template <int SHAPE>
+__global__ void __launch_bounds__(128, 1) cp_shape(uint32_t* dump, uint32_t* err) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ uint32_t base_s;
+  __shared__ __align__(8) uint64_t bar;
+  tm_alloc(&base_s);
+  for (uint32_t i = threadIdx.x; i < 1024; i += 128) reinterpret_cast<uint32_t*>(dyn)[i] = 0xA5000000u | i;
+  if (threadIdx.x == 0) {
+    bar_init(smem_of(&bar), 1);
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+  tm_sync();
+  const uint32_t base = base_s;
+  tm_fill(base, 0, 8, [](uint32_t, int) { return 0xDEADBEEFu; });
+  tm_sync();
+  if (threadIdx.x < 32) {
+    const uint32_t one = elect_one();
+    const uint64_t desc = pipe_desc(smem_of(dyn), 2048, 128);
+    if constexpr (SHAPE == kCp128x256) PIPE_CP_ASM("128x256b");
+    if constexpr (SHAPE == kCp4x256) PIPE_CP_ASM("4x256b");
+    if constexpr (SHAPE == kCp128x128) PIPE_CP_ASM("128x128b");
+    if constexpr (SHAPE == kCp64x128_02_13) PIPE_CP_ASM("64x128b.warpx2::02_13");
+    if constexpr (SHAPE == kCp64x128_01_23) PIPE_CP_ASM("64x128b.warpx2::01_23");
+    if constexpr (SHAPE == kCp32x128x4) PIPE_CP_ASM("32x128b.warpx4");
+    tc_commit_warp(smem_of(&bar), one);
+    if (threadIdx.x == 0) dwait(smem_of(&bar), 0, err);
+    __syncwarp();
+  }
+  tm_sync();
+  tm_dump(base, 0, 8, dump);
+  for (uint32_t i = threadIdx.x; i < 1024; i += 128) dump[128 * 8 + i] = reinterpret_cast<uint32_t*>(dyn)[i];
+  tm_free(base);
+#endif
+}
+
+//: THE SHAPE CASE: p = {shape}; one launch, no timing: the readback decoded into the lanes each source row reached
+inline void cp_shape_case(Diag& x, const DiagCase& c) {
+  const int shape = static_cast<int>(c.p[0]);
+  Result r;
+  r.c = &c;
+  using K = void (*)(uint32_t*, uint32_t*);
+  const K ks[] = {cp_shape<kCp128x256>, cp_shape<kCp4x256>, cp_shape<kCp128x128>, cp_shape<kCp64x128_02_13>, cp_shape<kCp64x128_01_23>, cp_shape<kCp32x128x4>};
+  const int dynamic = 4096 + 1024;
+  CK(cudaFuncSetAttribute(ks[shape], cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic));
+  CK(cudaMemset(x.scratch, 0, (128 * 8 + 1024) * 4));
+  ks[shape]<<<1, 128, dynamic>>>(x.scratch, x.err);
+  CK(cudaDeviceSynchronize());
+  CK(cudaGetLastError());
+  std::vector<uint32_t> d(128 * 8 + 1024);
+  CK(cudaMemcpy(d.data(), x.scratch, d.size() * 4, cudaMemcpyDeviceToHost));
+  //: the tags: a word is the sentinel or a tag of the source (0xA5 and a word index below 1024); the source held whole
+  long long bad = 0, bad_src = 0;
+  for (int i = 0; i < 128 * 8; ++i) bad += !(d[i] == 0xDEADBEEFu || ((d[i] >> 24) == 0xA5u && (d[i] & 0xFFFFFF) < 1024));
+  for (int i = 0; i < 1024; ++i) bad_src += d[128 * 8 + i] != (0xA5000000u | i);
+  r.check(counted(bad, 128 * 8, "words read back from tensor memory: the sentinel or a tag of the source"));
+  r.check(counted(bad_src, 1024, "words of the shared source after the copy: its tags"));
+  r.check(waits_check(x, 1));
+  //: lane l's words 0-3 and 4-7 are two 16-byte pieces, each a source (row, half): row = 8 (byte % 2048 / 128) + byte % 128 / 16, half = byte / 2048
+  const auto piece = [&](int l, int p, int& row, int& half) {
+    const uint32_t w = d[l * 8 + 4 * p];
+    if (w == 0xDEADBEEFu) return false;
+    const uint32_t byte = 4 * (w & 0xFFFFFF);
+    row = static_cast<int>(8 * ((byte % 2048) / 128) + (byte % 128) / 16);
+    half = static_cast<int>(byte / 2048);
+    return true;
+  };
+  int lanes = 0, words = 0, whole_pieces = 0;
+  std::vector<int> per_row(128, 0);
+  std::vector<double> row0(128, -1), row1(128, -1), half0(128, -1), half1(128, -1), written(128, 0);
+  for (int l = 0; l < 128; ++l) {
+    int w = 0;
+    for (int i = 0; i < 8; ++i) w += d[l * 8 + i] != 0xDEADBEEFu;
+    words += w;
+    lanes += w > 0;
+    written[l] = w;
+    int rr, hh;
+    if (piece(l, 0, rr, hh)) row0[l] = rr, half0[l] = hh, ++per_row[rr], ++whole_pieces;
+    if (piece(l, 1, rr, hh)) row1[l] = rr, half1[l] = hh;
+  }
+  int max_lanes_a_row = 0, rows_reached = 0;
+  for (int v : per_row) max_lanes_a_row = std::max(max_lanes_a_row, v), rows_reached += v > 0;
+  //: the lanes in runs of consecutive source rows
+  std::string runs = "[";
+  for (int l = 0; l < 128;) {
+    if (row0[l] < 0) { ++l; continue; }
+    int e = l;
+    while (e + 1 < 128 && row0[e + 1] == row0[e] + 1 && half0[e + 1] == half0[l] && written[e + 1] == written[l]) ++e;
+    runs += std::string(runs.size() > 1 ? ", " : "") + "{\"lanes\": [" + std::to_string(l) + ", " + std::to_string(e) + "], \"rows\": [" + std::to_string(static_cast<int>(row0[l])) + ", " +
+            std::to_string(static_cast<int>(row0[e])) + "], \"half\": " + std::to_string(static_cast<int>(half0[l])) + ", \"second_piece_row\": " + std::to_string(static_cast<int>(row1[l])) +
+            ", \"words_a_lane\": " + std::to_string(static_cast<int>(written[l])) + "}";
+    l = e + 1;
+  }
+  runs += "]";
+  r.member("shape", json_text(kCpShapeNames[shape]));
+  r.member("lanes_written", std::to_string(lanes));
+  r.member("words_written", std::to_string(words));
+  r.member("source_rows_reached_by_first_piece", std::to_string(rows_reached));
+  r.member("most_lanes_holding_one_source_row", std::to_string(max_lanes_a_row));
+  r.member("runs_of_lanes", runs);
+  r.member("first_piece_row_of_lane", json_list(row0));
+  r.member("first_piece_half_of_lane", json_list(half0));
+  r.member("second_piece_row_of_lane", json_list(row1));
+  r.member("second_piece_half_of_lane", json_list(half1));
+  r.member("words_written_of_lane", json_list(written));
+  (void)whole_pieces;
+  write_result(x, r);
+}
+
 //: A PIPELINE OR ROUTE CASE: p = {wide, ts, nb, stages (0: resident), side, route alone (1)}
 inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   const bool wide = c.p[0] != 0, ts = c.p[1] != 0, alone = c.p[5] != 0;
@@ -705,6 +887,19 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
           fwrong += row[col] != (bf16_of(weight(2 * j + 1)) << 16 | bf16_of(weight(2 * j)));
         }
     }
+  if (side == kRouteCp) {
+    PipeCpReport rep;
+    for (int cta = 0; cta < S; ++cta)
+      pipe_cp_compare(rep, tab.data(), static_cast<uint32_t>(cta), wide, [&](int l, int cc) { return d[(static_cast<size_t>(cta) * 128 + l) * 512 + kPipeA + cc]; }, cta == 0);
+    r.check(counted(rep.wrong, rep.checked, "words of the A columns the tcgen05.cp wrote (slice c / 8, word c % 8 of every lane), each the word the resident form's fill writes there"));
+    r.member("cp_wrong_by_lane", json_list(rep.by_lane));
+    r.member("cp_wrong_by_slice", json_list(rep.by_slice));
+    r.member("cp_wrong_by_word_of_slice", json_list(rep.by_word));
+    r.member("cp_wrong_first_word", rep.first.empty() ? "null" : rep.first);
+    r.member("cp_wrong_kinds_first_cta", "{\"words\": " + std::to_string(rep.classified) + ", \"never_written\": " + std::to_string(rep.never_written) + ", \"another_lanes_word\": " +
+             std::to_string(rep.other_lane) + ", \"this_lanes_other_column\": " + std::to_string(rep.other_column) + ", \"neither\": " + std::to_string(rep.neither) +
+             ", \"lane_shifts\": " + pipe_top_deltas(rep.lane_delta) + ", \"column_shifts\": " + pipe_top_deltas(rep.column_delta) + "}");
+  }
   if (q.pairs > 0) r.check(counted(wrong, checked, "words of the score tiles (a level's digits by B 1), the accumulator and the weights"));
   if (route) r.check(counted(rwrong, rchecked, "words of the Gram stepped from what the route wrote, against the host's sums by a K-varying B"));
   if (frag) r.check(counted(fwrong, fchecked, "the fragment's stored bf16 weights"));

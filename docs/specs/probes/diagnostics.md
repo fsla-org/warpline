@@ -224,7 +224,12 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    score tiles, the second K half zero, one 3 KiB copy of the three steps' digit halves, LBO 3,072) and `ts.staged.n72.s2.own.beside_fragment`
    (the scale fragment, per level, 8 warps, 2 in flight, on the other sub-cores); cycles a tile pair, the issuer's own and the copy lane's, the
    bytes copied and the operand bytes read a cycle; every score word (a level's digits of the read block, B 1), every accumulator and weight word and
-   every landed byte of the read block and the last stage held. THE READ BLOCK'S WAY IN (`g7.route.*`): `tcgen05.cp.cta_group::1.128x256b` from the
+   every landed byte of the read block and the last stage held. THE SHAPES OF `tcgen05.cp` (`g7.tcgen05_cp.shape.*`, u8 data, each isolated): the six shapes the assembler accepts
+   (`128x256b`, `4x256b`, `128x128b`, `64x128b.warpx2::02_13`, `64x128b.warpx2::01_23`, `32x128b.warpx4`, SASS `UTCCP.T.S` with `.4dp256bit`, `.128dp128bit`, `.2x64dp128bit_lw02_lw13`,
+   `.2x64dp128bit_lw01_lw23`, `.4x32dp128bit`) copy a tagged 4 KiB source (K-major, no swizzle, LBO 2,048, SBO 128) into an unwritten tensor memory: the lanes written, the source row
+   and half each lane holds and the lanes holding one row (a multicast shape replicates), every readback word the sentinel or a tag of the source and the source held. THE ROUTE'S WORDS
+   (`g7.route.tcgen05_cp.*`) are held lane by lane and slice by slice against the words the resident form's fill writes (`cp_wrong_by_lane`, `_by_slice`, `_by_word_of_slice`, the first
+   wrong word, and for one CTA the wrong words told apart: never written, another lane's word and its lane shift, this lane's other column and its shift, neither). THE READ BLOCK'S WAY IN (`g7.route.*`): `tcgen05.cp.cta_group::1.128x256b` from the
    shared read block (the SS step's own layout), 16 slices, ALONE (warp 2's elected lane, one commit and wait a read block) and BESIDE the kernel's
    TS pipeline, issued by the pipeline's own issuing lane between a value group and the next Gram (every tile pair, `.every1`, and once every 32,
    `.every32`: the request does not say how often a read block starts), the tensor-memory columns zero before it, the cycles of its 16 issues summed
@@ -398,7 +403,12 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    the image's slabs MN-major, each slab's sender's barrier waited), IN PLACE (a sender stores into a reader only after the reader's read group of the trip
    before has committed: the reader's credit, a remote arrive) or in TWO IMAGES, the control a cluster of one (every store local), at clusters 16 (8
    clusters), 8 (16 clusters) and 4 and 2 (every whole cluster), 8 windows; the whole, capture alone, fold alone, read alone, one slow CTA (rank 0 at 20
-   fold steps) and all at 20; cycles a trip (the launch's span over its trips), the bytes a cycle pushed, the fold's issue and the read's cycles a step, the
+   fold steps) and all at 20, then THE FOLD PHASE WITH AND WITHOUT THE PUSH (`fold_push`, capture and fold with the push's stores on and no read, and `fold_nopush`, the same with the
+   captured rows converted and discarded, each also at 20 fold steps, a 4,096-token window's fold, the image unchanged): a trip's fold phase (the issue of its first fold step to
+   the completion of its last fold commit, and the moment every sender's landing at the CTA was complete, a trip at a time) and the push's added time as their difference
+   (`push_added_to_fold_phase_cycles`, `read_and_push_added_to_fold_phase_cycles`); a CTA that reads nothing waits every landing of every trip before its span ends (a `st.async` is
+   complete for its sender at the receiver's barrier alone); a group whose image or fold words are wrong says where (by reader, sender, chunk, lane quarter and half, block, and the
+   window the wrong words equal); cycles a trip (the launch's span over its trips), the bytes a cycle pushed, the fold's issue and the read's cycles a step, the
    issuer's cycles waiting on landings, a capture warp's cycles a block pair split into load, convert, store issue and blocked time; every image word of every
    reader against the state its senders captured, every fold block and every partial word its known sum. What the request leaves open and the case fixed:
    a credit is returned once a trip after the whole read group (not a slab group), a block pair's stores wait the credits of the readers they reach,
@@ -419,8 +429,8 @@ The hand-off's items not implemented, each a line of the manifest and of the res
 known single-step skew (`g4.move.skew`, "if time permits"), and the optional mixed issue, a PRMT/LOP3 plus packed bf16 sequence
 and a shuffle and f32 reduction plus reciprocal sequence at one against two warps a scheduler (`g4.mixed_issue.*`). Of the
 intra's request: four i8 accumulators at N128 (`g7.u8.c4.m128.n128.*`: four N128 s32 accumulators fill tensor memory's 512
-columns, and a TS step's A needs 8 more; the card's rows hold N128 at one and two) and the optional `tcgen05.cp` of the read
-block (`g7.tcgen05_cp.u8`: wanted only if the card's i8 rows show SS bound by the shared-memory port). Of the observer's: the S2R
+columns, and a TS step's A needs 8 more; the card's rows hold N128 at one and two) 
+and the `tcgen05.cp` decompression forms (`.b8x16.b6x16_p32`, `.b4x16_p64`: the assembler accepts them, the probes' data is u8). Of the observer's: the S2R
 observer (`g8.s2r.tid`: the assembler reads `%tid.x` once before the loop, so no S2R is in the trip), the counters of the four
 REDG's source lifetime (`g8.redg_lifetime`: PTX names no physical register, so a second burst's reuse of the first's sources is
 the assembler's choice, held by no check here). Of the producer's: the batches past a thread's registers (`g9.ld.32x32b.x64.b4.*`,

@@ -638,9 +638,15 @@ std::vector<DiagCase> sm100a_cases() {
                           "bf16 operands holding integers, 16 K16 steps into one f32 accumulator: the Gram held bitwise", 0.2));
     isolate(true);
   }
-  omitted("g7.tcgen05_cp.u8", 7, "\"op\": \"tcgen05.cp 128 lanes x 32 bytes\"",
-          "the hand-off's optional tcgen05.cp of the read block into tensor memory, wanted only if case 1 (the card's i8 rows) shows "
-          "SS bound by the shared-memory port: those rows decide it first");
+  //: THE SHAPES OF tcgen05.cp (u8 data): each of the six shapes the assembler accepts copies a tagged source into an unwritten tensor memory, and the result says which lanes
+  //: it wrote, from which source rows, and how many lanes hold one row
+  for (int shape = 0; shape < kCpShapes; ++shape) {
+    v.push_back(diag_case(std::string("g7.tcgen05_cp.shape.") + kCpShapeIds[shape], 7, Tier::core, cp_shape_case, {shape},
+                          std::string("\"op\": \"tcgen05.cp.cta_group::1.") + kCpShapeNames[shape] + "\", \"data\": \"u8\"",
+                          std::string("one tcgen05.cp.cta_group::1.") + kCpShapeNames[shape] + " of a tagged 4 KiB source (K-major, no swizzle, LBO 2,048, SBO 128) into the first 8 columns of an unwritten tensor memory: the lanes it wrote, the source row and half each holds, the lanes holding one row",
+                          0.2));
+    isolate(true);
+  }
   // ---- group 8: an observer under load (four observer warps, traffic warps beside them on all four sub-cores); THE MATCHED
   // L1-BYPASS CELLS first (16-byte cp.async .cg and .ca, adjacent and scattered over one address set, both working sets, the
   // idle and arithmetic controls, the BFLY and LDS observers), then the 4-byte copy, LDG and REDG, then the other observers

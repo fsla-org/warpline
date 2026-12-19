@@ -158,7 +158,11 @@ class Manifest(unittest.TestCase):
             self.assertEqual(by[f"g7.copy.{copy}"]["tier"], "core")
         for fill in ("all255", "mixed"):
             self.assertEqual(by[f"g7.bf16_gram.{fill}"]["tier"], "optional")
-        self.assertFalse(by["g7.tcgen05_cp.u8"]["supported"])
+        shapes = [c for c in by if c.startswith("g7.tcgen05_cp.shape.")]
+        self.assertEqual(sorted(shapes), sorted(f"g7.tcgen05_cp.shape.{k}" for k in ("128x256b", "4x256b", "128x128b", "64x128b_warpx2_02_13", "64x128b_warpx2_01_23", "32x128b_warpx4")))
+        for case in shapes:
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
+        self.assertNotIn("g7.tcgen05_cp.u8", by)
         self.assertEqual((by["g7.copy.read_block.16x2k"]["tier"], by["g7.copy.read_block.16x2k"]["isolated"]), ("core", True))
 
     def test_the_intras_second_request_is_whole(self):
