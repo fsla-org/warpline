@@ -398,9 +398,9 @@ store_samples(
 #: the intra's commit group, score-to-weight fragment, drain and staging copies, four i8 accumulators, the bf16 Gram's exactness;
 #: an observer warp's chain under its neighbours' copies, loads and reductions), on the B200 session's box (affinity `b200`), at
 #: the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's new rows), its pass and its run each its
-#: own sample and store, depending on no lock and no other diagnostic; with them the intra's second request (the tile pair's pipeline,
-#: SS against TS with its staging, and the read block's routes) and the observer's gather, other-SM and paced traffic. ITS WORST
-#: CASE is its timeouts: 1300 (the pass) + 2400 (the run) = 3,700 s, 1.03 h (the second request's source axis, route hints and drain's 81 cases, 105 new cases of their own processes):
+#: own sample and store, depending on no lock and no other diagnostic; with them the intra's second request (the tile pair's pipeline in its nine cases,
+#: the read block's routes, the drain's binding and the score loop) and the observer's gather, other-SM and paced traffic. ITS WORST
+#: CASE is its timeouts: 1000 (the pass) + 1850 (the run) = 2,850 s, 0.79 h (130 isolated cases of groups 7 and 8, each a process of its own):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
 probe_diagnostics(
@@ -421,7 +421,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1300,
+    timeout_s = 1000,
     visibility = ["//:__subpackages__"],
 )
 
@@ -462,7 +462,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 2400,
+    timeout_s = 1850,
     visibility = ["//:__subpackages__"],
 )
 
@@ -489,10 +489,9 @@ store_samples(
 #: on the B200 session's box (affinity `b200`), at the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's
 #: new solve rows: the float, packed-half, special-function and ballot kinds' `issue.kind` and `issue.placed` measures), its pass and
 #: its run each its own sample and store, depending on no lock and no other diagnostic; in the second command beside the intra's.
-#: With them the producer's follow-up: the port alone, the stage sizes, the small-hidden resident forms, a weight stage used twice,
-#: the pair's multicast weights from HBM, the values' store staged token-major, the CTA pair's true step, the clusters of 4 and 2 x 2,
-#: the TS and cp.async supplies and the 16-wide rows. ITS WORST CASE is its timeouts: 800 (the pass) +
-#: 1600 (the run) = 2,400 s, 0.67 h (the CTA pair, the clusters, the TS and cp.async supplies and the 16-wide rows, 44 new cases of their own processes):
+#: With them the producer's follow-up: the port alone, the stage sizes, a weight stage used twice, the values' store staged
+#: token-major, the CTA pair's true step, the TS step by tcgen05.cp, the cp.async supplies, the 16-wide rows and the hand-off to registers. ITS WORST CASE is its timeouts: 550 (the pass) +
+#: 1100 (the run) = 1,650 s, 0.46 h (61 isolated cases of group 9, each a process of its own):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
 probe_diagnostics(
@@ -510,7 +509,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 800,
+    timeout_s = 550,
     visibility = ["//:__subpackages__"],
 )
 
@@ -548,7 +547,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1600,
+    timeout_s = 1100,
     visibility = ["//:__subpackages__"],
 )
 
@@ -610,8 +609,8 @@ probe_profile(
         "g9.fed.resident.n256.d2",
         "g9.fed.stream.n256.d4.l2",
         "g9.fed.port.64k.s2",
-        "g7.pipe.ss.staged.s2.n72",
-        "g7.pipe.ts.staged.s2.n72",
+        "g7.pipe.ss.staged.n72.s2.own",
+        "g7.pipe.ts.staged.n72.s2.own",
     ],
     clock_mhz = 1500,
     needs = [

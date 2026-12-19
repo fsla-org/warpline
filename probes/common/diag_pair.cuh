@@ -1,6 +1,6 @@
 // probes/common/diag_pair.cuh -- GROUP 9, THE PRODUCER'S CTA-PAIR STEP (docs/specs/probes/diagnostics.md#the-groups-sm_100a), sm_100a's
 // alone: the true `tcgen05.mma.cta_group::2` M256 N256 K16 bf16 SS step, a cluster of 2 CTAs on two token blocks of one head, ONE
-// thread of the even CTA issuing it, and the weights multicast in clusters of 4 and 2 x 2 without the paired step.
+// thread of the even CTA issuing it.
 //
 // THE OPERANDS OF A PAIR STEP. A is split by M: each CTA holds its own 128 rows (K-64 stages of 16 KiB, the 128B swizzle), and the
 // step's D rows 128 r to 128 r + 127 land in CTA r's tensor memory. B is split by N: each CTA stages only ITS HALF of the columns
@@ -24,12 +24,6 @@
 // stages in flight, K 4,096 a tile (8 tiles) or, RESIDENT, K 256 (1,024 tiles); BESIDE: 8 solver warps a CTA (warps 4 to 11) sweeping
 // tensor memory's other 256 columns with the three-instruction sweep at x32 (`g9.sweep.three.n32`'s) until the pair ends. Stamps
 // (ns): word 0 the producer's last load issued, 1 the issuer's end.
-//
-// `pd_clu<CX, CY, DEPTH>`: A CLUSTER OF CX x CY CTAs, every CTA its own `cta_group::1` M128 N256 K16 SS chain: CX token blocks of
-// one head share B (each CTA of a head loads N / CX rows of the stage, multicast to the CX CTAs of the head) and CY heads of a token
-// block share A (each CTA loads 128 / CY rows, multicast to the CY CTAs of the token block); CY 1 is a cluster of CX on token
-// blocks of one head with A each CTA's own. A stage is freed when every CTA that takes a load from this one has committed it (the
-// commit multicast to the CTAs of the row and the column, CX + CY - 1 arrivals).
 #pragma once
 #include "diag_fed.cuh"
 

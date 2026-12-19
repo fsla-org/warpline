@@ -162,55 +162,59 @@ class Manifest(unittest.TestCase):
         self.assertEqual((by["g7.copy.read_block.16x2k"]["tier"], by["g7.copy.read_block.16x2k"]["isolated"]), ("core", True))
 
     def test_the_intras_second_request_is_whole(self):
-        """Group 7, the second request: the tile pair's pipeline SS and TS, resident and staged at 2 and 3 in flight, at N72 and
-        N136; NARROW staged at 2 both ways; the staged N72 forms beside the scale fragment; the read block's three routes alone and
-        beside the pipeline whose A they write: every case run, isolated, core."""
+        """Group 7, the second request: the tile pair's pipeline in its nine named cases, the read block's routes (tcgen05.cp alone and
+        beside the kernel's pipeline every tile pair and every 32, the tensor map alone and beside the SS pipeline), the drain's binding
+        (4, 8 and 12 warps, 8, 16 and 32 columns a load, the whole and its two halves, alone and beside the pipeline, the beside forms'
+        halves sweeps), its two added axes (row first at 72 and 136, one SM in eight draining) and the score loop's twelve cases: every
+        case run and isolated; the drain beside the pipeline and the fragment listed with why."""
         by = {c["case"]: c for c in self.cases if c["group"] == 7}
-        ids = [f"g7.pipe.{a}.{s}.n{n}" for a in ("ss", "ts") for s in ("resident", "staged.s2", "staged.s3") for n in (72, 136)]
-        ids += [f"g7.pipe.{a}.staged.s2.narrow" for a in ("ss", "ts")]
-        ids += [f"g7.pipe.{a}.staged.s{d}.n72.beside_fragment" for a in ("ss", "ts") for d in (2, 3)]
-        ids += ["g7.route.tcgen05_cp.alone", "g7.route.tcgen05_cp.beside_ts", "g7.route.ld_st.alone", "g7.route.ld_st.beside_ts",
+        ids = [f"g7.pipe.{k}" for k in ("ts.resident.n72", "ss.resident.n72", "ts.staged.n72.s2.own", "ts.staged.n72.s3.own", "ts.staged.n72.s2.shared",
+                                        "ss.staged.n72.s2.own", "ts.staged.n136.s2.own", "narrow.ts.staged.s2.own", "ts.staged.n72.s2.own.beside_fragment")]
+        self.assertEqual(len([c for c in by if c.startswith("g7.pipe.")]), len(ids))
+        ids += ["g7.route.tcgen05_cp.alone", "g7.route.tcgen05_cp.beside_ts.every1", "g7.route.tcgen05_cp.beside_ts.every32",
                 "g7.route.tensor_map.alone", "g7.route.tensor_map.beside_ss"]
+        self.assertEqual(len([c for c in by if c.startswith("g7.route.")]), 5)
+        ids += [f"g7.score.{c}.a{a}.{k}" for c in ("pair", "level") for a in (1, 2) for k in ("bare", "fragment", "chain")]
         for case in ids:
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
-
-    def test_the_intras_third_request_is_whole(self):
-        """Group 7: the source axis (staged forms, each CTA its own region and every CTA one), the register route at each cache hint,
-        and the drain's binding (4, 8 and 12 warps, 8, 16 and 32 columns a load, the whole and its two halves, alone and beside the
-        pipeline and the fragment): every case run and isolated, the besides' halves sweeps."""
-        by = {c["case"]: c for c in self.cases if c["group"] == 7}
-        ids = [f"g7.pipe.{a}.staged.s{d}.n{n}.{src}" for a in ("ss", "ts") for d in (2, 3) for n in (72, 136) for src in ("own", "shared")]
-        ids += [f"g7.pipe.{a}.staged.s2.narrow.own" for a in ("ss", "ts")]
-        ids += [f"g7.route.{r}.{w}" for r in ("ld_st_ca", "ld_st_nohint") for w in ("alone", "beside_ts")]
-        for case in ids:
-            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
-        for case in ("g7.cpair.ss.staged.s2", "g7.cpair.ts.staged.s2", "g7.cpair.ss.resident", "g7.cpair.ts.resident"):
-            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
-        drains = [c for c in by if c.startswith("g7.drain.w")]
-        self.assertEqual(len(drains), 3 * 3 * 3 * 3)
-        for beside in ("alone", "beside_ss", "beside_ss_fragment"):
+        drains = [c for c in by if c.startswith("g7.drain.w") and not c.endswith("sm8")]
+        self.assertEqual(len(drains), 2 * 3 * 3 * 3)
+        for beside in ("alone", "beside_ts"):
             for part in ("whole", "loads", "reductions"):
                 for w in (4, 8, 12):
                     for cols in (8, 16, 32):
                         case = by[f"g7.drain.w{w}.c{cols}.{part}.{beside}"]
                         want = "core" if beside == "alone" or part == "whole" else "sweep"
                         self.assertEqual((case["tier"], case["supported"], case["isolated"]), (want, True, True), case["case"])
+        rows = [c for c in by if c.startswith("g7.drain.row_first.")]
+        self.assertEqual(len(rows), 9)
+        for n, where in (("72", "alone"), ("72", "beside_ts"), ("136", "alone")):
+            for part in ("whole", "loads", "reductions"):
+                self.assertTrue(by[f"g7.drain.row_first.n{n}.{part}.{where}"]["supported"])
+        self.assertEqual((by["g7.drain.w4.c32.whole.alone.sm8"]["tier"], by["g7.drain.w4.c32.whole.alone.sm8"]["isolated"]), ("core", True))
+        self.assertFalse(by["g7.drain.beside_ts_fragment"]["supported"])
+        for gone in ("g7.route.ld_st.alone", "g7.route.ld_st_ca.alone", "g7.cpair.ts.staged.s2", "g7.pipe.ss.staged.s2.n72"):
+            self.assertNotIn(gone, by)
 
     def test_the_producers_third_request_is_whole(self):
         """Group 9: the CTA pair's step (the layout, both streamed at depths 2, 3 and 4 from both tables, A resident, beside the
-        sweep), the clusters of 4 and 2 x 2, the TS and cp.async supplies, the 16-wide rows: run and isolated; item J listed."""
+        sweep), the TS step by tcgen05.cp, the cp.async supplies on 4 warps, the 16-wide rows and the hand-off to registers at W 96, 128
+        and 160 (200 listed): run and isolated; the second wave listed."""
         by = {c["case"]: c for c in self.cases if c["group"] == 9}
         ids = ["g9.pair.layout.own_half", "g9.pair.layout.full_b_in_cta0", "g9.pair.resident.d2", "g9.pair.resident.d3",
                "g9.pair.stream.d4.beside_sweep", "g9.pair.resident.d3.beside_sweep"]
         ids += [f"g9.pair.stream.d{d}.{b}.{a}" for d in (2, 3, 4) for b in ("b16m", "b512m") for a in ("a32m", "a512m")]
-        ids += [f"g9.clu.c{s}.d4.{w}" for s in ("4x1", "2x2") for w in ("hbm", "l2")]
-        ids += [f"g9.ts.{h}.d{d}.{a}" for h in ("cg", "ca") for d in (2, 4) for a in ("a32m", "a512m")]
         ids += [f"g9.ts.cp.d{d}.a32m" for d in (2, 4)]
-        ids += [f"g9.cpa.w{w}.d{d}" for w in (4, 8) for d in (2, 3, 4)] + ["g9.cpa.resident.d2", "g9.cpa.resident.d3"]
+        ids += [f"g9.cpa.w4.d{d}" for d in (2, 3, 4)] + ["g9.cpa.resident.d2", "g9.cpa.resident.d3"]
         ids += [f"g9.rows16.{k}.{w}" for k in ("ffma", "ex2") for w in ("alone", "beside_chain")]
+        ids += [f"g9.handoff.w{w}" for w in (96, 128, 160)]
         for case in ids:
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
-        self.assertNotIn("g9.fed.cluster.n256.d4.hbm.pair", by)
+        for listed in ("g9.handoff.w200", "g9.second_wave.traffic", "g9.second_wave.a_slab"):
+            self.assertFalse(by[listed]["supported"], listed)
+        for gone in ("g9.clu.c4x1.d4.hbm", "g9.ts.cg.d2.a32m", "g9.ts.ca.d2.a32m", "g9.cpa.w8.d2", "g9.fed.cluster.n256.d4.hbm", "g9.mcast.32k.s2.each",
+                     "g9.fed.resident512.n256.d2", "g9.fed.resident.n256.d3", "g9.fed.two_a.n128.d2", "g9.fed.one_load"):
+            self.assertNotIn(gone, by)
 
     def test_the_observer_under_load_is_whole(self):
         """Group 8: the four matched L1-bypass cells (16-byte cp.async .cg and .ca, adjacent and scattered) on both working sets
@@ -281,16 +285,12 @@ class Manifest(unittest.TestCase):
                     for table in ("shared", "own"):
                         self.assertEqual(by[f"g9.tile.{size}.{form}.s{stages}.{table}"]["tier"], "core")
         for omitted in ("g9.tile.64k.sw128", "g9.tile.128k.sw128", "g9.tile.128k.s2", "g9.fragment.whole", "g9.ld.16x128b.x64",
-                        "g9.fed.stream_a2.n256.d3.l2", "g9.fed.one_load"):
+                        "g9.fed.stream_a2.n256.d3.l2"):
             self.assertFalse(by[omitted]["supported"], omitted)
         self.assertNotIn("g9.store.dram_reads", by)   # the profiled pass's
         for case in ("g9.fed.port.32k.s2", "g9.fed.port.64k.s2", "g9.fed.stream.n256.k128.d2.l2", "g9.fed.stream.n256.k32.d4.l2",
-                     "g9.fed.stream.n256.k32.d8.l2", "g9.fed.resident.n256.d3", "g9.fed.resident.n256.d4", "g9.fed.resident.n256.k128.d2",
-                     "g9.fed.resident512.n256.d2", "g9.fed.resident512.n256.d3", "g9.fed.two_a.n256.d2", "g9.fed.two_a.n128.d2",
-                     "g9.fed.two_a.n128.d2.beside_sweep", "g9.fed.stream_a2.n256.d2.l2", "g9.fed.cluster.n256.d2.hbm",
-                     "g9.fed.cluster.n256.d4.hbm", "g9.fed.cluster.n256.d2.l2", "g9.fed.cluster.n256.d4.l2",
-                     "g9.fed.cluster_resident.n256.d2", "g9.fed.cluster_resident.n256.d3", "g9.mcast.32k.s2.each",
-                     "g9.mcast.32k.s2.multicast", "g9.mcast.64k.s2.each", "g9.mcast.64k.s2.multicast", "g9.store.token_staged.w4"):
+                     "g9.fed.stream.n256.k32.d8.l2", "g9.fed.resident.n256.k128.d2", "g9.fed.two_a.n256.d2", "g9.fed.stream_a2.n256.d2.l2",
+                     "g9.store.token_staged.w4"):
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
         self.assertTrue(by["g9.fed.resident.n256.d2"]["isolated"])
         for n in (256, 128):

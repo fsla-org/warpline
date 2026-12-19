@@ -12,12 +12,12 @@ applies-to:
   - "probes/common/diag_observer.cuh"
   - "probes/common/diag_producer.cuh"
   - "probes/common/diag_pipe.cuh"
+  - "probes/common/diag_score.cuh"
   - "probes/common/diag_fed.cuh"
   - "probes/common/diag_pair.cuh"
-  - "probes/common/diag_cta_pair.cuh"
-  - "probes/common/diag_mcast.cuh"
   - "probes/common/diag_regsupply.cuh"
   - "probes/common/diag_rows16.cuh"
+  - "probes/common/diag_regload.cuh"
   - "probes/common/cluster.cuh"
   - "probes/common/diag_cluster.cuh"
   - "probes/common/diag_cluster_cases.cuh"
@@ -208,47 +208,57 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    landed byte of the last two levels held against the table; bytes a cycle an SM and the issuing lane's cycles a copy.
    THE BF16 GRAM'S EXACTNESS (`g7.bf16_gram.*`, optional): `kind::f16`, bf16 operands holding the integers 0 to 255, 16 K16
    steps into one f32 accumulator, all 255 (every word 16,646,400) and a mixed pattern held bitwise to its integer sum.
-   THE SECOND REQUEST (`diag_pipe.cuh`, every case isolated): THE TILE PAIR'S PIPELINE (`g7.pipe.*`), warp 0 issuing, warp 1's
-   first lane copying: a tile pair's STAGE (two 1-D bulk copies of its levels' 16 KiB coefficients behind one mbarrier, the
-   tile-mode copy of its values, 64 rows x 128 bytes swizzle 128B, behind another; N136 two of them), its GRAM GROUP once the
-   coefficients are in (16 `kind::i8` steps M128 N64 K32, 8 into each of two score tiles, A the read block's), its VALUE GROUP
-   once the values are in (4 bf16 steps M128 N72 or N136 TS, B the values and a ones tile), its commit freeing the stage, the
-   Gram groups a tile pair ahead; the read block's A in shared memory (`ss`, held as the tensor-map copy lands it: a slice's K
-   halves 2 KiB apart, a K-major no-swizzle descriptor of LBO 2,048 and SBO 128) or in tensor memory (`ts`, a lane a token, its
-   slice's 32 K bytes in 8 columns in order), RESIDENT (no copy, one stage written once: the control) or STAGED at 2 and 3 in
-   flight; NARROW (three 16-digit levels, a step into each of three score tiles, the second K half zero, one 3 KiB copy of the
-   three steps' digit halves, LBO 3,072) at 2; the staged N72 forms beside the scale fragment (per level, 8 warps, 2 in flight);
-   cycles a tile pair, the issuer's own and the copy lane's, the bytes copied and the operand bytes read a cycle; every score
-   word (a level's digits of the read block, B 1), every accumulator and weight word and every landed byte of the read block and
-   the last stage held. THE READ BLOCK'S ROUTES (`g7.route.*`), alone and beside the pipeline whose A they write (the same read
-   block from the L2 every time): `tcgen05.cp.cta_group::1.128x256b` from the shared read block (the SS step's own layout), one
-   commit and wait a read block; global -> registers -> `tcgen05.st` (four warps, a thread its token, a slice's two
-   `ld.global.cg` of 16 bytes then one `.32x32b.x8`, four slices a trip, one `wait::st` a read block); and the rank-4 tensor-map
-   copy, 32 a term, 16 a level behind one barrier, two levels in flight; cycles a read block and an instruction and bytes a
-   cycle; each route's CHECK a Gram stepped from what it wrote against a K-varying B, every word against the host's sums, so a
-   tensor-memory layout other than the one the TS step reads, or a copy that lands bytes elsewhere, differs. Each route beside the
-   pipeline reports the pipeline's own cycles a tile pair (`cycles_per_tile_pair`, the issuer's own beside it) and names the pipeline
-   run without it (`pipeline_without_the_route`); the register route runs at each cache hint (`g7.route.ld_st` `.cg`,
-   `g7.route.ld_st_ca` `.ca`, `g7.route.ld_st_nohint` no hint), alone and beside the TS pipeline. THE SOURCE AXIS (`g7.pipe.*.own`,
-   `.shared`): the staged forms (N72 and N136, 2 and 3 in flight, SS and TS, and NARROW's `.own`) with the copies from each CTA's
-   own 512 KiB region of coefficients (bytes 1; 128 KiB of values rows beside it) of a table of every SM's regions, warmed by the
-   warm-up launch, against every CTA the one region (L2 at its easiest); the cases above without the axis read a 16 MiB table by
-   a hash (`hashed`). THE TILE PAIR AS A CTA PAIR (`g7.cpair.{ss,ts}.{staged.s2,resident}`, `diag_cta_pair.cuh`): the pipeline's two CTAs of a cluster of 2
-   stepping together (`cta_group::2`, the even CTA's warp 0 issuing every step), each CTA its own read block as A (two different read
-   blocks against one write tile: its shared memory or its tensor memory) and half the write tile: the Gram group 16 `kind::i8` steps
-   M256 N64 K32 (CTA v's write tokens 32 v to 32 v + 31: two bulk copies of 8 KiB), the value group 4 bf16 steps M256 N80 K16 (the
-   pair's N, 64 channels and 16 mass columns, a multiple of 16; each CTA's 40 rows: 32 channel rows of the values and 8 ones rows, A
-   its own weight set in its own tensor memory); the odd CTA's relay arrives on the even CTA's peer barriers, the issuer times its waits
-   on them apart (`peer_wait_cycles_per_tile_pair`), the commit multicast to both CTAs' empty barriers; every score word of both CTAs, every
-   accumulator and weight word and every landed byte held. THE DRAIN'S BINDING (`g7.drain.w<W>.c<C>.<part>.<where>`, `diag_pipe.cuh`'s drain roles): the M128 x 72 f32
-   accumulator (its own columns, a static `drain_value` tile) drained by W = 4, 8 and 12 warps (one lane quarter a warp, the extra
-   warps sharing a quarter's units of C columns) at C = 8, 16 and 32 columns a `tcgen05.ld.32x32b` (each unit's load issued before
-   the reductions of the unit before it, the mass column one x8 load and one `red.global.add.f32`) into the CTA's own contiguous rows
-   by `red.global.add.v4.f32`: the WHOLE, the LOADS ALONE (the registers folded) and the REDUCTIONS ALONE (from registers set once),
-   alone, beside the SS staged N72 pipeline and beside it with the scale fragment (the loads-alone and reductions-alone forms of the
-   two besides are sweeps, run after the core cases); cycles to issue and to perform a 128 useful bytes, the pass's cycles and the
-   device's reduced bytes a nanosecond; the sums held (each unit's passes by its warp, the last launch's: the rows are cleared
-   before every launch).
+   THE SECOND REQUEST (`diag_pipe.cuh` and `diag_score.cuh`, every case isolated): THE TILE PAIR'S PIPELINE (`g7.pipe.*`, nine cases), warp 0
+   issuing, warp 1's first lane copying: a tile pair's STAGE (two 1-D bulk copies of its levels' 16 KiB coefficients behind one mbarrier, the
+   tile-mode copy of its values, 64 rows x 128 bytes swizzle 128B, behind another; N136 two of them), its GRAM GROUP once the coefficients are
+   in (16 `kind::i8` steps M128 N64 K32, 8 into each of two score tiles, A the read block's, EACH LEVEL'S 8 STEPS A COMMIT OF THEIR OWN on a
+   barrier each: two commits a tile pair, the stage released by the value group's commit, which the request's "the second releases the stage"
+   leaves ambiguous against its rule that a stage is reused after the last group that read it), its VALUE GROUP once the values are in (4 bf16
+   steps M128 N72 or N136 TS, B the values and a ones tile), the Gram groups a tile pair ahead; the read block's A in shared memory (`ss`, held as
+   the tensor-map copy lands it: a slice's K halves 2 KiB apart, a K-major no-swizzle descriptor of LBO 2,048 and SBO 128) or in tensor memory
+   (`ts`, a lane a token, its slice's 32 K bytes in 8 columns in order); the cases: `ts.resident.n72` and `ss.resident.n72` (no copy, one stage
+   written once: the controls), `ts.staged.n72.s2.own` (the kernel's form: 2 stages in flight, the copies from each CTA's own 512 KiB region of
+   coefficients, bytes 1, with 128 KiB of values rows beside it, of a table of every SM's regions warmed by the warm-up launch), `ts.staged.n72.s3.own`,
+   `ts.staged.n72.s2.shared` (every CTA the one region: L2 at its easiest), `ss.staged.n72.s2.own` (a level that did not fit),
+   `ts.staged.n136.s2.own` (128 channels), `narrow.ts.staged.s2.own` (three 16-digit levels, a step and a commit a level, a step into each of three
+   score tiles, the second K half zero, one 3 KiB copy of the three steps' digit halves, LBO 3,072) and `ts.staged.n72.s2.own.beside_fragment`
+   (the scale fragment, per level, 8 warps, 2 in flight, on the other sub-cores); cycles a tile pair, the issuer's own and the copy lane's, the
+   bytes copied and the operand bytes read a cycle; every score word (a level's digits of the read block, B 1), every accumulator and weight word and
+   every landed byte of the read block and the last stage held. THE READ BLOCK'S WAY IN (`g7.route.*`): `tcgen05.cp.cta_group::1.128x256b` from the
+   shared read block (the SS step's own layout), 16 slices, ALONE (warp 2's elected lane, one commit and wait a read block) and BESIDE the kernel's
+   TS pipeline, issued by the pipeline's own issuing lane between a value group and the next Gram (every tile pair, `.every1`, and once every 32,
+   `.every32`: the request does not say how often a read block starts), the tensor-memory columns zero before it, the cycles of its 16 issues summed
+   (what the tensor core's queue holds the lane for), the pipeline's own cycles a tile pair reported (`cycles_per_tile_pair`, the issuer's own beside
+   it) with `pipeline_without_the_route` naming the pipeline run without it; and the rank-4 tensor-map copy, 32 a term, 16 a level behind one
+   barrier, two levels in flight, alone and beside the SS pipeline `ss.staged.n72.s2.own`; cycles a read block and an instruction and bytes a
+   cycle; each route's CHECK a Gram stepped from what it wrote against a K-varying B, every word against the host's sums, so a tensor-memory
+   layout other than the one the TS step reads, or a copy that lands bytes elsewhere, differs. THE DRAIN'S BINDING
+   (`g7.drain.w<W>.c<C>.<part>.<where>`, `diag_pipe.cuh`'s drain roles): the M128 x 72 f32 accumulator (its own columns, a static `drain_value`
+   tile after the pipeline's) drained by W = 4, 8 and 12 warps (one lane quarter a warp, the extra warps sharing a quarter's units of C columns) at
+   C = 8, 16 and 32 columns a `tcgen05.ld.32x32b` (each unit's load issued before the reductions of the unit before it, the mass column one x8 load
+   and one `red.global.add.f32`) into the CTA's own contiguous rows by `red.global.add.v4.f32`: the WHOLE, the LOADS ALONE (the registers folded)
+   and the REDUCTIONS ALONE (from registers set once), alone and beside the kernel's TS staged N72 pipeline `ts.staged.n72.s2.own` (the loads-alone
+   and reductions-alone forms beside it are sweeps, run after the core cases); the same beside the pipeline and the scale fragment is listed
+   (`g7.drain.beside_ts_fragment`): the pipeline's 360 tensor-memory columns, the fragment's 96 and the accumulator's 72 are 528 of 512. THE
+   ORDER (`g7.drain.row_first.n72|n136.<part>.<where>`, 4 warps, C 32): ROW FIRST, every load of a thread's row (64 channels and the 8 mass columns:
+   72 fp32, or 128 channels: 136) issued, one wait (the accumulator released there), then its reductions, the cycles from the first load issued to
+   the wait's return summed (`cycles_first_load_to_wait_return`); the 136-column accumulator runs alone, the pipeline's tensor memory holding no
+   second 136 columns beside it; THE SMs DRAINING (`g7.drain.w4.c32.whole.alone.sm8`): one SM in eight draining and the others idle against every SM
+   (the whole, 4 warps, C 32, alone); cycles to perform a 128 useful bytes an SM, a drain warp's cycles a row, the pass's cycles and the device's
+   reduced bytes a nanosecond over the draining SMs; the sums held (each unit's passes by its warp, the last launch's: the rows are cleared before
+   every launch, an idle SM's range stays zero). THE SCORE LOOP (`g7.score.{pair,level}.a{1,2}.{bare,fragment,chain}`, `diag_score.cuh`): case 1's
+   `ts.resident.n72` pipeline with the scale warps' loads in the loop: eight scale warps, two a lane quarter, each its 32 lanes x 32 columns of a tile,
+   one `tcgen05.ld.32x32b.x32` when a level's commit arrives on its barrier, waited, then its first lane arrives on the tile's FREE barrier (8
+   arrivals), the issuer waiting a tile's FREE barrier before the first step of the next Gram into it (that step does not accumulate); COMMIT `pair`
+   (one commit after both levels' 16 steps, both tiles loaded after it) or `level` (a commit after each level's 8, a tile loaded as soon as its
+   level commits), the Grams 1 or 2 tile pairs ahead of the value groups (a ring of four weight barriers keeps a barrier's phases apart), AFTER the
+   loads `bare` (the words summed), `fragment` (the per-level score-to-weight arithmetic of both tiles' words to its four `tcgen05.st.32x32b.x4` of
+   the weights) or `chain` (and the value group waits those weights, a barrier the scale warps arrive on after the store); a level's digits all
+   hold a_L(l) and B is 1, so a tile word is 256 a_L(l) and a weight a_0 a_1 / 2^(l % 4 + 1), the weight set written with those words before the
+   span so a value group reads the same words before, during and after a store; cycles a tile pair, the issuer's cycles waiting on the FREE barriers,
+   the cycles from a level's last step issued to a scale warp's wait on its commit returning, from a load's issue to its wait's return and, `chain`,
+   from the weights' store to the value group's first step; every score word, the weight set, the accumulator and every scale thread's sum of its
+   loaded words held.
 8. AN OBSERVER UNDER LOAD (`diag_observer.cuh`): one CTA an SM of 16 warps, OBSERVER warps 0 to 3 (one a sub-core) and TRAFFIC
    warps 4 to 3 + T (T 4, 8, 12, all four sub-cores), the rest resident; the observers run a fixed count of trips and raise the
    CTA's flag, the traffic runs until it reads it (its own shared load a trip; no observer trip loads a status word), and each
@@ -306,21 +316,14 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    kernel's boundary. Optional: `.16x64b.xN` (N 16, 32, 64) and `.16x128b.xN` (16, 32), 2 in flight on 4 warps, a warp's sum held
    to its loads' regions (isolated: new shapes). THE FOLLOW-UP (`diag_fed.cuh`, every case isolated): THE PORT ALONE
    (`g9.fed.port.*`: the static M128 N256 chain, A and B resident, beside 32 or 64 KiB tile loads into shared memory it does not
-   read, two in flight, until it ends: its steps a cycle and the loads' bytes a cycle); THE STAGE SIZE (`g9.fed.stream.n256.k128.d2`,
-   `.k32.d4` and `.d8`: K-128 stages of two 128-byte boxes, K-32 of one 64-byte box at SWIZZLE_64B); THE SMALL-HIDDEN FORMS
-   (`g9.fed.resident.n256.d3`, `.d4`, `.k128.d2`; `g9.fed.resident512.*`: A at hidden 512, 128 KiB); A WEIGHT STAGE USED TWICE
-   (`g9.fed.two_a.*`: two resident A blocks into two accumulators, N256 and N128, N128 also beside 4 solver warps' three-instruction
-   sweep over the other 256 columns; `g9.fed.stream_a2.*`: each streamed K-64 A stage for two B column tiles); THE WEIGHTS PAST THE
-   L2 (`g9.fed.cluster.*`: a cluster of two CTAs, each B stage loaded once, a half by each CTA multicast to both, freed by both
-   CTAs' commits, depth 2 and 4, from the 512 MiB table (`.hbm`) and from the 16 MiB one (`.l2`); each CTA's step is
-   `tcgen05.mma.cta_group::1` M128 N256 K16 on its own shared memory, no `cta_group::2` step; `g9.fed.cluster_resident.*`: each
-   CTA's A resident (hidden 256, 64 KiB), B alone multicast, depth 2 and 3); THE MULTICAST LOAD ALONE (`g9.mcast.{32k,64k}.s2.*`: a
-   cluster of two CTAs reading the same 32 or 64 KiB tiles of the 2 MiB table, 2 stages, each CTA loading the whole tile (`each`) or
-   half the rows multicast to both (`multicast`): cycles a ready tile and bytes landed a cycle an SM, each way); and THE VALUES' STORE (`g9.store.token_staged.w4`: 128 tokens x 128 bytes
-   staged token-major into a 16 KiB block, one bulk store). THE CTA PAIR'S STEP (`diag_pair.cuh`, every case isolated): the
+   read, two in flight, until it ends: its steps a cycle and the loads' bytes a cycle); THE STAGE SIZE (`g9.fed.stream.n256.k128.d2.l2`,
+   `.k32.d4` and `.d8`: K-128 stages of two 128-byte boxes, K-32 of one 64-byte box at SWIZZLE_64B; the request's one stage-size case is the K-128
+   one, the K-32 pair kept as built); `g9.fed.resident.n256.k128.d2` (A resident at hidden 256, B in K-128 stages, kept as built); A WEIGHT STAGE USED
+   TWICE (`g9.fed.two_a.n256.d2`: two resident A blocks into two accumulators, N256; `g9.fed.stream_a2.n256.d2.l2`: each streamed K-64 A stage
+   for two B column tiles, depth 2; depth 3 is listed: 240 KiB, past a CTA's shared memory); and THE VALUES' STORE (`g9.store.token_staged.w4`:
+   128 tokens x 128 bytes staged token-major into a 16 KiB block, one bulk store). THE CTA PAIR'S STEP (`diag_pair.cuh`, every case isolated): the
    `tcgen05.mma.cta_group::2` M256 N256 K16 bf16 SS step, one thread of the even CTA issuing, each CTA its own 128 rows of A and ITS
-   HALF OF B's columns (B fetched once a pair, no multicast; the cases `g9.fed.cluster.*` above are `cta_group::1` M128 steps and stay
-   as what they are). THE LAYOUT (`g9.pair.layout.own_half`, `.full_b_in_cta0`): one step, A a lane's tag, B tagged (1 + n % 32),
+   HALF OF B's columns (B fetched once a pair, no multicast). THE LAYOUT (`g9.pair.layout.own_half`, `.full_b_in_cta0`): one step, A a lane's tag, B tagged (1 + n % 32),
    each CTA's shared memory holding only its half (the other half a sentinel) or a full B in CTA 0 alone, every cell of D held
    against the two readings (each CTA's own half from its own shared memory; the issuing CTA's alone) and the result stating which
    reading each CTA's D proves for each column half: the step's descriptors are CTA-relative offsets (the instruction names no CTA),
@@ -330,22 +333,22 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    `g9.pair.resident.d3.beside_sweep` beside 8 solver warps a CTA sweeping the other 256 columns (the three-instruction sweep at x32):
    pair steps a cycle an SM in the card's unit (a pair's step counted over its two SMs, against `tensor m256n256k16`), bytes a
    nanosecond through the L2 and from HBM. Each CTA's own full barrier takes its loads and the odd CTA's relay arrives on the even
-   CTA's peer barrier; the step's commit is multicast to both CTAs' empty barriers. MULTICAST WITHOUT THE PAIRED STEP
-   (`g9.clu.c{4x1,2x2}.d4.{hbm,l2}`, `diag_mcast.cuh`): a cluster of 4 CTAs on token blocks of one head (B multicast to all, A each
-   CTA's own) and a 2 x 2 cluster (B to the two CTAs of a head, A to the two of a token block), every CTA its own `cta_group::1` M128
-   N256 chain, depth 4 (the cluster of 2 is `g9.fed.cluster.n256.d4.*`). THE TS FED STEP (`g9.ts.{cg,ca,cp}.d{2,4}.*`,
-   `diag_regsupply.cuh`): A from tensor memory, supplied by 4 warps' `ld.global.cg` or `.ca` (each thread's 128 bytes a stage, a stage
-   ahead) and `tcgen05.st.32x32b.x8` into a ring (32 columns a stage) from a warmed 32 MiB table or the 512 MiB one, or (`cp`) loaded
-   by the tile-mode copy and moved by `tcgen05.cp.cta_group::1.128x256b`; B by tile-mode loads from the 16 MiB table at the same
-   depth. THE SS FED STEP BY `cp.async.cg` (`g9.cpa.w{4,8}.d{2,3,4}`, `g9.cpa.resident.d{2,3}`): A and B streamed by 16-byte per-thread
-   copies into the 128B-swizzled layout, each thread committing its stage's copies as a `cp.async` group, waiting the group `depth - 1`
-   old, fencing the async proxy and arriving on the stage's one barrier (a count of every supply thread); A resident, only B by
-   `cp.async.cg`. A 16-WIDE ROW (`g9.rows16.{ffma,ex2}.{alone,beside_chain}`, `diag_rows16.cuh`): 8 warps over a 128 x 256 f32 tile as
+   CTA's peer barrier; the step's commit is multicast to both CTAs' empty barriers. THE TS FED STEP (`g9.ts.cp.d{2,4}.a32m`, `diag_regsupply.cuh`, kept
+   as built: the request's first wave asks no TS step): A from tensor memory, loaded by the tile-mode copy into shared memory and moved by
+   `tcgen05.cp.cta_group::1.128x256b` (one a K16 step, by the issuer) into a ring (32 columns a stage), from a warmed 32 MiB table; B by tile-mode
+   loads from the 16 MiB table at the same depth. THE SS FED STEP BY `cp.async.cg` (`g9.cpa.w4.d{2,3,4}`, `g9.cpa.resident.d{2,3}`): A and B
+   streamed by 16-byte per-thread copies into the 128B-swizzled layout by 4 supply warps, each thread committing its stage's copies as a `cp.async`
+   group, waiting the group `depth - 1` old, fencing the async proxy and arriving on the stage's one barrier (a count of every supply thread); A
+   resident, only B by `cp.async.cg`. A 16-WIDE ROW (`g9.rows16.{ffma,ex2}.{alone,beside_chain}`, `diag_rows16.cuh`): 8 warps over a 128 x 256 f32 tile as
    sixteen 16-column rows a lane, a row one `tcgen05.ld.32x32b.x16` (the next row's load in flight), the max (a fused FMNMX3 chain), one
    `rsqrt.approx` and one `rcp.approx` of an exact 4, 16 FFMA (or 16 `ex2.approx`, the softmax row), the bytes packed and one 16-byte
    `st.global`; rows a cycle an SM and cycles a tile, alone and beside the M128 N256 chain; the packed bytes held (the EX2 form within
-   one). Every accumulator word of the last tile, every sweep checksum and every
-   stored word held.
+   one). THE HAND-OFF TO REGISTERS (`g9.handoff.w{96,128,160}`, `diag_regload.cuh`): a finished 128 x 512 f32 group of tensor memory loaded whole into
+   8 solver warps' registers (two a lane quarter), a thread W words of its token's rows by W / 16 independent `tcgen05.ld.32x32b.x16` issued back to
+   back, one wait, every word then used once (an FMNMX3 tree a row of 16 and one 16-byte store); the cycles from the first load issued to the last
+   word landed, the cycles a hand-off and the loaded bytes a cycle, and the listing's registers and local bytes a thread (`spills`: a nonzero local
+   size), every stored byte and every thread's checksum of its rows' maxes held; none of W = 96, 128 and 160 spills in the listing (`//probes:sm100a_check` holds no local memory in any); W = 200 is listed (12.5 loads of x16: the request names no tail).
+   Every accumulator word of the last tile, every sweep checksum and every stored word held.
 
 10. THE CLUSTER EXCHANGE (`diag_cluster*.cuh`, the primitives `cluster.cuh`'s: `mapa`, `getctarank`, `st.shared::cluster`, `st.async`,
    `cp.async.bulk.shared::cluster.shared::cta`, the remote `mbarrier.arrive` and the cluster fences; the carry's request for the cluster
@@ -424,9 +427,12 @@ the assembler's choice, held by no check here). Of the producer's: the batches p
 `g9.ld.32x32b.x128`, `g9.ld.16x128b.x64`), the three-instruction sweep at x64 (`g9.sweep.three.n64`: the assembler spills), the
 single 512-byte box at 128B and two 128 KiB stages (`g9.tile.64k.sw128`, `g9.tile.128k.sw128`, `g9.tile.128k.s2`), the optional
 whole fragment (`g9.fragment.whole`: wanted only if the rest leave the per-logit price uncertain), the stream with a stage of A used
-twice at depth 3 (`g9.fed.stream_a2.n256.d3.l2`: 240 KiB, past a CTA's shared memory) and one tile a stage (`g9.fed.one_load`: a
-stage's A and B are two tensors, a token block's from HBM and a head's in the L2; one box over both needs them interleaved in one
-table, which moves one of them). The producer's item J (the whole kernel's traffic at once: the best fed form of A, C, G and H beside 8 solver warps and the direct stores at 3,000 and 5,000 bytes a nanosecond) is not built: it runs "whichever of those reaches the highest rate", which only the run names (the beside-sweep forms of the pair, `g9.pair.*.beside_sweep`, and of the two-block stream, `g9.fed.two_a.n128.d2.beside_sweep`, are the traffic cases that exist). The counters the requests ask (group 8's tag requests, wavefronts, sectors and samples; group 9's
+twice at depth 3 (`g9.fed.stream_a2.n256.d3.l2`: 240 KiB, past a CTA's shared memory) and the hand-off at W = 200 (`g9.handoff.w200`: 12.5 loads of
+x16, a tail the request does not name). THE PRODUCER'S SECOND WAVE waits on the first wave's results and is not built: its item 8, the whole kernel's
+traffic at once (`g9.second_wave.traffic`: the best fed form of the first wave beside 8 solver warps and the direct stores at 3,000 and 5,000 bytes a
+nanosecond, and the same load once unlocked reporting the card's own SM clock), and its item 9, one A slab for a whole depth-4 head
+(`g9.second_wave.a_slab`: built only if the hand-off holds without a spill); the beside-sweep forms of the pair, `g9.pair.*.beside_sweep`, are the
+traffic cases that exist. The intra's drain beside the pipeline and the scale fragment (`g7.drain.beside_ts_fragment`) does not fit tensor memory. The counters the requests ask (group 8's tag requests, wavefronts, sectors and samples; group 9's
 DRAM bytes during the stores) are the profiled pass's ([below](#the-profiled-pass)). The request's card rows (its items 1, 2 and 4) are the card's
 `issue.kind` and `issue.placed` measures ([the probes](../floor/floor.md#the-probes)), not cases; `HADD2` and `HMUL2` alone are no
 measure: the assembler compiles every second `add.f16x2` and `mul.f16x2` to HFMA2 in every form tried.
@@ -529,13 +535,13 @@ THE B200's INTRA, OBSERVER AND PRODUCER SESSION is groups 7 and 8 (`:b200_intra_
 [7, 8]`) and group 9 (`:b200_producer_check` and `:b200_producer_diagnostics`, `groups = [9]`), on the same box (affinity `b200`,
 `card_b200`) at the same lock (1500 MHz), after the card's 8 locks (the first command above, which records the card's rows: the
 u8 `tensor` rows swept to 1,024 steps a group, the bf16 rows to 64 (128 where still rising; M64 and M128 at N72 with B
-MN-major among them, the carry's steps, and a CTA pair's m256n64 step, bf16 and u8, A shared or in tensor memory, swept to 256 steps a group), the integer-to-float and the solve's
+MN-major among them and the carry's steps), the integer-to-float and the solve's
 float, packed-half, special-function and ballot `issue.kind` and `issue.placed` measures, the mixed half-and-float kinds to their
 chains' limit and the slow class together), each pass and run its own sample and store, depending on no lock and no other
 diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its
 store, [the profiled pass](#the-profiled-pass)), a third command, so the profiler perturbs no timed run and a profiler that fails
-costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1300 + 2400 (the intra's pass and run) and 800 +
-1600 (the producer's) = 6,100 s, then the profiled pass's 1,800 s: 15,700 s, 4.36 h, about $14.4 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 476 cases of their own processes, which makes the session's worst case 23,800 s, 6.61 h, about $21.8 at $3.3/h):
+costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1000 + 1850 (the intra's pass and run) and 550 +
+1100 (the producer's) = 4,500 s, then the profiled pass's 1,800 s: 14,100 s, 3.92 h, about $12.9 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 476 cases of their own processes, which makes the session's worst case 22,200 s, 6.17 h, about $20.4 at $3.3/h):
 
     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \

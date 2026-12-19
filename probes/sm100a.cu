@@ -12,12 +12,12 @@
 #include "common/diag_intra.cuh"
 #include "common/diag_observer.cuh"
 #include "common/diag_pipe.cuh"
+#include "common/diag_score.cuh"
 #include "common/diag_fed.cuh"
 #include "common/diag_pair.cuh"
-#include "common/diag_cta_pair.cuh"
 #include "common/diag_cluster_list.cuh"
-#include "common/diag_mcast.cuh"
 #include "common/diag_regsupply.cuh"
+#include "common/diag_regload.cuh"
 #include "common/diag_rows16.cuh"
 #include "common/diag_producer.cuh"
 #include "common/diag_tensor.cuh"
@@ -29,7 +29,6 @@
 #include "common/program.cuh"
 #include "common/tcgen05_i8.cuh"
 #include "common/tcgen05_mn.cuh"
-#include "common/tcgen05_pair.cuh"
 
 namespace {
 
@@ -83,11 +82,7 @@ constexpr Answer kSm100a[] = {
      tcgen05_mn_rate(64, 72, false, 1), tcgen05_mn_rate(64, 72, true, 2), tcgen05_mn_rate(64, 72, false, 2),
      // M128 N72, PTX-legal and CUTLASS-refused: isolated, each its own measure, the fact's last
      tcgen05_mn_rate(128, 72, true, 1), tcgen05_mn_rate(128, 72, false, 1), tcgen05_mn_rate(128, 72, true, 2),
-     tcgen05_mn_rate(128, 72, false, 2),
-     // a CTA pair's N64 step, where the fetch and not the tensor core binds: bf16 and u8, A shared or in tensor memory, one chain and two
-     tcgen05_pair_n64_rate(false, false, 1), tcgen05_pair_n64_rate(false, true, 1), tcgen05_pair_n64_rate(false, false, 2),
-     tcgen05_pair_n64_rate(false, true, 2), tcgen05_pair_n64_rate(true, false, 1), tcgen05_pair_n64_rate(true, true, 1),
-     tcgen05_pair_n64_rate(true, false, 2), tcgen05_pair_n64_rate(true, true, 2)},
+     tcgen05_mn_rate(128, 72, false, 2)},
     {"issue", issue_rate(Issue::mix), issue_rate(Issue::float_pipe)},
     // the rates' costs
     {"shared.port", shared_port(Port::ld_global_cg), shared_port(Port::cp_async_cg), shared_port(Port::cp_async_ca)},
@@ -542,103 +537,100 @@ std::vector<DiagCase> sm100a_cases() {
                         "byte of the last two levels held",
                         0.4));
   isolate(true);
-  // ---- the intra's second request: the tile pair's pipeline (SS against TS, staged and resident, N72 and N136, NARROW, beside
-  // the scale fragment) and the read block's routes (tcgen05.cp, global -> registers -> tcgen05.st, the rank-4 tensor map)
-  const auto pipe_params = [&](bool wide, bool ts, int nb, int stages, int side, bool alone, int source = 0, int dcode = 0) {
+  // ---- the intra's second request: case 1, the tile pair's pipeline in nine named cases (each level's 8 steps a commit of their own), case
+  // 2's routes into the read block (tcgen05.cp and the rank-4 tensor map), case 6, what binds the drain, and case 7, the score loop
+  const auto pipe_params = [&](bool wide, bool ts, int nb, int stages, int side, bool alone, int source = 0, long long code = 0) {
     static const char* const kSources[] = {"hashed (16 MiB table)", "own (a 512 KiB region of a warmed table a CTA)", "shared (one region, every CTA)"};
     static const char* const kParts[] = {"whole", "loads", "reductions"};
     std::string out = std::string("\"form\": \"") + (wide ? "wide" : "narrow") + "\", \"a\": \"" + (ts ? "tmem" : "smem") + "\", \"n\": " +
            num(nb) + ", \"staging\": \"" + (stages ? "staged" : "resident") + "\", \"in_flight\": " + (stages ? num(stages) : "null") +
            ", \"side\": \"" + kPipeSideNames[side] + "\", \"route_alone\": " + (alone ? "true" : "false");
     if (source) out += std::string(", \"source\": \"") + kSources[source] + "\"";
-    if (dcode)
-      out += ", \"drain_warps\": " + num(dcode >> 16) + ", \"load_columns\": " + num((dcode >> 4) & 0xFFF) + ", \"part\": \"" + kParts[dcode & 15] + "\"";
+    if (side == kRouteCp && !alone) out += ", \"cp_every\": " + num(static_cast<int>((code >> 32) & 0xFFFF));
+    if (side >= kPipeDrain)
+      out += ", \"drain_warps\": " + num(static_cast<int>((code >> 16) & 0xFF)) + ", \"load_columns\": " + num(static_cast<int>((code >> 4) & 0xFFF)) +
+             ", \"part\": \"" + kParts[code & 15] + "\", \"order\": \"" + (((code >> 24) & 1) ? "row_first" : "interleaved") +
+             "\", \"channels\": " + (((code >> 25) & 1) ? "128" : "64") + ", \"draining_sms\": \"" + (((code >> 26) & 1) ? "one in eight" : "every") + "\"";
     return out;
   };
   const auto pipe_add = [&](const std::string& id, bool wide, bool ts, int nb, int stages, int side, bool alone, const std::string& words,
-                            int source = 0, int dcode = 0, Tier tier = Tier::core) {
-    v.push_back(diag_case(id, 7, tier, intra_pipe_case, {wide, ts, nb, stages, side, alone, source, dcode},
-                          pipe_params(wide, ts, nb, stages, side, alone, source, dcode), words, 0.6));
+                            int source = 0, long long code = 0, Tier tier = Tier::core) {
+    v.push_back(diag_case(id, 7, tier, intra_pipe_case, {wide, ts, nb, stages, side, alone, source, code},
+                          pipe_params(wide, ts, nb, stages, side, alone, source, code), words, 0.6));
     isolate(true);
   };
-  for (int ts : {0, 1})
-    for (int nb : {72, 136})
-      for (int stages : {0, 2, 3}) {
-        const std::string a = ts ? "ts" : "ss";
-        pipe_add("g7.pipe." + a + (stages ? ".staged.s" + num(stages) : std::string(".resident")) + ".n" + num(nb), true, ts, nb, stages,
-                 kPipeNone, false,
-                 "the tile pair's pipeline, the read block's A " + std::string(ts ? "in tensor memory" : "in shared memory") + ", N" +
-                     num(nb) + (stages ? ", its staging copies running, " + num(stages) + " stages in flight" : ", no copy (one stage written once)"));
-      }
-  for (int ts : {0, 1})
-    pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s2.narrow", false, ts, 72, 2, kPipeNone, false,
-             "NARROW: three 16-digit levels, 3 i8 steps a tile pair, a 3 KiB coefficient copy, 2 in flight");
-  for (int ts : {0, 1})
-    for (int stages : {2, 3})
-      pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s" + num(stages) + ".n72.beside_fragment", true, ts, 72, stages,
-               kPipeFrag, false, "the staged N72 pipeline beside the scale fragment (per level, 8 warps, 2 in flight)");
+  const std::string kLevels = "each level's 8 steps a commit of their own";
+  pipe_add("g7.pipe.ts.resident.n72", true, true, 72, 0, kPipeNone, false,
+           "the tile pair's pipeline, the read block's A in tensor memory, N72, no copy (one stage written once: the control), " + kLevels);
+  pipe_add("g7.pipe.ss.resident.n72", true, false, 72, 0, kPipeNone, false,
+           "the tile pair's pipeline, the read block's A in shared memory, N72, no copy (the control, the read side from shared memory), " + kLevels);
+  pipe_add("g7.pipe.ts.staged.n72.s2.own", true, true, 72, 2, kPipeNone, false,
+           "THE KERNEL'S FORM: the tile pair's pipeline, A in tensor memory, N72, its staging copies running, 2 stages in flight, the copies from each "
+           "CTA's own 512 KiB region of a warmed table, " + kLevels, 1);
+  pipe_add("g7.pipe.ts.staged.n72.s3.own", true, true, 72, 3, kPipeNone, false,
+           "the kernel's form with 3 stages in flight, the copies from each CTA's own region, " + kLevels, 1);
+  pipe_add("g7.pipe.ts.staged.n72.s2.shared", true, true, 72, 2, kPipeNone, false,
+           "the kernel's form with every CTA the same region (L2 at its easiest), " + kLevels, 2);
+  pipe_add("g7.pipe.ss.staged.n72.s2.own", true, false, 72, 2, kPipeNone, false,
+           "a level that did not fit: the read block's A in shared memory, N72, 2 stages in flight, the copies from each CTA's own region, " + kLevels, 1);
+  pipe_add("g7.pipe.ts.staged.n136.s2.own", true, true, 136, 2, kPipeNone, false,
+           "128 channels: the value group 4 steps M128 N136 (the values copy two 64-channel slices), A in tensor memory, 2 stages in flight, the "
+           "copies from each CTA's own region, " + kLevels, 1);
+  pipe_add("g7.pipe.narrow.ts.staged.s2.own", false, true, 72, 2, kPipeNone, false,
+           "NARROW: three 16-digit levels, 3 i8 steps (a step and a commit a level, the second K half zeros), the stage's coefficients one copy of 3 KiB, "
+           "A in tensor memory, 2 stages in flight, the copies from each CTA's own region", 1);
+  pipe_add("g7.pipe.ts.staged.n72.s2.own.beside_fragment", true, true, 72, 2, kPipeFrag, false,
+           "the kernel's form beside the scale fragment (per level, 8 warps, 2 in flight: `g7.fragment.per_level.w8.f2`), the scale work on the other "
+           "sub-cores", 1);
+  // case 2: the read block's way in: tcgen05.cp (alone: warp 2's lane, one commit and wait a read block; beside the kernel's pipeline: its own
+  // issuing lane between a value group and the next Gram, every tile pair and once every 32) and the tensor map (alone, beside the SS pipeline)
   pipe_add("g7.route.tcgen05_cp.alone", true, true, 72, 2, kRouteCp, true,
            "the read block shared -> tensor memory by tcgen05.cp.cta_group::1.128x256b, 16 slices a read block, alone");
-  pipe_add("g7.route.tcgen05_cp.beside_ts", true, true, 72, 2, kRouteCp, false,
-           "the tcgen05.cp route beside the TS staged N72 pipeline (2 in flight)");
-  pipe_add("g7.route.ld_st.alone", true, true, 72, 2, kRouteSt, true,
-           "the read block global -> registers -> tensor memory (two ld.global.cg a thread a slice, one tcgen05.st.32x32b.x8), alone");
-  pipe_add("g7.route.ld_st.beside_ts", true, true, 72, 2, kRouteSt, false, "the ld + st route beside the TS staged N72 pipeline");
+  for (int every : {1, 32})
+    pipe_add("g7.route.tcgen05_cp.beside_ts.every" + num(every), true, true, 72, 2, kRouteCp, false,
+             "the tcgen05.cp route beside the kernel's pipeline (ts.staged.n72.s2.own): its own issuing lane puts the read block's 16 slices into the TS "
+             "columns between a value group and the next Gram, once every " + num(every) + " tile pair" + (every == 1 ? "" : "s") +
+                 "; the cycles its issues are held by the tensor core's queue",
+             1, pipe_code(0, 0, 0, false, false, false, every));
   pipe_add("g7.route.tensor_map.alone", true, false, 72, 2, kRouteMap, true,
            "the read block's rank-4 tensor-map copy, 32 a term, 16 a level behind one barrier, two levels in flight, alone");
   pipe_add("g7.route.tensor_map.beside_ss", true, false, 72, 2, kRouteMap, false,
-           "the tensor-map route beside the SS staged N72 pipeline (2 in flight)");
-  // the first request's source axis: each CTA its own 512 KiB region of a warmed table, or every CTA the same region
-  for (int ts : {0, 1})
-    for (int nb : {72, 136})
-      for (int stages : {2, 3})
-        for (int source : {1, 2})
-          pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s" + num(stages) + ".n" + num(nb) + (source == 1 ? ".own" : ".shared"), true, ts,
-                   nb, stages, kPipeNone, false,
-                   std::string("the staged tile pair's pipeline, the read block's A ") + (ts ? "in tensor memory" : "in shared memory") + ", N" + num(nb) + ", " +
-                       num(stages) + " stages in flight, the copies from " +
-                       (source == 1 ? "each CTA's own 512 KiB region of a warmed table (L2 supply as the kernel's)" : "one region every CTA reads (L2 at its easiest, the control)"),
-                   source);
-  for (int ts : {0, 1})
-    pipe_add(std::string("g7.pipe.") + (ts ? "ts" : "ss") + ".staged.s2.narrow.own", false, ts, 72, 2, kPipeNone, false,
-             "NARROW staged, 2 in flight, the copies from each CTA's own region of a warmed table", 1);
-  // the amendment: route b at each cache hint (the `.cg` cases above), alone and beside the TS pipeline
-  for (int hint : {kRouteStCa, kRouteStNone}) {
-    const std::string name = hint == kRouteStCa ? "ld_st_ca" : "ld_st_nohint", how = hint == kRouteStCa ? "ld.global.ca" : "ld.global (no cache hint)";
-    pipe_add("g7.route." + name + ".alone", true, true, 72, 2, hint, true,
-             "the read block global -> registers -> tensor memory with " + how + " (two a thread a slice, one tcgen05.st.32x32b.x8), alone");
-    pipe_add("g7.route." + name + ".beside_ts", true, true, 72, 2, hint, false,
-             "the ld + st route with " + how + " beside the TS staged N72 pipeline (2 in flight); its cycles a tile pair against the pipeline alone");
-  }
-  // case 6: what binds the drain: 4, 8 and 12 warps, 8, 16 and 32 columns a load, the parts apart, alone and beside the SS pipeline (and the fragment)
-  for (int beside : {0, 1, 2})
+           "the tensor-map route beside the SS staged N72 pipeline (ss.staged.n72.s2.own, 2 in flight)", 1);
+  // case 6: what binds the drain: 4, 8 and 12 warps, 8, 16 and 32 columns a load, the parts apart, alone and beside the kernel's TS pipeline;
+  // the order (4 warps, C 32: interleaved or row first, at 72 and 136) and the SMs draining (every SM or one in eight, alone)
+  static const char* const kPartText[] = {"the whole drain (load, then red.global.add.v4.f32)", "the loads alone (the registers folded, no reduction)",
+                                          "the reductions alone (from registers set once, no load)"};
+  static const char* const kPartId[] = {"whole", "loads", "reductions"};
+  for (int beside : {0, 1})
     for (int parts : {0, 1, 2})
       for (int dw : {4, 8, 12})
         for (int dc : {8, 16, 32}) {
-          static const char* const kPartText[] = {"the whole drain (load, then red.global.add.v4.f32)", "the loads alone (the registers folded, no reduction)",
-                                                  "the reductions alone (from registers set once, no load)"};
-          static const char* const kBesideId[] = {"alone", "beside_ss", "beside_ss_fragment"};
-          const std::string id = std::string("g7.drain.w") + num(dw) + ".c" + num(dc) + "." + (parts == 0 ? "whole" : parts == 1 ? "loads" : "reductions") + "." + kBesideId[beside];
-          pipe_add(id, true, false, 72, 2, beside == 2 ? kPipeDrainFrag : kPipeDrain, beside == 0,
+          const std::string id = std::string("g7.drain.w") + num(dw) + ".c" + num(dc) + "." + kPartId[parts] + (beside ? ".beside_ts" : ".alone");
+          pipe_add(id, true, true, 72, 2, kPipeDrain, beside == 0,
                    std::string("the M128 x 72 accumulator drained by ") + num(dw) + " warps, " + num(dc) + " columns a tcgen05.ld.32x32b load: " + kPartText[parts] +
-                       (beside == 0 ? ", alone" : beside == 1 ? ", beside the SS staged N72 pipeline (2 in flight)"
-                                                              : ", beside the SS staged N72 pipeline and the scale fragment (per level, 8 warps)"),
-                   0, (dw << 16) | (dc << 4) | parts, beside == 0 || parts == 0 ? Tier::core : Tier::sweep);
+                       (beside == 0 ? ", alone" : ", beside the kernel's pipeline (ts.staged.n72.s2.own, 2 in flight)"),
+                   beside ? 1 : 0, pipe_code(dw, dc, parts, false, false, false), beside == 0 || parts == 0 ? Tier::core : Tier::sweep);
         }
-  // case 5: the tile pair's pipeline as a CTA pair (cta_group::2: each CTA its own read block, half the write tile and half the value columns)
-  for (int ts : {0, 1})
-    for (int staged : {1, 0}) {
-      v.push_back(diag_case(std::string("g7.cpair.") + (ts ? "ts" : "ss") + (staged ? ".staged.s2" : ".resident"), 7, Tier::core, intra_cpair_case, {ts, staged},
-                            std::string("\"form\": \"cta_pair\", \"a\": \"") + (ts ? "tmem" : "smem") + "\", \"gram\": \"16 x kind::i8 M256 N64 K32\", \"value\": "
-                                "\"4 x kind::f16 M256 N80 K16\", \"staging\": \"" + (staged ? "staged" : "resident") + "\", \"in_flight\": " + (staged ? "2" : "null") +
-                                ", \"source\": \"own (a 512 KiB region of a warmed table a pair)\"",
-                            std::string("the tile pair's pipeline as a CTA pair (cta_group::2, a cluster of 2, the even CTA's warp 0 issuing): each CTA its own read block as A (") +
-                                (ts ? "in its tensor memory" : "in its shared memory") + "), half the write tile's coefficients (two 8 KiB bulk copies) and half the value "
-                                "columns (32 channel rows and 8 ones rows, N80 the pair's); " + (staged ? "its staging copies running, 2 stages in flight" : "no copy: the control") +
-                                "; the issuer's waits on the odd CTA's stage barriers apart",
-                            0.8));
-      isolate(true);
+  for (int wide_rows : {0, 1})
+    for (int beside : {0, 1}) {
+      if (wide_rows && beside) continue;
+      for (int parts : {0, 1, 2}) {
+        const std::string id = std::string("g7.drain.row_first.n") + (wide_rows ? "136" : "72") + "." + kPartId[parts] + (beside ? ".beside_ts" : ".alone");
+        pipe_add(id, true, true, 72, 2, kPipeDrainRow, beside == 0,
+                 std::string("ROW FIRST: 4 warps, every load of a thread's row (") + (wide_rows ? "128 channels and the masses: 136" : "64 channels and the masses: 72") +
+                     " fp32, x32 loads and an x8), one wait (the accumulator released there), then its reductions: " + kPartText[parts] +
+                     (beside == 0 ? ", alone" : ", beside the kernel's pipeline (ts.staged.n72.s2.own, 2 in flight)"),
+                 beside ? 1 : 0, pipe_code(4, 32, parts, true, wide_rows, false), parts == 0 ? Tier::core : Tier::sweep);
+      }
     }
+  pipe_add("g7.drain.w4.c32.whole.alone.sm8", true, true, 72, 2, kPipeDrain, true,
+           "the whole drain, 4 warps, 32 columns a load, one SM in eight draining and the others idle: whether a lone SM's reductions run faster than "
+           "every SM's all at once",
+           0, pipe_code(4, 32, 0, false, false, true));
+  omitted("g7.drain.beside_ts_fragment", 7, "\"side\": \"drain_fragment\"",
+          "the drain beside the kernel's pipeline and the scale fragment needs tensor memory for the pipeline's 360 columns (two score tiles, a weight "
+          "set, the accumulator and the read block), the fragment's 96 and the drained accumulator's 72: 528 of the 512 columns");
+  score_add_cases(v);
   for (int fill : {1, 0}) {
     v.push_back(diag_case(std::string("g7.bf16_gram.") + (fill ? "all255" : "mixed"), 7, Tier::optional, bf16_gram_case, {fill},
                           std::string("\"kind\": \"f16\", \"dtype\": \"bf16.f32\", \"m\": 128, \"n\": 64, \"k\": 16, \"steps\": 16, \"values\": \"") +
@@ -846,8 +838,8 @@ std::vector<DiagCase> sm100a_cases() {
                             0.5));
       isolate(mode == kStStaged);
     }
-  // ---- the producer's follow-up: what binds the fed step (the port alone, the stage size), its small-hidden resident forms, a
-  // weight stage used twice, the weights multicast to a CTA pair from HBM, the values' store staged token-major
+  // ---- the producer's follow-up: what binds the fed step (the port alone, the stage size), a weight stage used twice, the values'
+  // store staged token-major
   const auto fed2_add = [&](const std::string& id, int form, int n, int depth, int kb, int h, int big, const std::string& words) {
     v.push_back(diag_case(id, 9, Tier::core, pd_fed2_case, {form, n, depth, kb, h, big},
                           std::string("\"form\": \"") + kFedFormNames[form] + "\", \"m\": 128, \"n\": " + num(n) + ", \"k\": 16, \"depth\": " +
@@ -865,51 +857,13 @@ std::vector<DiagCase> sm100a_cases() {
   for (int depth : {4, 8})
     fed2_add("g9.fed.stream.n256.k32.d" + num(depth) + ".l2", kFedStream, 256, depth, 32, 0, 0,
              "the streamed step in K-32 stages (8 KiB of A, 16 KiB of B, swizzle 64B), depth " + num(depth));
-  for (int depth : {3, 4})
-    fed2_add("g9.fed.resident.n256.d" + num(depth), kFedResident, 256, depth, 64, 256, 0,
-             "A resident (hidden 256), B in K-64 stages, depth " + num(depth));
   fed2_add("g9.fed.resident.n256.k128.d2", kFedResident, 256, 2, 128, 256, 0, "A resident (hidden 256), B in K-128 stages, depth 2");
-  for (int depth : {2, 3})
-    fed2_add("g9.fed.resident512.n256.d" + num(depth), kFedResident, 256, depth, 64, 512, 0,
-             "A resident at hidden 512 (128 KiB), B in K-64 stages, depth " + num(depth));
   fed2_add("g9.fed.two_a.n256.d2", kFedTwoA, 256, 2, 64, 0, 0,
            "two resident A blocks, each K-64 B stage's four steps issued for both into two accumulators (512 columns)");
-  fed2_add("g9.fed.two_a.n128.d2", kFedTwoA, 128, 2, 64, 0, 0, "the same at N128 (two accumulators in 256 columns), alone");
-  fed2_add("g9.fed.two_a.n128.d2.beside_sweep", kFedTwoABeside, 128, 2, 64, 0, 0,
-           "the N128 two-block form beside 4 solver warps sweeping the other 256 columns (three instructions a logit, x32)");
   fed2_add("g9.fed.stream_a2.n256.d2.l2", kFedStreamA2, 256, 2, 64, 0, 0,
            "both streamed (hidden 4,096), each K-64 A stage used for two B stages (two column tiles, two accumulators), depth 2");
   omitted("g9.fed.stream_a2.n256.d3.l2", 9, "\"form\": \"stream_a2\", \"n\": 256, \"depth\": 3",
           "three stages of 16 KiB of A and two 32 KiB B stages each are 240 KiB, past the 227 KiB a CTA's shared memory holds");
-  omitted("g9.fed.one_load", 9, "\"form\": \"one tile a stage\", \"n\": 256, \"stage_k\": 64",
-          "one tensor-map load is one tensor: a stage's A rows (a token block's, a CTA's own, from HBM) and its B rows (a head's, "
-          "every CTA's, in the L2) are two; a box over both (a rank-3 box of three 128-row blocks the encoder takes) needs them "
-          "interleaved in one table, each A block beside its own copy of every B stage, which moves B out of the L2 or A into it: "
-          "no longer the stream.l2 case it would be compared with");
-  for (int depth : {2, 4})
-    fed2_add("g9.fed.cluster.n256.d" + num(depth) + ".hbm", kFedCluster, 256, depth, 64, 0, 1,
-             "a cluster of two CTAs on two token blocks of one head, each B stage (from the 512 MiB table) loaded once and "
-             "multicast to both, A a CTA's own, depth " + num(depth));
-  for (int depth : {2, 4})
-    fed2_add("g9.fed.cluster.n256.d" + num(depth) + ".l2", kFedCluster, 256, depth, 64, 0, 0,
-             "the same pair with B from the 16 MiB table (L2-resident): each B stage loaded once and multicast to both, A a CTA's own, "
-             "depth " + num(depth) + "; each CTA's step is tcgen05.mma.cta_group::1 M128 N256 K16 on its own shared memory's A and B (not "
-             "a cta_group::2 M256 step, whose operand placement this case does not exercise)");
-  for (int depth : {2, 3})
-    fed2_add("g9.fed.cluster_resident.n256.d" + num(depth), kFedResidentCluster, 256, depth, 64, 256, 0,
-             "the small-hidden pair: each CTA's A resident (hidden 256, 64 KiB), B from the 2 MiB table in K-64 stages loaded once a pair "
-             "and multicast to both, depth " + num(depth));
-  for (int bytes : {32768, 65536})
-    for (int mc : {0, 1}) {
-      v.push_back(diag_case("g9.mcast." + num(bytes / 1024) + "k.s2." + (mc ? "multicast" : "each"), 9, Tier::core, pd_mc_case, {bytes, mc},
-                            "\"bytes\": " + num(bytes) + ", \"stages\": 2, \"cluster\": 2, \"multicast\": " + (mc ? "true" : "false") +
-                                ", \"table\": \"2 MiB, every CTA\", \"source\": \"l2\"",
-                            "tile-mode loads of a " + num(bytes / 1024) + " KiB tile (no swizzle), 2 stages, in a cluster of two CTAs reading the same tiles: " +
-                                (mc ? "each CTA loads half the rows multicast to both (`.multicast::cluster`), one tile landed in both"
-                                    : "each CTA loads the whole tile itself, no multicast"),
-                            0.3));
-      isolate(true);
-    }
   // ---- the producer's CTA-pair step: tcgen05.mma.cta_group::2 M256 N256 K16 SS, each CTA its own 128 rows of A and its half of B's columns
   for (int mode : {0, 1}) {
     v.push_back(diag_case(std::string("g9.pair.layout.") + (mode ? "full_b_in_cta0" : "own_half"), 9, Tier::core, pd_pair_layout_case, {mode},
@@ -952,48 +906,25 @@ std::vector<DiagCase> sm100a_cases() {
                         "\"form\": \"pair_resident_beside_sweep\", \"depth\": 3, \"solver_warps\": 8, \"hidden\": 256",
                         "the A-resident pair (depth 3) beside 8 solver warps a CTA sweeping the other 256 columns (three instructions a logit, x32)", 0.8));
   isolate(true);
-  // ---- the producer's multicast without the paired step (clusters of 4 and 2 x 2), the hidden states through registers into tensor
-  // memory and the supply by per-thread copies
-  for (const auto& shape : {std::pair<int, int>{4, 1}, std::pair<int, int>{2, 2}})
-    for (int big : {1, 0}) {
-      const std::string cl = num(shape.first) + "x" + num(shape.second);
-      v.push_back(diag_case("g9.clu.c" + cl + ".d4" + (big ? ".hbm" : ".l2"), 9, Tier::core, pd_clu_case, {shape.first, shape.second, big},
-                            "\"form\": \"cluster\", \"token_blocks\": " + num(shape.first) + ", \"heads\": " + num(shape.second) +
-                                ", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": 4, \"b_source\": \"" + (big ? "hbm" : "l2") + "\"",
-                            shape.second == 1
-                                ? "a cluster of " + num(shape.first) + " CTAs on token blocks of one head, B multicast to all (each CTA loads a " +
-                                      num(shape.first) + "th of every stage), A each CTA's own, every CTA its own cta_group::1 M128 N256 K16 SS chain, depth 4"
-                                : "a 2 x 2 cluster (two token blocks x two heads): B multicast to the two CTAs of a head, A to the two CTAs of a token block, "
-                                  "every CTA its own cta_group::1 M128 N256 K16 SS chain, depth 4",
-                            0.8));
-      isolate(true);
-    }
-  for (int cp : {0, 1})
-    for (int depth : {2, 4})
-      for (int hint : {0, 1})
-        for (int abig : {0, 1}) {
-          if (cp && (hint || abig)) continue;
-          v.push_back(diag_case(std::string("g9.ts.") + (cp ? "cp" : (hint ? "ca" : "cg")) + ".d" + num(depth) + (abig ? ".a512m" : ".a32m"), 9,
-                                Tier::core, pd_ts_case, {depth, hint, cp, abig},
-                                std::string("\"form\": \"ts_fed\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": ") + num(depth) +
-                                    ", \"a_path\": \"" + (cp ? "tile-mode load, tcgen05.cp into the tensor-memory ring" : hint ? "ld.global.ca, tcgen05.st" : "ld.global.cg, tcgen05.st") +
-                                    "\", \"a_source\": \"" + (abig ? "hbm, 512 MiB" : "l2, a warmed 32 MiB") + "\"",
-                                cp ? "the TS fed step, A by tile-mode load into shared memory then tcgen05.cp (one a K16 step) into the tensor-memory ring, B by tile-mode loads, depth " + num(depth)
-                                   : std::string("the TS fed step, A through registers: 4 supply warps ld.global") + (hint ? ".ca" : ".cg") +
-                                         " each thread's 32 bytes a step and tcgen05.st.32x32b.x8 them into a tensor-memory ring (a stage ahead), B by tile-mode loads, depth " + num(depth),
-                                0.8));
-          isolate(true);
-        }
-  for (int warps : {4, 8})
-    for (int depth : {2, 3, 4}) {
-      v.push_back(diag_case("g9.cpa.w" + num(warps) + ".d" + num(depth), 9, Tier::core, pd_cpa_case, {0, warps, depth},
-                            "\"form\": \"cp_async_stream\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) + ", \"supply_warps\": " + num(warps) +
-                                ", \"a_source\": \"l2, a warmed 32 MiB\", \"b_source\": \"l2, 16 MiB\"",
-                            "the SS fed step, A and B both streamed by cp.async.cg (16 bytes a thread, the 128B swizzled layout, one mbarrier a stage), " + num(warps) +
-                                " supply warps, depth " + num(depth),
-                            0.8));
-      isolate(true);
-    }
+  // ---- the TS fed step by tcgen05.cp (A by tile-mode load into shared memory, moved into tensor memory) and the supply by per-thread copies
+  for (int depth : {2, 4}) {
+    v.push_back(diag_case("g9.ts.cp.d" + num(depth) + ".a32m", 9, Tier::core, pd_ts_case, {depth},
+                          "\"form\": \"ts_fed\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) +
+                              ", \"a_path\": \"tile-mode load, tcgen05.cp into the tensor-memory ring\", \"a_source\": \"l2, a warmed 32 MiB\"",
+                          "the TS fed step, A by tile-mode load into shared memory then tcgen05.cp (one a K16 step) into the tensor-memory ring, B by tile-mode loads, depth " +
+                              num(depth),
+                          0.8));
+    isolate(true);
+  }
+  for (int depth : {2, 3, 4}) {
+    v.push_back(diag_case("g9.cpa.w4.d" + num(depth), 9, Tier::core, pd_cpa_case, {0, 4, depth},
+                          "\"form\": \"cp_async_stream\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) + ", \"supply_warps\": 4"
+                              ", \"a_source\": \"l2, a warmed 32 MiB\", \"b_source\": \"l2, 16 MiB\"",
+                          "the SS fed step, A and B both streamed by cp.async.cg (16 bytes a thread, the 128B swizzled layout, one mbarrier a stage), 4 supply warps, depth " +
+                              num(depth),
+                          0.8));
+    isolate(true);
+  }
   for (int depth : {2, 3}) {
     v.push_back(diag_case("g9.cpa.resident.d" + num(depth), 9, Tier::core, pd_cpa_case, {1, 4, depth},
                           "\"form\": \"cp_async_resident\", \"depth\": " + num(depth) + ", \"hidden\": 256, \"supply_warps\": 4",
@@ -1013,6 +944,18 @@ std::vector<DiagCase> sm100a_cases() {
                             0.5));
       isolate(true);
     }
+  // ---- the producer's hand-off to registers: a finished accumulator group loaded whole into 8 solver warps' registers, W words a thread
+  for (int w : {96, 128, 160}) {
+    v.push_back(diag_case("g9.handoff.w" + num(w), 9, Tier::core, pd_regload_case, {w},
+                          "\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": 8, \"words_a_thread\": " + num(w) + ", \"loads_a_thread\": " + num(w / 16),
+                          "8 solver warps (two a lane quarter) each thread " + num(w) + " words of its token's rows by " + num(w / 16) +
+                              " independent x16 loads, one wait, every word then used once (an FMNMX3 tree a row of 16 and a 16-byte store); the cycles "
+                              "from the first load to the last word landed and whether the listing spills",
+                          0.5));
+    isolate(true);
+  }
+  omitted("g9.handoff.w200", 9, "\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": 8, \"words_a_thread\": 200",
+          "200 words a thread are 12.5 loads of x16: the request names no tail (12 x16 and one x8, or 13 x16 and 208 words), so the case waits on the owner's reading");
   v.push_back(diag_case("g9.store.token_staged.w4", 9, Tier::core, pd_store_token_case, {4},
                         "\"store\": \"token_staged\", \"warps\": 4, \"token_bytes\": 128, \"block_bytes\": 16384",
                         "the values' store: 128 tokens x 128 bytes staged token-major (8 st.shared.v4 a lane) into a 16 KiB block, one "
@@ -1038,6 +981,12 @@ std::vector<DiagCase> sm100a_cases() {
   }
   omitted("g9.ld.16x128b.x64", 9, "\"op\": \"tcgen05.ld.16x128b.x64\", \"n\": 64, \"batch\": 2",
           "an x64 of 16x128b is 128 registers a thread: two in flight need 256, past the 255 a thread holds");
+  omitted("g9.second_wave.traffic", 9, "\"item\": 8, \"form\": \"the whole kernel's traffic at once\"",
+          "the producer's second wave waits on the first wave's results: item 8 runs the best fed form of the first wave beside the solvers and the "
+          "direct stores, which only the first wave's run names");
+  omitted("g9.second_wave.a_slab", 9, "\"item\": 9, \"form\": \"one A slab for a whole depth-4 head\"",
+          "the producer's second wave waits on the first wave's results: item 9 is built only if item 7's hand-off holds without a spill, which only "
+          "the first wave's run names");
   omitted("g9.fragment.whole", 9, "\"fragment\": \"128 x 256 drained, solved (softmax and entmax), digits and mask words stored\"",
           "the request's optional whole fragment, wanted only if items 1 to 6 leave the per-logit price uncertain: their card rows "
           "and cases decide it first");
