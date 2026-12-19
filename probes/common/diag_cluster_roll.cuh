@@ -51,7 +51,7 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
                                                        uint32_t* err, Span* s) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
   extern __shared__ __align__(1024) uint8_t dyn[];
-  __shared__ __align__(8) uint64_t bars_in[kRollT * 16], loaded[kRollT * 4], folded[kRollT * 8], rdone[kRollT], credit[16];
+  __shared__ __align__(8) uint64_t bars_in[kRollT * 16], loaded[kRollT * 4], folded[kRollT * 8], rdone[kRollT], credit[16], fin;
   __shared__ __align__(1024) uint32_t fold_slab[576];
   __shared__ uint32_t tab_s[32 * 16], tbase;
   const uint32_t rank = cl_rank(), C = q.cluster, L = 16 / C;
@@ -71,6 +71,7 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
       bar_init(smem_of(&rdone[t]), 1);
     }
     for (int r = 0; r < 16; ++r) bar_init(smem_of(&credit[r]), 1);
+    bar_init(smem_of(&fin), 1);
     if (FORM == kCxAsync && cap)
       for (int t = 0; t < kRollT; ++t)
         for (uint32_t sd = 0; sd < C; ++sd)
@@ -149,7 +150,9 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
           c_store += a4 - a3;
         }
       }
-      // the trip's signals: every warp arrives once on each reader's barrier of its sender (4 a barrier), after the fence the plain stores need
+      // the trip's signals: every warp arrives once on each reader's barrier of its sender (4 a barrier), after the fence the plain stores need and the
+      // generic proxy's stores (the local ones, the plain remote ones) made visible to the reader's tensor pipe, which reads them as the async proxy
+      asm volatile("fence.proxy.async.shared::cluster;" ::: "memory");
       if (C > 1) cl_fence_release();
       __syncwarp();
       if (lane < static_cast<int>(C) && (FORM == kCxPlain || lane == static_cast<int>(rank)))
@@ -192,6 +195,7 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
             const unsigned long long l0 = clock64();
             if (lane == 0) dwait(smem_of(&bars_in[t * 16 + k / (2 * L)]), 0, err);
             __syncwarp();
+            asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
             c_land += clock64() - l0;
             asm volatile("tcgen05.fence::after_thread_sync;");
           }
@@ -205,6 +209,10 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
         if (cap && !q.images && lane < static_cast<int>(C)) cl_arrive_remote(cl_map(smem_of(&credit[rank]), lane));
       }
     }
+    //: every step of the issuer's (the last window's fold, where no read follows it) done before the span's end and the state's dump
+    tc_commit_warp(smem_of(&fin), one);
+    if (lane == 0) dwait(smem_of(&fin), 0, err);
+    __syncwarp();
     if (lane == 0) {
       out[blockIdx.x * 16 + 0] = static_cast<uint32_t>(c_fold);
       out[blockIdx.x * 16 + 1] = static_cast<uint32_t>(c_read);

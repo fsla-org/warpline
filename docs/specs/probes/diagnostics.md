@@ -374,7 +374,7 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    of 64 between ranks 0 and 1); `g10.hand.*` the hand-offs alone (a remote arrive's rate by 1 and 16 warps and its latency by peer, the fences' rate,
    the receiver's `arrive.expect_tx` and wait with the bytes landed and landing later). WHAT THE PUSH TAKES FROM ITS SENDER (`g10.obs.*`): group 8's
    observers (BFLY, the LDS chase, the three SHFL.IDX pairs) on warps 0 to 3 and the carry's three (a warp's 8 `cp.async.cg` 16-byte landings from the
-   L2 a trip, the wait a trip later; `tcgen05.st.16x256b` of a fragment; warp 0's 32-step groups M64 N72 K16, A in tensor memory), alone and beside
+   L2 a trip, the wait a trip later, the last trip's after the one before has landed (the trips write the same slots, which no order of groups settles); `tcgen05.st.16x256b` of a fragment; warp 0's 32-step groups M64 N72 K16, A in tensor memory), alone and beside
    case 1's push (clusters 16, 8, 2; r512 d1, r64 d2, r16 d1; each store) by 1 and 4 pushing warps from warp 4 (the observers' sub-cores shared, the
    observers' cycles a step by warp), UNPACED and PACED: a case first runs its push alone, unpaced, takes its own rate (the request's "case 1's
    rate for that form" is unmeasured until a run, and a case reads no other case's line) and paces the pushing warps, by a ticket and the SM's counter,
@@ -382,7 +382,7 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    alone and beside (up to the trip the push was at when the observers ended: `observers_ended_before_push`), a pushing warp's cycles an instruction;
    every observer lane, word and accumulator and every landed word held. WHAT ARRIVING STORES TAKE FROM THEIR RECEIVER (`g10.recv.*`): rank 0 of the
    cluster sends nothing and runs the LDS chase, the `cp.async.cg` landings, its own `st.shared.v4` of a piece (its eighth of an image) a trip, or warp
-   0's steps with B a resident slab (the arrival never writes it) or the slab at slot 1 of the image of the trip (landing while the next lands), alone, with
+   0's steps with B a resident slab (the arrival never writes it) or the slab at slot 1 of the image of the trip (the steps begin once the first trip's bytes have landed, the rest landing while they run), alone, with
    its 7 (15) peers pushing to it at r512 and r64 (4 warps each, each store) and with one peer; the receiver's cycles a step, bytes a cycle, the bytes a cycle
    landed alone and beside; every landed word and accumulator word held. THE OTHER CARRIERS (`g10.bulk.*`): the staged piece pushed as
    `cp.async.bulk.shared::cluster.shared::cta` of 2,304, 4,608 and 9,216 bytes, one lane a warp issuing, completing on the receiver's barrier (the

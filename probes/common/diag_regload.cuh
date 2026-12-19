@@ -84,7 +84,8 @@ inline void pd_regload_case(Diag& x, const DiagCase& c) {
   CK(cudaFuncGetAttributes(&attrs, k));
   uint32_t* chk = x.scratch + (size_t{1} << 23);
   unsigned long long* held = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{1} << 23) + 65536);
-  uint4* out = reinterpret_cast<uint4*>(x.scratch + (size_t{1} << 24));
+  //: the stored bytes' room (S x 256 x W bytes) lies inside the scratch (its 2^24 words end where the old place began)
+  uint4* out = reinterpret_cast<uint4*>(x.scratch + (size_t{1} << 23) + (size_t{1} << 20));
   std::vector<Sample> t = timed(x, S, [&] { k<<<S, 256, kDiagOccupy>>>(tiles, out, chk, held, x.stamps, x.err, x.d.spans); }, kDiagRepeats, true);
   std::vector<uint8_t> got(static_cast<size_t>(S) * 256 * W);
   CK(cudaMemcpy(got.data(), out, got.size(), cudaMemcpyDeviceToHost));

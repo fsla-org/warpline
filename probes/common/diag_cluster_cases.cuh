@@ -244,7 +244,8 @@ inline void cx_check_observers(Result& r, const CxShape& sh, const CxPlan& plan,
         const float want = sum * 32 * obs_trips;
         for (int m = 0; m < 64; ++m, ++checked) {
           float got;
-          const uint32_t g = run.land[tm0 + (static_cast<size_t>(cta) * 128 + m) * 256 + n];
+          //: an M64 step's row m is at lane (m / 16) 32 + m % 16 (`lane_of_row`), the other 16 lanes of each quarter untouched
+          const uint32_t g = run.land[tm0 + (static_cast<size_t>(cta) * 128 + lane_of_row(m, 64)) * 256 + n];
           std::memcpy(&got, &g, 4);
           wrong += got != want;
         }

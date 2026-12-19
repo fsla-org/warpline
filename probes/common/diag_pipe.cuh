@@ -69,6 +69,8 @@ __host__ __device__ constexpr int pipe_stage(bool wide, int nb) { return (pipe_c
 __host__ __device__ constexpr int pipe_w0(bool wide) { return 64 * pipe_tiles(wide); }
 __host__ __device__ constexpr int pipe_acc(bool wide) { return pipe_w0(wide) + 32; }
 constexpr int kPipeCheck = 232, kPipeA = 384, kPipeCheckB = 2048;
+//: the threads that fill and land the CTA's shared bytes (the fewest any case of the kernel launches: the drain's 8 warps)
+constexpr int kPipeFill = 256;
 __host__ __device__ constexpr int pipe_frag_in(bool wide, int nb) { return pipe_acc(wide) + nb; }
 
 //: a level's tile pair (an even tile of the 16 MiB table) of CTA `cta`
@@ -301,7 +303,9 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
   uint8_t* cb = stages + S * stg;
   const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
   //: THE SHARED READ BLOCK, as the copy lands it (the tensor-map route starts from zeros: it lands it itself)
-  for (int i = threadIdx.x; i < rb / 16; i += kThreads) {
+  //: (the loops over the CTA's shared bytes stride by kPipeFill and are the first kPipeFill threads': the drain launches 256 to 512 threads, and a stride of
+  //: kThreads left the bytes of the others' places unwritten)
+  for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < rb / 16; i += kPipeFill) {
     const int o = i * 16, k = o / 4096, in = o % 4096, half = in / 2048, h = (in % 2048) / 1024, line = (in % 1024) / 16;
     uint4 v = make_uint4(0, 0, 0, 0);
     if (SIDE != kRouteMap && (WIDE || half == 0)) {
@@ -313,18 +317,18 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
   //: THE STAGES: the ones tile after the values (and NARROW's zero halves); RESIDENT's stage 0 whole (coefficients 1, values)
   for (int sl = 0; sl < S; ++sl) {
     uint8_t* sg = stages + sl * stg;
-    for (int i = threadIdx.x; i < 512; i += kThreads) reinterpret_cast<uint32_t*>(sg + coef + pipe_val(NB))[i] = 0x3F803F80u;
+    for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < 512; i += kPipeFill) reinterpret_cast<uint32_t*>(sg + coef + pipe_val(NB))[i] = 0x3F803F80u;
     if (!WIDE)
-      for (int i = threadIdx.x; i < 768; i += kThreads) reinterpret_cast<uint32_t*>(sg + 3072)[i] = 0u;
+      for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < 768; i += kPipeFill) reinterpret_cast<uint32_t*>(sg + 3072)[i] = 0u;
     if (!STAGED) {
-      for (int i = threadIdx.x; i < (WIDE ? coef : 3072) / 4; i += kThreads) reinterpret_cast<uint32_t*>(sg)[i] = 0x01010101u;
-      for (int i = threadIdx.x; i < pipe_val(NB) / 4; i += kThreads) {
+      for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < (WIDE ? coef : 3072) / 4; i += kPipeFill) reinterpret_cast<uint32_t*>(sg)[i] = 0x01010101u;
+      for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < pipe_val(NB) / 4; i += kPipeFill) {
         const int row = (i * 4) / 128;
         reinterpret_cast<uint32_t*>(sg + coef)[i] = bf16_pair(static_cast<float>(pipe_value(row)));
       }
     }
   }
-  for (int i = threadIdx.x; i < kPipeCheckB; i += kThreads) {
+  for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < kPipeCheckB; i += kPipeFill) {
     const int g = i / 256, c = (i % 256) / 128, r = (i % 128) / 16, b = i % 16;
     cb[i] = static_cast<uint8_t>(pipe_check_b(8 * g + r, 16 * c + b));
   }
@@ -513,6 +517,8 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
   }
   if (end_word >= 0 && lane == 0) stamp_ns(st, end_word, s);
   if (lane == 0 && w < 32) counts[w] = count;
+  //: the route's copies (waited for through their commit) ordered before the CTA's join, for the check's steps that read what they wrote
+  asm volatile("tcgen05.fence::before_thread_sync;");
   span_end(s);
   //: THE ROUTE'S CHECK: a Gram stepped from what it wrote (TS: the read block's columns; the tensor map: the landed read block)
   //: against the K-varying B, into the check's two tiles
@@ -535,8 +541,8 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
   //: the last stage and the read block as they are after the span (the landed bytes' check)
   uint32_t* landed = dump + static_cast<size_t>(gridDim.x) * 128 * 512 + static_cast<size_t>(blockIdx.x) * ((rb + stg) / 4);
   const int last = STAGED && q.pairs > 0 ? (q.pairs - 1) % S : 0;
-  for (int i = threadIdx.x; i < rb / 4; i += kThreads) landed[i] = reinterpret_cast<const uint32_t*>(rbm)[i];
-  for (int i = threadIdx.x; i < stg / 4; i += kThreads) landed[rb / 4 + i] = reinterpret_cast<const uint32_t*>(stages + last * stg)[i];
+  for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < rb / 4; i += kPipeFill) landed[i] = reinterpret_cast<const uint32_t*>(rbm)[i];
+  for (int i = threadIdx.x; threadIdx.x < kPipeFill && i < stg / 4; i += kPipeFill) landed[rb / 4 + i] = reinterpret_cast<const uint32_t*>(stages + last * stg)[i];
   tm_free(base);
 #endif
 }
@@ -608,8 +614,17 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   q.every = every;
   q.cp_every = cp_every;
   q.range_words = 128 * channels + 128;
-  q.rows = reinterpret_cast<float*>(x.scratch + (size_t{14} << 20) + 32768);
-  q.holds = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{14} << 20)) + static_cast<size_t>(S) * 33;
+  //: the scratch's layout (its 2^24 words): the Gram's words (S x 128 x 512), the landed bytes (S x (rb + stg) / 4 words), the drain's rows (S x
+  //: range_words f32), then the issuers' counts and holds (S x 33 words of 8 bytes each)
+  const size_t landed_end = static_cast<size_t>(S) * 128 * 512 + static_cast<size_t>(S) * ((rb + stg) / 4);
+  const size_t rows_at = (landed_end + 4095) & ~size_t{4095};
+  const size_t own_at = (rows_at + (drain ? static_cast<size_t>(S) * q.range_words : 0) + 4095) & ~size_t{4095};
+  if (own_at + 4 * static_cast<size_t>(S) * 33 * 2 > kScratchWords) {
+    std::fprintf(stderr, "diagnose: the pipeline's buffers do not fit the scratch\n");
+    std::exit(2);
+  }
+  q.rows = reinterpret_cast<float*>(x.scratch + rows_at);
+  q.holds = reinterpret_cast<unsigned long long*>(x.scratch + own_at) + static_cast<size_t>(S) * 33;
   const size_t range = static_cast<size_t>(S) * q.range_words * 4;
   uint8_t* ones = reinterpret_cast<uint8_t*>(x.d.dst);
   uint8_t* values = ones + kCopyTable;
@@ -629,7 +644,7 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   PipeKernel k = pipe_of(wide, ts, nb, stages, side);
   const int dynamic = std::max(kDiagOccupy, rb + S_ * stg + kPipeCheckB + 1024);
   occupy(k, dynamic - kDiagOccupy);
-  unsigned long long* own = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{14} << 20));
+  unsigned long long* own = reinterpret_cast<unsigned long long*>(x.scratch + own_at);
   Result r;
   r.c = &c;
   const int threads = drain ? 32 * (kPipeDrainFirst + dw) : kThreads;

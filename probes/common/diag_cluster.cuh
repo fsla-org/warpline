@@ -296,7 +296,8 @@ __global__ void __launch_bounds__(kThreads, 1) cx_push(const __grid_constant__ C
     plan_b[i] = e == 0xFFFFFFFFu ? e : cl_map(bars0, q.bar_owner ? rank : e >> 20);
     plan_s[i] = plan[(rank * 160 * 8) + 160 * 4 + i];
   }
-  for (uint32_t i = threadIdx.x; i < static_cast<uint32_t>(q.piece) / 4; i += kThreads)
+  //: (a cluster of one CTA's piece is a whole image, 73,728 bytes: only the stage's own kCxStage bytes are staged, the bulk copy's pieces being at most that)
+  for (uint32_t i = threadIdx.x; i < static_cast<uint32_t>(min(q.piece, kCxStage)) / 4; i += kThreads)
     reinterpret_cast<uint32_t*>(dyn + 2 * kCxImage + kCxPlan)[i] = cx_word(rank, (i / 4) & 31, i & 3);
   for (int i = threadIdx.x; i < kObsSteps * 32; i += kThreads)
     chase[i] = smem_of(chase) + 4u * ((i / 32 + 1) % kObsSteps * 32 + i % 32);
@@ -351,6 +352,9 @@ __global__ void __launch_bounds__(kThreads, 1) cx_push(const __grid_constant__ C
       uint32_t sum = 0;
 #pragma unroll 1
       for (int t = 0; t < q.obs_trips; ++t) {
+        //: every trip writes the same slots, and groups have no order among them: the last trip's group is issued once the one before it has landed, so its words are
+        //: the slots' last (the exact word check); the trips before are one group in flight, as measured
+        if (t + 1 == q.obs_trips) asm volatile("cp.async.wait_group 0;" ::: "memory");
 #pragma unroll
         for (int j = 0; j < 8; ++j)
           asm volatile("cp.async.cg.shared.global [%0], [%1], 16;" ::"r"(slot + j * 512),
@@ -378,6 +382,13 @@ __global__ void __launch_bounds__(kThreads, 1) cx_push(const __grid_constant__ C
       constexpr uint32_t id = tc_idesc(64, 72);
       const uint64_t bd = tc_desc(q.obs_arg ? land0 + static_cast<uint32_t>(q.obs_arg) : slab0);
       const uint32_t bar = smem_of(&bars[kCxMaxTrips]);
+      //: the B slab read from the landing (`obs_arg`): the steps begin once the first trip's bytes have landed (its barrier, the trip's every sender), the
+      //: sentinel before it being no operand; the generic proxy's stores seen by the tensor pipe's reads
+      if (q.obs_arg) {
+        dwait(smem_of(&bars[0]), 0, err);
+        asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+        asm volatile("tcgen05.fence::after_thread_sync;");
+      }
 #pragma unroll 1
       for (int t = 0; t < q.obs_trips; ++t) {
 #pragma unroll

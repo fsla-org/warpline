@@ -227,7 +227,7 @@ __global__ void __launch_bounds__(BESIDE ? 384 : 128, 1)
   asm volatile("barrier.cluster.arrive.release.aligned; barrier.cluster.wait.acquire.aligned;" ::: "memory");
   const uint32_t base = base_s;
   const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
-  if constexpr (BESIDE) tm_fill(base, 256, 256, [](uint32_t l, int col) { return pd_logit_bits(static_cast<int>(l), col + 256); });
+  if constexpr (BESIDE) tm_fill(base, 256, 256, [](uint32_t l, int col) { return pd_logit_bits(static_cast<int>(l), col); });   // `col` is the absolute column (256 to 511), as the host's sweep reads it
   if (RESIDENT && threadIdx.x == 32) {
     const uint32_t bar = smem_of(&a_bar);
     asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(resident) : "memory");

@@ -125,7 +125,8 @@ inline void pd_rows_case(Diag& x, const DiagCase& c) {
   PdRowsKernel k = pd_rows_of(ex2, chain);
   occupy(k);
   uint32_t* steps = x.scratch + (size_t{1} << 23);
-  uint4* out = reinterpret_cast<uint4*>(x.scratch + (size_t{1} << 24));
+  //: the packed bytes' room (S x 128 x 256 bytes) lies inside the scratch (its 2^24 words end where the old place began)
+  uint4* out = reinterpret_cast<uint4*>(x.scratch + (size_t{1} << 23) + (size_t{1} << 20));
   std::vector<Sample> t = timed(x, S, [&] { k<<<S, chain ? 288 : 256, kDiagOccupy>>>(tiles, groups, out, steps, x.scratch, x.stamps, x.err, x.d.spans); },
                                 kDiagRepeats, true);
   std::vector<uint8_t> got(static_cast<size_t>(S) * 128 * 256);

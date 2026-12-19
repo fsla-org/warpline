@@ -62,7 +62,7 @@ inline CxMixOut cx_mix_group(Diag& x, Result& r, const std::string& pre, const C
       const float want = sum * 32 * o[0];
       for (int m = 0; m < 64; ++m, ++checked) {
         float got;
-        const uint32_t g = run.land[tm0 + (static_cast<size_t>(cta) * 128 + m) * 256 + n];
+        const uint32_t g = run.land[tm0 + (static_cast<size_t>(cta) * 128 + lane_of_row(m, 64)) * 256 + n];   // an M64 row m is at lane (m / 16) 32 + m % 16
         std::memcpy(&got, &g, 4);
         wrong += got != want;
       }
