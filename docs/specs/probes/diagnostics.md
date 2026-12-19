@@ -18,6 +18,14 @@ applies-to:
   - "probes/common/diag_mcast.cuh"
   - "probes/common/diag_regsupply.cuh"
   - "probes/common/diag_rows16.cuh"
+  - "probes/common/cluster.cuh"
+  - "probes/common/diag_cluster.cuh"
+  - "probes/common/diag_cluster_cases.cuh"
+  - "probes/common/diag_cluster_hand.cuh"
+  - "probes/common/diag_cluster_obs.cuh"
+  - "probes/common/diag_cluster_mix.cuh"
+  - "probes/common/diag_cluster_roll.cuh"
+  - "probes/common/diag_cluster_list.cuh"
   - "probes/sm100a.cu"
   - "probes/record/diagnose.py"
   - "bazel/private/recording.bzl"
@@ -27,7 +35,7 @@ applies-to:
 ### A case
 
 A DIAGNOSTIC is a measurement of a card that is no rate of the card: a schedule's cost, a mixed test, a transfer's layout, a
-contention. Each is a CASE: an identifier unique in the program (`g1.m64.halves.n72.d8`), its group (1 to 9), its tier (`core`,
+contention. Each is a CASE: an identifier unique in the program (`g1.m64.halves.n72.d8`), its group (1 to 10), its tier (`core`,
 `sweep`, `optional`), its parameters as JSON (its identity in the result, unique within its group), what it measures, its expected
 seconds, whether it is RUN (an item of the hand-off not implemented is listed `supported: false`, never run, its reason
 `omitted: not implemented: ...`) and whether it is ISOLATED (a shape the PTX ISA allows whose acceptance by the hardware is
@@ -339,6 +347,69 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    one). Every accumulator word of the last tile, every sweep checksum and every
    stored word held.
 
+10. THE CLUSTER EXCHANGE (`diag_cluster*.cuh`, the primitives `cluster.cuh`'s: `mapa`, `getctarank`, `st.shared::cluster`, `st.async`,
+   `cp.async.bulk.shared::cluster.shared::cta`, the remote `mbarrier.arrive` and the cluster fences; the carry's request for the cluster
+   that exchanges its image), CTAs of 16 warps in clusters of 2, 4, 8 and 16 (16 by `cudaFuncAttributeNonPortableClusterSizeAllowed`;
+   where the runtime or the occupancy API refuses a cluster size the case's line is that refusal and its message, `refused`), as
+   many whole clusters as the card places, every case isolated. THE PRIMITIVES (`g10.prim.*`): each store form of 512-byte slots into every
+   peer, every landed word held, `getctarank(mapa(a, r)) = r` and `mapa(a + 8, r) - mapa(a, r) = 8` (the barrier arrays the kernels
+   index by a trip) held. `fence.release.cluster` compiles to MEMBAR.ALL.GPU, a plain peer store to a generic ST. A WARP'S STORES INTO ITS
+   PEERS' SHARED MEMORY ALONE (`g10.push.*`, `diag_cluster.cuh`): a CTA's landing area is two images of 73,728 bytes (the trip's parity), cut
+   into C slots, one a sender; a trip is a piece of 73,728 / C bytes to each peer, every lane's `v4.b32` words (`cx_word`: two bf16 of 1, 2, 4
+   or 8) set once in registers; the instruction's RUN (r16 to r512: r16 a 144-byte pitch, the others two runs apart, `pitch_bytes`, the
+   request giving r16's alone), its DESTINATIONS (the runs divided among 1, 2 or 4 peers: r512 is one run and takes one) and its
+   SCHEDULE (`ordered`: round r to the d ring positions after the sender, a receiver d senders at a time at d > 1; `converge`: round r every
+   sender to the receivers r to r + d - 1; `spread`: each instruction's destinations the next peers in turn) come from a plan (`cx_plan`) the
+   host holds a bijection of (every unit of every piece once, counted) and the kernel reads as one shared load and one add an instruction; the
+   plain store signals by a `fence.release.cluster` and a remote arrive on the receiver's barrier of the trip (a barrier a trip), `st.async`
+   by the receiver's `arrive.expect_tx` of the trip's bytes; a shape whose piece is not a whole number of the run's tiles (the cluster of 16's
+   4,608 bytes at r32 to r128) is listed with that reason; the cases: every run, 1 destination, `ordered`, 4 warps, each store, each cluster;
+   every destinations and schedule at r64 and r512, 4 warps, clusters 8 and 16; the warps axis (1 and 8) at r64 and r512, `ordered`,
+   clusters 2, 8 and 16; the per-peer link (rank 0 to each of the 7 and 15 peers, r512, 4 warps, the others idle); each: bytes a cycle an SM sent
+   and landed, a sending warp's cycles an instruction (the difference between the stores is the `st.async` over the plain store), cycles a trip
+   (the launch's span over its trips), every landed word of both images held; `g10.piece.*` the latency of one 512-byte piece (half a round trip
+   of 64 between ranks 0 and 1); `g10.hand.*` the hand-offs alone (a remote arrive's rate by 1 and 16 warps and its latency by peer, the fences' rate,
+   the receiver's `arrive.expect_tx` and wait with the bytes landed and landing later). WHAT THE PUSH TAKES FROM ITS SENDER (`g10.obs.*`): group 8's
+   observers (BFLY, the LDS chase, the three SHFL.IDX pairs) on warps 0 to 3 and the carry's three (a warp's 8 `cp.async.cg` 16-byte landings from the
+   L2 a trip, the wait a trip later; `tcgen05.st.16x256b` of a fragment; warp 0's 32-step groups M64 N72 K16, A in tensor memory), alone and beside
+   case 1's push (clusters 16, 8, 2; r512 d1, r64 d2, r16 d1; each store) by 1 and 4 pushing warps from warp 4 (the observers' sub-cores shared, the
+   observers' cycles a step by warp), UNPACED and PACED: a case first runs its push alone, unpaced, takes its own rate (the request's "case 1's
+   rate for that form" is unmeasured until a run, and a case reads no other case's line) and paces the pushing warps, by a ticket and the SM's counter,
+   to one instruction every P = 512 bytes over that rate x 0.75, 1 and 1.5; the observers' cycles a step alone and beside, the push's bytes a cycle
+   alone and beside (up to the trip the push was at when the observers ended: `observers_ended_before_push`), a pushing warp's cycles an instruction;
+   every observer lane, word and accumulator and every landed word held. WHAT ARRIVING STORES TAKE FROM THEIR RECEIVER (`g10.recv.*`): rank 0 of the
+   cluster sends nothing and runs the LDS chase, the `cp.async.cg` landings, its own `st.shared.v4` of a piece (its eighth of an image) a trip, or warp
+   0's steps with B a resident slab (the arrival never writes it) or the slab at slot 1 of the image of the trip (landing while the next lands), alone, with
+   its 7 (15) peers pushing to it at r512 and r64 (4 warps each, each store) and with one peer; the receiver's cycles a step, bytes a cycle, the bytes a cycle
+   landed alone and beside; every landed word and accumulator word held. THE OTHER CARRIERS (`g10.bulk.*`): the staged piece pushed as
+   `cp.async.bulk.shared::cluster.shared::cta` of 2,304, 4,608 and 9,216 bytes, one lane a warp issuing, completing on the receiver's barrier (the
+   form the receiver can wait on) or the sender's own (where the sender learns of it and the receiver does not: the receiver's side is the cluster's
+   barrier after), alone, beside the observers and into the receiver's activities; `g10.global.*`, no cluster, every SM: the image stored as 16 pieces of
+   4,608 bytes (`cp.async.bulk.global.shared::cta`, or `st.global.v4.b32` from registers) into a region of every SM's image rewritten every trip,
+   published by a release add, and a trip's 8 pieces of 9,216 bytes of the 8 next CTAs loaded by `cp.async.bulk.shared::cta.global`: bytes a cycle each way
+   and the device's bytes a nanosecond (the region's lines leaving the L2 is the profiled pass's to show). THE ROLLING EXCHANGE (`g10.roll.*`,
+   `diag_cluster_roll.cuh`): the carry's window on one SM and its cluster: 8 blocks of 64 lanes x 72 f32 columns (the M64 steps' low and high lane halves
+   of the lane quarters), four capture warps each a block pair a step (nine `tcgen05.ld.32x32b.x8` of 72 columns, the lane a leaf, packed to bf16,
+   nine 16-byte stores a leaf to the reader of its line: lane maps `g4`, `g2`, `g1`: 4, 2 and 1 K-neighbouring leaves of 4, 8 and 16 lines a 16-lane
+   half), the fold (10 steps M64 N72 K16, A ones, +160, into each block once its load has completed), the read group (32 steps into two partial blocks, B
+   the image's slabs MN-major, each slab's sender's barrier waited), IN PLACE (a sender stores into a reader only after the reader's read group of the trip
+   before has committed: the reader's credit, a remote arrive) or in TWO IMAGES, the control a cluster of one (every store local), at clusters 16 (8
+   clusters), 8 (16 clusters) and 4 and 2 (every whole cluster), 8 windows; the whole, capture alone, fold alone, read alone, one slow CTA (rank 0 at 20
+   fold steps) and all at 20; cycles a trip (the launch's span over its trips), the bytes a cycle pushed, the fold's issue and the read's cycles a step, the
+   issuer's cycles waiting on landings, a capture warp's cycles a block pair split into load, convert, store issue and blocked time; every image word of every
+   reader against the state its senders captured, every fold block and every partial word its known sum. What the request leaves open and the case fixed:
+   a credit is returned once a trip after the whole read group (not a slab group), a block pair's stores wait the credits of the readers they reach,
+   and the capture's loads are the lane-a-leaf `32x32b` form. THE IMAGE'S LAYOUT (`g10.image.layout.mn_major`): one M64 N72 K16 step with B MN-major,
+   A one-hot, every element tagged: the byte each element was read from against the design's (256 per 8 channels, 16 per leaf), the elements that differ
+   listed (the first result of the request). THE GRID (`g10.grid.*`): clusters of 8 x 1 x 1 (16 and 18 clusters), 16 x 1 x 1 and 4 x 4 x 1 with the opt-in (8
+   and 9) and 16 x 1 x 1 without it, CTAs of 16 warps and 160 KiB: whether it launches (the message where not), whether every CTA was resident at once (each
+   counts itself into a global word and waits for the rest, bounded), `cudaOccupancyMaxPotentialClusterSize` without and with the opt-in,
+   `cudaOccupancyMaxActiveClusters`, and the `%smid` of the first CTAs. TENSOR STEPS AND REDUCTIONS AT PARTIAL RATES (`g10.mix.*`): warp 0's M64 N72 K16
+   steps (A in tensor memory, B a slab) in groups of 32 at 30%, 50% and 100% of their own rate (a group every 1 / f of the flat-out group's cycles) beside
+   warps 4 to 7 reducing from tensor memory, `red.global.add.v2.f32` of 256-byte rows and a `red.global.add.f32` mass a row, 32, 64, 128 or 256 rows a
+   12,000-cycle period or flat out, each row added by 4 or 32 CTAs, for 8 periods: alone, together, and with the push (r64, 4 warps, clusters 8 and 16, each
+   store); cycles a step, cycles to issue and to perform a 128 useful bytes; every accumulator word, every channel's and the mass's sums held exactly.
+
 ### What is omitted
 
 The hand-off's items not implemented, each a line of the manifest and of the result (`omitted`): the matrix moves against a
@@ -464,7 +535,7 @@ chains' limit and the slow class together), each pass and run its own sample and
 diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its
 store, [the profiled pass](#the-profiled-pass)), a third command, so the profiler perturbs no timed run and a profiler that fails
 costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1300 + 2400 (the intra's pass and run) and 800 +
-1600 (the producer's) = 6,100 s, then the profiled pass's 1,800 s: 15,700 s, 4.36 h, about $14.4 at $3.3/h before the box's start:
+1600 (the producer's) = 6,100 s, then the profiled pass's 1,800 s: 15,700 s, 4.36 h, about $14.4 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 476 cases of their own processes, which makes the session's worst case 23,800 s, 6.61 h, about $21.8 at $3.3/h):
 
     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \

@@ -50,7 +50,7 @@ class Manifest(unittest.TestCase):
         self.assertEqual(len(seen), len(self.cases))
 
     def test_every_group_has_core_cases(self):
-        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6, 7, 8, 9})
+        self.assertEqual({c["group"] for c in self.cases if c["tier"] == "core"}, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
 
     def test_an_omitted_item_says_why_and_is_never_run(self):
         omitted = [c for c in self.cases if not c["supported"]]
@@ -305,6 +305,56 @@ class Manifest(unittest.TestCase):
             for n in ns:
                 case = by[f"g9.ld.{shape}.x{n}.b2.w4"]
                 self.assertEqual((case["tier"], case["isolated"]), ("optional", True))
+
+    def test_the_cluster_exchange_group(self):
+        """Group 10: the carry's seven cluster-exchange cases, every supported one isolated (each form is new), clusters 2, 4, 8 and 16 wherever a
+        case names a cluster size, a shape that does not tile listed with its reason, and the grid launch check's seven launches."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 10}
+        for c in by.values():
+            self.assertEqual(c["isolated"], c["supported"], c["case"])
+            if not c["supported"]:
+                self.assertTrue(c["about"].startswith("omitted: not implemented:"), c["case"])
+        # the primitives, each form at 2, 8 and 16
+        for form in ("st.shared::cluster.b32", "st.shared::cluster.b64", "st.shared::cluster.v2.b32", "st.shared::cluster.v4.b32", "st.async.b32",
+                     "st.async.b64", "st.async.v2.b32", "st.async.v4.b32", "cp.async.bulk.shared::cluster"):
+            for cluster in (2, 8, 16):
+                self.assertIn(f"g10.prim.{form}.c{cluster}", by)
+        # case 1: every run at one destination, ordered, 4 warps, each store, each cluster
+        for cluster in (2, 4, 8, 16):
+            for store in ("plain", "async"):
+                for run in (16, 32, 64, 128, 512):
+                    self.assertIn(f"g10.push.c{cluster}.{store}.r{run}.d1.ordered.w4", by)
+                self.assertIn(f"g10.piece.c{cluster}.{store}", by)
+        # destinations and schedules at r64 and r512, clusters 8 and 16; a run of 512 bytes cannot be divided among peers
+        for sched in ("ordered", "converge", "spread"):
+            for d in (1, 2, 4):
+                self.assertIn(f"g10.push.c8.plain.r64.d{d}.{sched}.w4", by)
+        self.assertFalse(by["g10.push.c8.plain.r512.d2.ordered.w4"]["supported"])
+        # the per-peer link: 7 and 15 peers
+        self.assertEqual(len([i for i in by if i.startswith("g10.push.c8.plain.r512.d1.ordered.w4.link")]), 7)
+        self.assertEqual(len([i for i in by if i.startswith("g10.push.c16.async.r512.d1.ordered.w4.link")]), 15)
+        # the hand-offs, the observers, the receivers, the carriers, the rolling exchange, the mix and the grid
+        for cluster in (2, 8, 16):
+            for hand in ("arrive_rate.c{c}.w1", "arrive_rate.c{c}.w16", "arrive_latency.c{c}", "fence_release.c{c}.w16", "fence_acq_rel.c{c}.w1",
+                         "expect_landed.c{c}", "expect_later.c{c}"):
+                self.assertIn("g10.hand." + hand.format(c=cluster), by)
+        self.assertEqual(len([i for i in by if i.startswith("g10.obs.")]), 8 * 3 * 3 * 2)
+        self.assertEqual(len([i for i in by if i.startswith("g10.recv.")]), 5 * 2 * 2 * 2)
+        for map_ in ("g4", "g2", "g1"):
+            for cluster in (16, 8, 4, 2):
+                for image in ("in_place", "two_images"):
+                    for store in ("plain", "async"):
+                        self.assertIn(f"g10.roll.{map_}.c{cluster}.{image}.{store}", by)
+            self.assertIn(f"g10.roll.{map_}.control.in_place", by)
+        self.assertIn("g10.image.layout.mn_major", by)
+        self.assertEqual(len([i for i in by if i.startswith("g10.mix.")]), 3 * 5 * 2)
+        self.assertEqual(sorted(i for i in by if i.startswith("g10.grid.")),
+                         sorted(["g10.grid.c8x1.n16", "g10.grid.c8x1.n18", "g10.grid.c16x1.n8", "g10.grid.c16x1.n9", "g10.grid.c4x4.n8", "g10.grid.c4x4.n9",
+                                 "g10.grid.c16x1.n8.no_opt_in"]))
+        self.assertIn("g10.global.bulk_store", by)
+        self.assertIn("g10.global.st_global", by)
+        # a pace of the paced cases is the push's own rate: it is in the manifest's text
+        self.assertIn("paced", by["g10.obs.shfl.bfly.c8.r512.d1.plain"]["about"])
 
     def test_a_case_says_what_it_measures_and_its_time(self):
         for c in self.cases:

@@ -15,6 +15,7 @@
 #include "common/diag_fed.cuh"
 #include "common/diag_pair.cuh"
 #include "common/diag_cta_pair.cuh"
+#include "common/diag_cluster_list.cuh"
 #include "common/diag_mcast.cuh"
 #include "common/diag_regsupply.cuh"
 #include "common/diag_rows16.cuh"
@@ -1040,6 +1041,7 @@ std::vector<DiagCase> sm100a_cases() {
   omitted("g9.fragment.whole", 9, "\"fragment\": \"128 x 256 drained, solved (softmax and entmax), digits and mask words stored\"",
           "the request's optional whole fragment, wanted only if items 1 to 6 leave the per-logit price uncertain: their card rows "
           "and cases decide it first");
+  cx_add_cases(v);
   return v;
 }
 

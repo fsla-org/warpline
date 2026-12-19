@@ -693,6 +693,89 @@ probe_recordings(
     visibility = ["//:__subpackages__"],
 )
 
+#: THE B200's CLUSTER-EXCHANGE SESSION, group 10 of the diagnostics alone (docs/specs/probes/diagnostics.md#the-groups-sm_100a: a warp's stores into its
+#: peers' shared memory alone, the hand-offs between CTAs, what the push takes from its sender, paced, and what arriving stores take from their
+#: receiver, the staged bulk copy, the rolling exchange whole on the kernel's grids, the route through global memory, the grid launch check and the
+#: tensor steps and reductions at partial rates; clusters of 2, 4, 8 and 16), on the B200 session's box (affinity `b200`), at the diagnostics' lock
+#: (1500 MHz), its pass and its run each its own sample and store, depending on no lock and no other diagnostic. ITS WORST CASE is its timeouts:
+#: 2700 (the pass) + 5400 (the run) = 8,100 s, 2.25 h, for 476 cases of their own processes:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_cluster_check.store //probes/record:b200_cluster_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_cluster_check/<run>/b200_cluster_check <records>/warpline/probes/record/b200_cluster_diagnostics/<run>/b200_cluster_diagnostics
+probe_diagnostics(
+    name = "b200_cluster_check",
+    affinity = "b200",
+    clock_mhz = 1500,
+    groups = [10],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 2700,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_cluster_check.sample",
+    diagnostics = True,
+    recording = "b200_cluster_check",
+    recordings = [":b200_cluster_check"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_cluster_check.store",
+    samples = [":b200_cluster_check.sample"],
+    venv = VENV,
+)
+
+probe_diagnostics(
+    name = "b200_cluster_diagnostics",
+    affinity = "b200",
+    checked = ":b200_cluster_check",
+    clock_mhz = 1500,
+    groups = [10],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 5400,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_cluster_diagnostics.sample",
+    diagnostics = True,
+    recording = "b200_cluster_diagnostics",
+    recordings = [":b200_cluster_diagnostics"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_cluster_diagnostics.store",
+    samples = [":b200_cluster_diagnostics.sample"],
+    venv = VENV,
+)
+
 #: THE B200's TENSOR STEP AND TENSOR MEMORY FACTS ALONE at its every-fact lock (`facts`: the probe's `--facts=tensor,tmem.access`, the
 #: two facts `probes/common/tcgen05.cuh` measures), 1950 MHz, on the B200 session's box (affinity `b200`), its own sample and store
 #: (`b200_tensor.sample`, `b200_tensor.store`, the table at the label `@warpline//probes/record:b200_tensor`): the card's writer
