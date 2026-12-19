@@ -264,6 +264,14 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    the cycles from a level's last step issued to a scale warp's wait on its commit returning, from a load's issue to its wait's return and, `chain`,
    from the weights' store to the value group's first step; every score word, the weight set, the accumulator and every scale thread's sum of its
    loaded words held.
+   THE INTRA'S THIRD REQUEST: THE RING'S DEPTH (`g7.pipe.ts.staged.n72.s{4,5}.own`, `g7.pipe.narrow.ts.staged.s{4,8}.own`): the coefficients and the values separate rings of one depth (a stage's
+   coefficients released at the commit of its tile pair's last Gram level, its values at the value group's, the Grams a tile pair ahead), the read block not in shared memory at 4 stages and more (A is in
+   tensor memory); 6 stages (251,904 bytes) do not fit a CTA's 227 KiB and are listed; each staged case reports the issuer's cycles a tile pair waiting on a stage's coefficients and on its values and the
+   copy lane's waiting on a released stage; `.coef_map` at 4 stages: a tile pair's two levels' coefficients as one tile-mode tensor-map copy of 32 KiB. A COPY'S LATENCY AND THE ENGINE'S SERVICE
+   (`g7.copy.latency.*`, `g7.copy.service.*.n{1,2,4,8,16}`): `cp.async.bulk` of 2, 8, 16 and 32 KiB and the tile-mode copy of 8 KiB from the warmed table, the latency one copy at a time (issue to a
+   waiting warp's return), the service with N copies in flight each on a slot of its own (cycles a copy, bytes a cycle an SM; counts whose slots pass 200 KiB listed), every slot's last copy held word
+   for word (the tensor-map copy at its swizzled place). Not built: the score loop's rotated forms (case 3), the read block through registers (4), the whole tile pair (7) and the card rows (8).
+
 8. AN OBSERVER UNDER LOAD (`diag_observer.cuh`): one CTA an SM of 16 warps, OBSERVER warps 0 to 3 (one a sub-core) and TRAFFIC
    warps 4 to 3 + T (T 4, 8, 12, all four sub-cores), the rest resident; the observers run a fixed count of trips and raise the
    CTA's flag, the traffic runs until it reads it (its own shared load a trip; no observer trip loads a status word), and each
@@ -361,6 +369,10 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    word landed, the cycles a hand-off and the loaded bytes a cycle, and the listing's registers and local bytes a thread (`spills`: a nonzero local
    size), every stored byte and every thread's checksum of its rows' maxes held; none of W = 96, 128 and 160 spills in the listing (`//probes:sm100a_check` holds no local memory in any); W = 200 is listed (12.5 loads of x16: the request names no tail).
    Every accumulator word of the last tile, every sweep checksum and every stored word held.
+
+   THE PRODUCER'S THIRD REQUEST: `g9.fed.two_a_stream.n{256,192}.k{64,96}.d*.a{32m,512m}.b{16m,512m}` (two token blocks a CTA both streamed: a stage two A tiles and one B tile, steps for both
+   blocks into two accumulators, K-64 stages at depth 2 and 3 and K-96 (three 64-byte boxes) at depth 2 where K-128's 256 KiB does not fit, N 192 being the widest two-block group 8 warps take whole),
+   `g9.fed.stream.n256.k64.d{2,3,4}.a32m.b16m`, `g9.fed.resident.n256.k64.d{3,4}` and `g9.ts.cp.d4.a512m` (A's source apart from its path).
 
 10. THE CLUSTER EXCHANGE (`diag_cluster*.cuh`, the primitives `cluster.cuh`'s: `mapa`, `getctarank`, `st.shared::cluster`, `st.async`,
    `cp.async.bulk.shared::cluster.shared::cta`, the remote `mbarrier.arrive` and the cluster fences; the carry's request for the cluster

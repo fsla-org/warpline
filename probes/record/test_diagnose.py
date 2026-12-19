@@ -156,6 +156,11 @@ class Manifest(unittest.TestCase):
         for copy in ("bulk.1k", "bulk.2k", "bulk.16k", "bulk.32k", "bulk.64k", "bulk.1k.x16", "beside_steps.16k", "steps_alone.16k",
                      "tensor_map.64x128.sw128"):
             self.assertEqual(by[f"g7.copy.{copy}"]["tier"], "core")
+        # a copy's latency one at a time and the engine's service at 1 to 16 in flight, each on a slot of its own (a count whose slots do not fit a CTA listed with its reason)
+        for form, kib in (("bulk.2k", 2), ("bulk.8k", 8), ("bulk.16k", 16), ("bulk.32k", 32), ("tensor_map.8k", 8)):
+            self.assertEqual((by[f"g7.copy.latency.{form}"]["tier"], by[f"g7.copy.latency.{form}"]["supported"]), ("core", True))
+            for n in (1, 2, 4, 8, 16):
+                self.assertEqual(by[f"g7.copy.service.{form}.n{n}"]["supported"], n * kib <= 200, (form, n))
         for fill in ("all255", "mixed"):
             self.assertEqual(by[f"g7.bf16_gram.{fill}"]["tier"], "optional")
         shapes = [c for c in by if c.startswith("g7.tcgen05_cp.shape.")]
@@ -174,7 +179,11 @@ class Manifest(unittest.TestCase):
         by = {c["case"]: c for c in self.cases if c["group"] == 7}
         ids = [f"g7.pipe.{k}" for k in ("ts.resident.n72", "ss.resident.n72", "ts.staged.n72.s2.own", "ts.staged.n72.s3.own", "ts.staged.n72.s2.shared",
                                         "ss.staged.n72.s2.own", "ts.staged.n136.s2.own", "narrow.ts.staged.s2.own", "ts.staged.n72.s2.own.beside_fragment")]
-        self.assertEqual(len([c for c in by if c.startswith("g7.pipe.")]), len(ids))
+        # the third request's ring depth: 4 and 5 stages, the narrow form at 4 and 8, the coefficients as one tile-mode copy (6 stages do not fit a CTA)
+        ids += ["g7.pipe.ts.staged.n72.s4.own", "g7.pipe.ts.staged.n72.s5.own", "g7.pipe.narrow.ts.staged.s4.own", "g7.pipe.narrow.ts.staged.s8.own",
+                "g7.pipe.ts.staged.n72.s4.own.coef_map"]
+        self.assertFalse(by["g7.pipe.ts.staged.n72.s6.own"]["supported"])
+        self.assertEqual(len([c for c in by if c.startswith("g7.pipe.")]), len(ids) + 1)
         ids += ["g7.route.tcgen05_cp.alone", "g7.route.tcgen05_cp.beside_ts.every1", "g7.route.tcgen05_cp.beside_ts.every32",
                 "g7.route.tensor_map.alone", "g7.route.tensor_map.beside_ss"]
         self.assertEqual(len([c for c in by if c.startswith("g7.route.")]), 5)

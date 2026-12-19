@@ -518,6 +518,31 @@ std::vector<DiagCase> sm100a_cases() {
   v.push_back(diag_case("g7.copy.bulk.1k.x16", 7, Tier::core, intra_copy_case, {kCopyBulk, 1024, 16},
                         "\"copy\": \"cp.async.bulk\", \"bytes\": 1024, \"copies_a_slot\": 16, \"slots_in_flight\": 2, \"source\": \"l2\"",
                         "16 1-D bulk copies of 1 KiB a slot from one lane: its own copies a cycle", 0.4));
+  //: A COPY'S LATENCY AND THE ENGINE'S SERVICE APART (the intra's third request, case 2): `cp.async.bulk` of 2, 8, 16 and 32 KiB and the tile-mode tensor-map copy of 8 KiB (64 rows x 128
+  //: bytes, swizzle 128B) from the warmed table, every SM copying: the latency one copy at a time (issue to the waiting warp's return), the service at 1, 2, 4, 8 and 16 copies in flight
+  //: each on a slot of its own (the counts whose slots fit a CTA's 227 KiB; the others listed with their reason)
+  for (int mode : {0, 1})
+    for (int kib : mode ? std::initializer_list<int>{8} : std::initializer_list<int>{2, 8, 16, 32}) {
+      const std::string form = mode ? "tensor_map." + num(kib) + "k" : "bulk." + num(kib) + "k";
+      const std::string what = mode ? "the tile-mode tensor-map copy of 8 KiB (64 rows x 128 bytes, swizzle 128B)" : "cp.async.bulk of " + num(kib) + " KiB";
+      v.push_back(diag_case("g7.copy.latency." + form, 7, Tier::core, copy_ls_case, {mode, kib * 1024, 1, 1},
+                            "\"copy\": \"" + form + "\", \"in_flight\": 1, \"measure\": \"latency\"",
+                            what + " from a warmed table, one at a time on one slot: the cycles from its issue to its barrier's completion seen by a waiting warp, every SM copying", 0.5));
+      isolate(true);
+      for (int n : {1, 2, 4, 8, 16}) {
+        const std::string id = "g7.copy.service." + form + ".n" + num(n);
+        if (n * kib > 200) {
+          omitted(id, 7, "\"copy\": \"" + form + "\", \"in_flight\": " + num(n) + ", \"measure\": \"service\"",
+                  num(n) + " slots of " + num(kib) + " KiB are " + num(n * kib) + " KiB, past a CTA's 227 KiB with its barriers");
+          continue;
+        }
+        v.push_back(diag_case(id, 7, Tier::core, copy_ls_case, {mode, kib * 1024, n, 0},
+                              "\"copy\": \"" + form + "\", \"in_flight\": " + num(n) + ", \"measure\": \"service\"",
+                              what + " from a warmed table, " + num(n) + " in flight each on a slot of its own, issued back to back (a slot's next copy once its last has landed): the cycles a copy and the bytes a cycle an SM, every SM copying",
+                              0.6));
+        isolate(true);
+      }
+    }
   v.push_back(diag_case("g7.copy.beside_steps.16k", 7, Tier::core, intra_copy_case, {kCopyBesideSteps, 16384, 1},
                         "\"copy\": \"cp.async.bulk\", \"bytes\": 16384, \"steps\": \"8 x m128n64k32 SS, B the copied tile\", \"source\": \"l2\"",
                         "16 KiB copies, each the B operands of 8 integer SS steps (its barrier waited first, their commit freeing it)", 0.4));
@@ -547,6 +572,7 @@ std::vector<DiagCase> sm100a_cases() {
            ", \"side\": \"" + kPipeSideNames[side] + "\", \"route_alone\": " + (alone ? "true" : "false");
     if (source) out += std::string(", \"source\": \"") + kSources[source] + "\"";
     if (side == kRouteCp && !alone) out += ", \"cp_every\": " + num(static_cast<int>((code >> 32) & 0xFFFF));
+    if ((code >> 27) & 1) out += ", \"coefficients\": \"one tile-mode tensor-map copy of 32 KiB\"";
     if (side >= kPipeDrain)
       out += ", \"drain_warps\": " + num(static_cast<int>((code >> 16) & 0xFF)) + ", \"load_columns\": " + num(static_cast<int>((code >> 4) & 0xFFF)) +
              ", \"part\": \"" + kParts[code & 15] + "\", \"order\": \"" + (((code >> 24) & 1) ? "row_first" : "interleaved") +
@@ -569,6 +595,20 @@ std::vector<DiagCase> sm100a_cases() {
            "CTA's own 512 KiB region of a warmed table, " + kLevels, 1);
   pipe_add("g7.pipe.ts.staged.n72.s3.own", true, true, 72, 3, kPipeNone, false,
            "the kernel's form with 3 stages in flight, the copies from each CTA's own region, " + kLevels, 1);
+  //: THE RING'S DEPTH (the intra's third request, case 1): the coefficients and the values separate rings of one depth (a stage's coefficients released at the commit of its tile pair's
+  //: last Gram level, its values at the value group's), the Grams one tile pair ahead, at 4 and 5 stages (the read block is not in shared memory there: its A is in tensor memory); 6 stages
+  //: (251,904 bytes) do not fit a CTA's 227 KiB; and the narrow form at 4 and 8; and at 4 stages the coefficients of a tile pair as ONE tile-mode copy of 32 KiB
+  for (int stages : {4, 5})
+    pipe_add("g7.pipe.ts.staged.n72.s" + num(stages) + ".own", true, true, 72, stages, kPipeNone, false,
+             "the kernel's form with " + num(stages) + " stages in flight (the coefficients' and the values' rings apart, no read block in shared memory), the copies from each CTA's own region, " + kLevels, 1);
+  omitted("g7.pipe.ts.staged.n72.s6.own", 7, "\"stages\": 6, \"wide\": true, \"ts\": true, \"n\": 72",
+          "6 stages of 41,984 bytes (a tile pair's 32 KiB of coefficients, 8 KiB of values and 1 KiB of ones) are 251,904 bytes, past a CTA's 227 KiB (232,448): 5 stages is the deepest ring that fits");
+  for (int stages : {4, 8})
+    pipe_add("g7.pipe.narrow.ts.staged.s" + num(stages) + ".own", false, true, 72, stages, kPipeNone, false,
+             "NARROW: three 16-digit levels, 3 i8 steps, the stage's coefficients one copy of 3 KiB, A in tensor memory, " + num(stages) + " stages in flight, the copies from each CTA's own region", 1);
+  pipe_add("g7.pipe.ts.staged.n72.s4.own.coef_map", true, true, 72, 4, kPipeNone, false,
+           "the kernel's form with 4 stages, the tile pair's two levels' coefficients as ONE tile-mode tensor-map copy of 32 KiB (a box of 256 bytes x 128 rows) in place of two bulk copies of 16 KiB, " + kLevels,
+           1, pipe_code(0, 0, 0, false, false, false) | (1ll << 27));
   pipe_add("g7.pipe.ts.staged.n72.s2.shared", true, true, 72, 2, kPipeNone, false,
            "the kernel's form with every CTA the same region (L2 at its easiest), " + kLevels, 2);
   pipe_add("g7.pipe.ss.staged.n72.s2.own", true, false, 72, 2, kPipeNone, false,
@@ -876,11 +916,12 @@ std::vector<DiagCase> sm100a_cases() {
     }
   // ---- the producer's follow-up: what binds the fed step (the port alone, the stage size), a weight stage used twice, the values'
   // store staged token-major
-  const auto fed2_add = [&](const std::string& id, int form, int n, int depth, int kb, int h, int big, const std::string& words) {
-    v.push_back(diag_case(id, 9, Tier::core, pd_fed2_case, {form, n, depth, kb, h, big},
+  const auto fed2_add = [&](const std::string& id, int form, int n, int depth, int kb, int h, int big, const std::string& words, int a32 = 0) {
+    v.push_back(diag_case(id, 9, Tier::core, pd_fed2_case, {form, n, depth, kb, h, big, a32},
                           std::string("\"form\": \"") + kFedFormNames[form] + "\", \"m\": 128, \"n\": " + num(n) + ", \"k\": 16, \"depth\": " +
                               num(depth) + ", \"stage_k\": " + (form == kFedPort ? std::string("null") : num(kb)) + ", \"hidden\": " +
                               (h ? num(h) : std::string("null")) + ", \"b_source\": \"" + (big ? "hbm" : "l2") + "\"" +
+                              (form == kFedResident || form == kFedTwoA || form == kFedPort ? std::string() : std::string(", \"a_source\": \"") + (a32 ? "l2, a warmed 32 MiB" : "hbm, 512 MiB") + "\"") +
                               (form == kFedPort ? ", \"tile_bytes\": " + num(kb * 1024) : std::string("")),
                           words, 0.6));
     isolate(true);
@@ -896,6 +937,27 @@ std::vector<DiagCase> sm100a_cases() {
   fed2_add("g9.fed.resident.n256.k128.d2", kFedResident, 256, 2, 128, 256, 0, "A resident (hidden 256), B in K-128 stages, depth 2");
   fed2_add("g9.fed.two_a.n256.d2", kFedTwoA, 256, 2, 64, 0, 0,
            "two resident A blocks, each K-64 B stage's four steps issued for both into two accumulators (512 columns)");
+  //: THE REAL-WIDTH FORMS (the producer's third request): two token blocks a CTA both streamed (a stage two A tiles and one B tile, K-64 stages at depth 2 and 3, K-96 at depth 2
+  //: where K-128's 256 KiB does not fit), A from a warmed 32 MiB table and the 512 MiB one, B from the 16 MiB table and the 512 MiB one
+  for (int nn : {256, 192})
+   for (int kb : {64, 96})
+    for (int depth : (kb == 64 ? std::initializer_list<int>{2, 3} : std::initializer_list<int>{2}))
+      for (int a32 : {1, 0})
+        for (int big : {0, 1})
+          fed2_add("g9.fed.two_a_stream.n" + num(nn) + ".k" + num(kb) + ".d" + num(depth) + (a32 ? ".a32m" : ".a512m") + (big ? ".b512m" : ".b16m"), kFedTwoAStream, nn, depth, kb, 0, big,
+                   "M128 N" + num(nn) + " K16 SS, two token blocks both streamed: a stage is two A tiles (128 rows x K " + num(kb) + ") and one B tile (" + num(nn) + " rows), each stage's " + num(2 * kb / 16) +
+                       " steps issued for both blocks into two accumulators (" + num(2 * nn) + " columns), depth " + num(depth) + ", K " + (kb == 96 ? "4,032" : "4,096") + " a tile; A " +
+                       (a32 ? "from a warmed 32 MiB table" : "from the 512 MiB table") + ", B " + (big ? "from the 512 MiB table" : "from the 16 MiB table"),
+                   a32);
+  omitted("g9.fed.two_a_stream.n256.k128.d2", 9, "\"form\": \"two_a_stream\", \"n\": 256, \"stage_k\": 128, \"depth\": 2",
+          "a K-128 stage is two A tiles of 32 KiB and a B tile of 64 KiB (128 KiB), two of them 256 KiB past a CTA's 227 KiB: the K-96 stage (48 + 48 KiB, `g9.fed.two_a_stream.n256.k96.d2.*`) is the request's fallback");
+  //: ONE TOKEN BLOCK: the ring's depth (2, 3 and 4 K-64 stages) with A from the warmed 32 MiB table and B from the 16 MiB one, and the resident form's depth 3 and 4 (160 and 192 KiB)
+  for (int depth : {2, 3, 4})
+    fed2_add("g9.fed.stream.n256.k64.d" + num(depth) + ".a32m.b16m", kFedStream, 256, depth, 64, 0, 0,
+             "M128 N256 K16 SS, A and B both streamed in K-64 stages (16 KiB and 32 KiB), depth " + num(depth) + ", K 4,096 a tile, A from a warmed 32 MiB table, B from the 16 MiB one", 1);
+  for (int depth : {3, 4})
+    fed2_add("g9.fed.resident.n256.k64.d" + num(depth), kFedResident, 256, depth, 64, 256, 0,
+             "A resident (hidden 256, 64 KiB), B in K-64 stages of 32 KiB, depth " + num(depth) + " (" + num(64 + 32 * depth) + " KiB)");
   fed2_add("g9.fed.stream_a2.n256.d2.l2", kFedStreamA2, 256, 2, 64, 0, 0,
            "both streamed (hidden 4,096), each K-64 A stage used for two B stages (two column tiles, two accumulators), depth 2");
   omitted("g9.fed.stream_a2.n256.d3.l2", 9, "\"form\": \"stream_a2\", \"n\": 256, \"depth\": 3",
@@ -944,7 +1006,7 @@ std::vector<DiagCase> sm100a_cases() {
   isolate(true);
   // ---- the TS fed step by tcgen05.cp (A by tile-mode load into shared memory, moved into tensor memory) and the supply by per-thread copies
   for (int depth : {2, 4}) {
-    v.push_back(diag_case("g9.ts.cp.d" + num(depth) + ".a32m", 9, Tier::core, pd_ts_case, {depth},
+    v.push_back(diag_case("g9.ts.cp.d" + num(depth) + ".a32m", 9, Tier::core, pd_ts_case, {depth, 0},
                           "\"form\": \"ts_fed\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) +
                               ", \"a_path\": \"tile-mode load, tcgen05.cp into the tensor-memory ring\", \"a_source\": \"l2, a warmed 32 MiB\"",
                           "the TS fed step, A by tile-mode load into shared memory then tcgen05.cp (one a K16 step) into the tensor-memory ring, B by tile-mode loads, depth " +
@@ -952,6 +1014,12 @@ std::vector<DiagCase> sm100a_cases() {
                           0.8));
     isolate(true);
   }
+  //: A's SOURCE APART FROM A's PATH: the same step with A from the 512 MiB table
+  v.push_back(diag_case("g9.ts.cp.d4.a512m", 9, Tier::core, pd_ts_case, {4, 1},
+                        "\"form\": \"ts_fed\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": 4, \"a_path\": \"tile-mode load, tcgen05.cp into the tensor-memory ring\", \"a_source\": \"hbm, 512 MiB\"",
+                        "the TS fed step at depth 4, A by tile-mode load into shared memory then tcgen05.cp into the tensor-memory ring, A from the 512 MiB table (`g9.ts.cp.d4.a32m` is the warmed 32 MiB one)",
+                        0.8));
+  isolate(true);
   for (int depth : {2, 3, 4}) {
     v.push_back(diag_case("g9.cpa.w4.d" + num(depth), 9, Tier::core, pd_cpa_case, {0, 4, depth},
                           "\"form\": \"cp_async_stream\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) + ", \"supply_warps\": 4"

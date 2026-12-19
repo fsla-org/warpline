@@ -92,17 +92,18 @@ using PdTsKernel = void (*)(const CUtensorMap, const CUtensorMap, const uint8_t*
 
 inline PdTsKernel pd_ts_of(int depth) { return depth == 2 ? pd_ts<2> : pd_ts<4>; }
 
-//: A TS CASE: p = {depth}
+//: A TS CASE: p = {depth, A from the 512 MiB table (1) or the warmed 32 MiB one (0)}
 inline void pd_ts_case(Diag& x, const DiagCase& c) {
   const int depth = static_cast<int>(c.p[0]);
+  const bool big = c.p[1] != 0;
   PdTables& tb = pd_tables();
   PdFed2Args q{};
   q.tiles = x.quick ? 2 : 8;
   q.b_mask = 2048 / 256 - 1;
   q.b_spread = 0;
-  q.a_mask = 31;
-  uint16_t* atab = pd_a32();
-  const CUtensorMap amap = pd_map(atab, 4096, 4096, 64, 128, true);
+  q.a_mask = big ? 511 : 31;
+  uint16_t* atab = big ? tb.a_big : pd_a32();
+  const CUtensorMap amap = pd_map(atab, 4096, big ? 65536 : 4096, 64, 128, true);
   const CUtensorMap bmap = pd_map(tb.b_l2, 4096, 2048, 64, 256, true);
   PdTsKernel k = pd_ts_of(depth);
   const int dynamic = std::max(kDiagOccupy, depth * 49152);

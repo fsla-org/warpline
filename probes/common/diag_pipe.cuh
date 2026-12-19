@@ -52,7 +52,8 @@ __host__ __device__ constexpr bool pipe_is_frag(int side) { return side == kPipe
 //: TS pipeline's weights and accumulator (N72: columns 232 on; whose read block starts at 384, so 72 columns fit beside it and 136 alone)
 constexpr int kPipeDrainAcc = 232, kPipeDrainFirst = 4;
 //: a drain case's code (the case's last parameter): its parts (low 4 bits), columns a load (bits 4 to 15), warps (16 to 23), ROW FIRST
-//: (bit 24, the kernel `kPipeDrainRow`), 128 channels (bit 25), one SM in eight (bit 26), a route's `cp_every` (bits 32 to 47)
+//: (bit 24, the kernel `kPipeDrainRow`), 128 channels (bit 25), one SM in eight (bit 26), the coefficients as one tile-mode copy (bit 27),
+//: a route's `cp_every` (bits 32 to 47)
 constexpr long long pipe_code(int dw, int dc, int parts, bool row_first, bool wide_rows, bool eighth, int cp_every = 0) {
   return (static_cast<long long>(cp_every) << 32) | (eighth ? 1ll << 26 : 0) | (wide_rows ? 1ll << 25 : 0) | (row_first ? 1ll << 24 : 0) |
          (static_cast<long long>(dw) << 16) | (static_cast<long long>(dc) << 4) | parts;
@@ -62,6 +63,11 @@ __host__ __device__ constexpr int pipe_steps(bool wide) { return wide ? 16 : 3; 
 __host__ __device__ constexpr int pipe_tiles(bool wide) { return wide ? 2 : 3; }
 //: the shared read block (WIDE a term's 64 KiB; NARROW three slices of a 16-digit block and a zero half each)
 __host__ __device__ constexpr int pipe_rb(bool wide) { return wide ? 65536 : 12288; }
+//: the read block in shared memory of a case: none where the TS pipeline's A is in tensor memory and a ring of 4 or more stages (the ring's stages are what shared memory is
+//: for: 5 stages of 41,984 bytes and the read block's 64 KiB do not fit a CTA's 227 KiB, and no route reads the block there)
+__host__ __device__ constexpr int pipe_rb_of(bool wide, bool ts, int side, int stages) {
+  return wide && ts && side == kPipeNone && stages >= 4 ? 0 : pipe_rb(wide);
+}
 //: a stage's coefficients (WIDE two levels' 16 KiB; NARROW 3 KiB of digits and 3 KiB of zero halves) and the bytes copied in
 __host__ __device__ constexpr int pipe_coef(bool wide) { return wide ? 32768 : 6144; }
 __host__ __device__ constexpr int pipe_coef_copied(bool wide) { return wide ? 32768 : 3072; }
@@ -169,6 +175,7 @@ struct PipeArgs {
   int pairs, blocks, iters;
   int source, dw, dc, dparts;
   int channels, every, cp_every, range_words;
+  int coef_map;  //: the coefficients of a tile pair as one tile-mode copy of 32 KiB (the kernel's `rmap`, a map of the coefficients' table), not two bulk copies
   float* rows;
   unsigned long long* holds;
   const uint8_t* coef;
@@ -354,11 +361,11 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
   extern __shared__ __align__(1024) uint8_t dyn[];
   __shared__ uint32_t base_s;
-  __shared__ __align__(8) uint64_t cfull[S], vfull[S], empty[S], vbar[2], rbar[2], gbar[3], done;
+  __shared__ __align__(8) uint64_t cfull[S], vfull[S], empty[S], cempty[S], vbar[2], rbar[2], gbar[3], done;
   __shared__ volatile int flag;
   __shared__ int counts[32];
   __shared__ int drained;
-  constexpr int rb = pipe_rb(WIDE), stg = pipe_stage(WIDE, NB), coef = pipe_coef(WIDE), steps = pipe_steps(WIDE);
+  constexpr int rb = pipe_rb_of(WIDE, TS, SIDE, STAGED ? S : 0), stg = pipe_stage(WIDE, NB), coef = pipe_coef(WIDE), steps = pipe_steps(WIDE);
   constexpr int w0 = pipe_w0(WIDE), acc = pipe_acc(WIDE), fin = pipe_frag_in(WIDE, NB), fout = fin + 64;
   uint8_t* rbm = dyn;
   uint8_t* stages = dyn + rb;
@@ -401,6 +408,7 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
       bar_init(smem_of(&cfull[i]), 1);
       bar_init(smem_of(&vfull[i]), 1);
       bar_init(smem_of(&empty[i]), 1);
+      bar_init(smem_of(&cempty[i]), 1);
     }
     for (int i = 0; i < 2; ++i) {
       bar_init(smem_of(&vbar[i]), 1);
@@ -435,7 +443,7 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
   asm volatile("tcgen05.fence::after_thread_sync;");
   const uint32_t rba = smem_of(rbm), sga = smem_of(stages);
   int count = 0, end_word = -1;
-  unsigned long long cp_cycles = 0, held = 0;
+  unsigned long long cp_cycles = 0, held = 0, wait_c = 0, wait_v = 0, wait_empty = 0;
   if (w == 0) {
     const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
     unsigned long long mine = 0;
@@ -443,7 +451,11 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
     for (int p = 0; p <= q.pairs && q.pairs > 0; ++p) {
       if (p < q.pairs) {
         const int sl = STAGED ? p % S : 0;
-        if (STAGED) dwait(smem_of(&cfull[sl]), (p / S) & 1, err);
+        if (STAGED) {
+          const unsigned long long a0 = clock64();
+          dwait(smem_of(&cfull[sl]), (p / S) & 1, err);
+          wait_c += clock64() - a0;
+        }
         asm volatile("tcgen05.fence::after_thread_sync;");
         const unsigned long long c0 = clock64();
         const uint32_t sg = sga + sl * stg;
@@ -456,11 +468,17 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
           //: a level's steps are a commit of their own (WIDE its 8, NARROW its one)
           if (!WIDE || k % 8 == 7) tc_commit_warp(smem_of(&gbar[WIDE ? k / 8 : k]), one);
         }
+        //: THE COEFFICIENT RING'S OWN RELEASE: the stage's coefficients are free at the commit of its tile pair's last level (the values' ring releases at the value group's)
+        if (STAGED) tc_commit_warp(smem_of(&cempty[sl]), one);
         mine += clock64() - c0;
       }
       if (p >= 1) {
         const int pv = p - 1, sl = STAGED ? pv % S : 0;
-        if (STAGED) dwait(smem_of(&vfull[sl]), (pv / S) & 1, err);
+        if (STAGED) {
+          const unsigned long long a0 = clock64();
+          dwait(smem_of(&vfull[sl]), (pv / S) & 1, err);
+          wait_v += clock64() - a0;
+        }
         asm volatile("tcgen05.fence::after_thread_sync;");
         const unsigned long long c0 = clock64();
         const uint64_t bd = pd_sw128(sga + sl * stg + coef);
@@ -491,6 +509,8 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
     if (lane == 0) {
       own[blockIdx.x] = mine;
       q.holds[blockIdx.x * 32] = cp_cycles;
+      q.holds[blockIdx.x * 32 + 2] = wait_c;
+      q.holds[blockIdx.x * 32 + 3] = wait_v;
       flag = 1;
     }
   } else if (w == 1 && STAGED && q.pairs > 0) {
@@ -498,17 +518,33 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
 #pragma unroll 1
       for (int p = 0; p < q.pairs; ++p) {
         const int sl = p % S, n = p / S;
-        if (n > 0) dwait(smem_of(&empty[sl]), (n - 1) & 1, err);
+        //: the coefficients wait their own ring's release (the tile pair's last Gram level), the values the value group's
+        if (n > 0) {
+          const unsigned long long a0 = clock64();
+          dwait(smem_of(&cempty[sl]), (n - 1) & 1, err);
+          wait_empty += clock64() - a0;
+        }
         const uint32_t sg = sga + sl * stg, cbar = smem_of(&cfull[sl]), vb = smem_of(&vfull[sl]);
         asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(cbar), "r"(pipe_coef_copied(WIDE)) : "memory");
         if constexpr (WIDE) {
+          if (q.coef_map) {
+            //: BOTH LEVELS' PLANES AS ONE TILE-MODE COPY: a box of 256 bytes x 128 rows (32 KiB) of the coefficients' table in place of two bulk copies of 16 KiB
+            asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                         ::"r"(sg), "l"(&rmap), "r"(0), "r"(static_cast<uint32_t>((blockIdx.x * 977u + p * 128u) % (kCopyTable / 256 - 128))), "r"(cbar) : "memory");
+          } else {
 #pragma unroll
-          for (int l = 0; l < 2; ++l)
-            asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
-                         ::"r"(sg + l * 16384), "l"(q.source ? q.coef + (q.source == 1 ? blockIdx.x : 0u) * 524288ull + ((2 * p + l) % 32) * 16384ull : q.coef + copy_offset(blockIdx.x, 2 * p + l, 16384)), "n"(16384), "r"(cbar) : "memory");
+            for (int l = 0; l < 2; ++l)
+              asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                           ::"r"(sg + l * 16384), "l"(q.source ? q.coef + (q.source == 1 ? blockIdx.x : 0u) * 524288ull + ((2 * p + l) % 32) * 16384ull : q.coef + copy_offset(blockIdx.x, 2 * p + l, 16384)), "n"(16384), "r"(cbar) : "memory");
+          }
         } else {
           asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
                        ::"r"(sg), "l"(q.source ? q.coef + (q.source == 1 ? blockIdx.x : 0u) * 524288ull + (p % 128) * 4096ull : q.coef + copy_offset(blockIdx.x, p, 4096)), "n"(3072), "r"(cbar) : "memory");
+        }
+        if (n > 0) {
+          const unsigned long long a0 = clock64();
+          dwait(smem_of(&empty[sl]), (n - 1) & 1, err);
+          wait_empty += clock64() - a0;
         }
         asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(vb), "r"(pipe_val(NB)) : "memory");
 #pragma unroll
@@ -518,6 +554,7 @@ __global__ void __launch_bounds__(SIDE == kPipeDrain ? 512 : SIDE == kPipeDrainR
                        ::"r"(sg + coef + v * 8192), "l"(&vmap), "r"(32 * (p % 4)), "r"(at), "r"(vb) : "memory");
         }
       }
+      q.holds[blockIdx.x * 32 + 1] = wait_empty;
       end_word = 0;
     }
   } else if (pipe_is_frag(SIDE) && w >= 4 && w < 12) {
@@ -619,12 +656,14 @@ inline PipeKernel pipe_of(bool wide, bool ts, int nb, int stages, int side) {
   if (side == kPipeDrainRow) return intra_pipe<true, true, 72, 2, true, kPipeDrainRow>;
   if (side == kRouteMap) return intra_pipe<true, false, 72, 2, true, kRouteMap>;
   if (side == kPipeFrag) return intra_pipe<true, true, 72, 2, true, kPipeFrag>;
-  if (!wide) return intra_pipe<false, true, 72, 2, true, kPipeNone>;
+  if (!wide) return stages == 4 ? intra_pipe<false, true, 72, 4, true, kPipeNone> : stages == 8 ? intra_pipe<false, true, 72, 8, true, kPipeNone> : intra_pipe<false, true, 72, 2, true, kPipeNone>;
   if (!ts) return stages == 0 ? intra_pipe<true, false, 72, 2, false, kPipeNone> : intra_pipe<true, false, 72, 2, true, kPipeNone>;
   if (nb == 136) return intra_pipe<true, true, 136, 2, true, kPipeNone>;
   return stages == 0 ? intra_pipe<true, true, 72, 2, false, kPipeNone>
        : stages == 2 ? intra_pipe<true, true, 72, 2, true, kPipeNone>
-                     : intra_pipe<true, true, 72, 3, true, kPipeNone>;
+       : stages == 3 ? intra_pipe<true, true, 72, 3, true, kPipeNone>
+       : stages == 4 ? intra_pipe<true, true, 72, 4, true, kPipeNone>
+                     : intra_pipe<true, true, 72, 5, true, kPipeNone>;
 }
 
 //: THE VALUES' TABLE (the destination's second 16 MiB): rows of 512 bytes, row r's bf16 1 + r % 4 throughout
@@ -775,6 +814,24 @@ inline void cp_shape_case(Diag& x, const DiagCase& c) {
   write_result(x, r);
 }
 
+//: THE COEFFICIENTS' TILE-MODE MAP: the table of ones as rows of 256 bytes, a box of 256 bytes x 128 rows (32 KiB: both levels' planes of a tile pair), no swizzle
+inline CUtensorMap pipe_coef_map(const uint8_t* table) {
+  void* entry = nullptr;
+  cudaDriverEntryPointQueryResult found{};
+  CK(cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &found));
+  CUtensorMap map{};
+  const cuuint64_t dims[2] = {256, kCopyTable / 256}, strides[1] = {256};
+  const cuuint32_t box[2] = {256, 128}, element[2] = {1, 1};
+  const CUresult r = reinterpret_cast<EncodeTiled>(entry)(&map, CU_TENSOR_MAP_DATA_TYPE_UINT8, 2, const_cast<uint8_t*>(table), dims, strides, box, element,
+                                                            CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                                                            CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  if (r != CUDA_SUCCESS) {
+    std::fprintf(stderr, "pipe_coef_map: cuTensorMapEncodeTiled refused the map (%d)\n", static_cast<int>(r));
+    std::exit(2);
+  }
+  return map;
+}
+
 //: A PIPELINE OR ROUTE CASE: p = {wide, ts, nb, stages (0: resident), side, route alone (1)}
 inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   const bool wide = c.p[0] != 0, ts = c.p[1] != 0, alone = c.p[5] != 0;
@@ -784,7 +841,7 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   const bool row_first = side == kPipeDrainRow, eighth = ((c.p[7] >> 26) & 1) != 0;
   const int channels = ((c.p[7] >> 25) & 1) ? 128 : 64, every = eighth ? 8 : 1;
   const bool drain = side >= kPipeDrain, route = pipe_is_route(side), frag = pipe_is_frag(side), staged = stages != 0 || route || frag || drain;
-  const int S_ = stages == 0 ? 2 : stages, rb = pipe_rb(wide), stg = pipe_stage(wide, nb), coef = pipe_coef(wide);
+  const int S_ = stages == 0 ? 2 : stages, rb = pipe_rb_of(wide, ts, side, stages), stg = pipe_stage(wide, nb), coef = pipe_coef(wide);
   PipeArgs q{};
   q.pairs = alone ? 0 : x.quick ? 4 : 1024;
   q.blocks = alone ? (x.quick ? 2 : 256) : 0;
@@ -822,7 +879,9 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
     q.coef = coef_own;
     vmap = head_map(value_own, static_cast<uint64_t>(S) * 256);
   }
-  const CUtensorMap rmap = read_block_map(x.d.src);
+  const bool coef_map = ((c.p[7] >> 27) & 1) != 0;
+  q.coef_map = coef_map;
+  const CUtensorMap rmap = coef_map ? pipe_coef_map(ones) : read_block_map(x.d.src);
   PipeKernel k = pipe_of(wide, ts, nb, stages, side);
   const int dynamic = std::max(kDiagOccupy, rb + S_ * stg + kPipeCheckB + 1024);
   occupy(k, dynamic - kDiagOccupy);
@@ -958,6 +1017,23 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
     r.add("fragment_cycles", "a fragment warp's cycles a fragment (its end over its fragments, 2 a trip; last launch's count)",
           cycles(x, t, std::max(1.0, 2 * iters), [](const Sample& a) { return std::max(a.stamps[2], a.stamps[3]); }));
   }
+  if (staged && q.pairs > 0 && side == kPipeNone) {
+    //: THE RING'S WAITS (the last launch's): the issuer's cycles waiting on a stage's coefficients and on its values, and the copy lane's waiting on a released stage (a stage's
+    //: coefficients released at its last Gram level's commit, its values at the value group's)
+    std::vector<unsigned long long> h(static_cast<size_t>(S) * 32);
+    CK(cudaMemcpy(h.data(), q.holds, h.size() * 8, cudaMemcpyDeviceToHost));
+    double wc = 0, wv = 0, we = 0;
+    for (int cta = 0; cta < S; ++cta) {
+      wc += static_cast<double>(h[cta * 32 + 2]) / (static_cast<double>(S) * q.pairs);
+      wv += static_cast<double>(h[cta * 32 + 3]) / (static_cast<double>(S) * q.pairs);
+      we += static_cast<double>(h[cta * 32 + 1]) / (static_cast<double>(S) * q.pairs);
+    }
+    r.add("issuer_cycles_waiting_on_coefficients_per_tile_pair", "the issuer's cycles a tile pair waiting on a stage's coefficient barrier (the last launch's)", std::vector<double>(t.size(), wc));
+    r.add("issuer_cycles_waiting_on_values_per_tile_pair", "the issuer's cycles a tile pair waiting on a stage's values barrier (the last launch's)", std::vector<double>(t.size(), wv));
+    r.add("copy_lane_cycles_waiting_on_released_stage_per_tile_pair", "the copy lane's cycles a tile pair waiting on a released stage (coefficients and values, the last launch's)", std::vector<double>(t.size(), we));
+    r.member("stages", std::to_string(S_));
+    r.member("coefficients_by", coef_map ? "\"one tile-mode tensor-map copy of 32 KiB (a box of both levels' planes)\"" : "\"bulk copies: a level's 16 KiB each\"");
+  }
   const bool beside_cp = side == kRouteCp && !alone;
   if (route && !beside_cp) {
     double blocks = 0;
@@ -1033,6 +1109,149 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
                "{\"mean\": " + json_number(held / std::max(1.0, passes)) + ", \"unit\": \"cycles from a row's first load issued to the wait's return, the accumulator's release, a pass (last launch, the clock counter)\"}");
   }
   r.member("tile_pairs", std::to_string(q.pairs));
+  write_result(x, r);
+}
+
+// ---- A COPY'S LATENCY AND THE COPY ENGINE'S SERVICE, APART (the intra's third request, case 2)
+
+//: `copy_ls<MODE, C>`: one CTA an SM copies from the warmed table (`word_of`'s words): MODE 0 the 1-D bulk copy of C bytes (`cp.async.bulk.shared::cta.global`), MODE 1 the tile-mode
+//: tensor-map copy of 8 KiB (64 rows x 128 bytes, swizzle 128B). LATENCY (`latency`): one copy at a time on one slot, warp 0's lane stamping the counter before it issues, warp 1's lane
+//: waiting the copy's barrier and reading the counter as the wait returns (its cycles summed), the next copy issued once the wait has returned. SERVICE: `inflight` copies each on a slot and a
+//: barrier of its own, the lane issuing back to back and issuing a slot's next copy once that slot's has landed, `copies` in all, its cycles first issue to the last landing summed
+//: into `held`; the slots' last copies are dumped after the span.
+template <int MODE, int C>
+__global__ void __launch_bounds__(64, 1) copy_ls(const __grid_constant__ CUtensorMap map, const uint8_t* table, int copies, int inflight, int latency, unsigned long long* held,
+                                                  uint32_t* land, uint32_t* err, Span* s) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ __align__(8) uint64_t bars[16], ack;
+  __shared__ volatile unsigned long long t0s;
+  if (threadIdx.x == 0) {
+    for (int i = 0; i < 16; ++i) bar_init(smem_of(&bars[i]), 1);
+    bar_init(smem_of(&ack), 1);
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  __syncthreads();
+  span_begin(s);
+  const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
+  const uint32_t slots = smem_of(dyn);
+  const auto issue = [&](int g, int sl) {
+    const uint32_t dst = slots + sl * C, bar = smem_of(&bars[sl]);
+    asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(C) : "memory");
+    if constexpr (MODE == 1) {
+      const uint32_t at = copy_offset(blockIdx.x, g, 64 * 512) / 512;
+      asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                   ::"r"(dst), "l"(&map), "r"(32 * (g % 4)), "r"(at), "r"(bar) : "memory");
+    } else {
+      asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+                   ::"r"(dst), "l"(table + copy_offset(blockIdx.x, g, C)), "n"(C), "r"(bar) : "memory");
+    }
+  };
+  if (latency) {
+    if (w == 0 && lane == 0) {
+#pragma unroll 1
+      for (int g = 0; g < copies; ++g) {
+        if (g > 0) dwait(smem_of(&ack), (g - 1) & 1, err);
+        t0s = clock64();
+        issue(g, 0);
+      }
+    } else if (w == 1 && lane == 0) {
+      unsigned long long total = 0;
+#pragma unroll 1
+      for (int g = 0; g < copies; ++g) {
+        dwait(smem_of(&bars[0]), g & 1, err);
+        const unsigned long long t1 = clock64();
+        total += t1 - t0s;
+        bar_arrive(smem_of(&ack));
+      }
+      held[blockIdx.x] = total;
+    }
+  } else if (w == 0 && lane == 0) {
+    const unsigned long long c0 = clock64();
+#pragma unroll 1
+    for (int g = 0; g < copies; ++g) {
+      const int sl = g % inflight, n = g / inflight;
+      if (n > 0) dwait(smem_of(&bars[sl]), (n - 1) & 1, err);
+      issue(g, sl);
+    }
+    //: every slot's last copy landed
+#pragma unroll 1
+    for (int sl = 0; sl < inflight && sl < copies; ++sl) {
+      const int last = (copies - 1 - sl) / inflight;
+      dwait(smem_of(&bars[sl]), last & 1, err);
+    }
+    held[blockIdx.x] = clock64() - c0;
+  }
+  span_end(s);
+  __syncthreads();
+  for (uint32_t i = threadIdx.x; i < static_cast<uint32_t>(inflight) * C / 4; i += 64)
+    land[static_cast<size_t>(blockIdx.x) * (static_cast<size_t>(inflight) * C / 4) + i] = reinterpret_cast<const uint32_t*>(dyn)[i];
+#endif
+}
+
+using CopyLsKernel = void (*)(const CUtensorMap, const uint8_t*, int, int, int, unsigned long long*, uint32_t*, uint32_t*, Span*);
+inline CopyLsKernel copy_ls_of(int mode, int bytes) {
+  if (mode == 1) return copy_ls<1, 8192>;
+  return bytes == 2048 ? copy_ls<0, 2048> : bytes == 8192 ? copy_ls<0, 8192> : bytes == 16384 ? copy_ls<0, 16384> : copy_ls<0, 32768>;
+}
+
+//: A COPY LATENCY OR SERVICE CASE: p = {mode (0 bulk, 1 tensor map), bytes, copies in flight, latency (1) or service (0)}. Every slot's last copy held word for word (the tensor-map copy's
+//: 16-byte chunk c of row r at chunk c ^ (r % 8) of the 128-byte row: SWIZZLE_128B, the slot 1,024-byte aligned)
+inline void copy_ls_case(Diag& x, const DiagCase& c) {
+  const int mode = static_cast<int>(c.p[0]), bytes = static_cast<int>(c.p[1]), inflight = static_cast<int>(c.p[2]), latency = static_cast<int>(c.p[3]);
+  const int S = x.d.sms, copies = x.quick ? 16 : latency ? 2048 : 4096;
+  Result r;
+  r.c = &c;
+  CopyLsKernel k = copy_ls_of(mode, bytes);
+  const int dynamic = std::max(kDiagOccupy, inflight * bytes + 1024);
+  occupy(k, dynamic - kDiagOccupy);
+  const CUtensorMap map = head_map(x.d.src);
+  const uint8_t* table = reinterpret_cast<const uint8_t*>(x.d.src);
+  unsigned long long* held = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{1} << 23));
+  uint32_t* land = x.scratch;
+  std::vector<Sample> t = timed(x, S, [&] { k<<<S, 64, dynamic>>>(map, table, copies, inflight, latency, held, land, x.err, x.d.spans); }, kDiagRepeats, true);
+  std::vector<uint32_t> got(static_cast<size_t>(S) * inflight * bytes / 4);
+  CK(cudaMemcpy(got.data(), land, got.size() * 4, cudaMemcpyDeviceToHost));
+  long long wrong = 0, checked = 0;
+  for (int cta = 0; cta < S; ++cta)
+    for (int sl = 0; sl < inflight; ++sl) {
+      const int g = sl + inflight * ((copies - 1 - sl) / inflight);
+      for (int i = 0; i < bytes / 4; ++i, ++checked) {
+        uint64_t from;
+        size_t at = static_cast<size_t>(cta) * inflight * bytes / 4 + static_cast<size_t>(sl) * bytes / 4;
+        if (mode == 1) {
+          const int row = i / 32, chunk = (i % 32) / 4, in = i % 4;
+          from = static_cast<uint64_t>(copy_offset(cta, g, 64 * 512) / 512 + row) * 128 + 32 * (g % 4) + chunk * 4 + in;
+          at += static_cast<size_t>(row) * 32 + (chunk ^ (row % 8)) * 4 + in;
+        } else {
+          from = copy_offset(cta, g, bytes) / 4 + i;
+          at += i;
+        }
+        wrong += got[at] != word_of(from);
+      }
+    }
+  r.check(counted(wrong, checked, "words of every slot's last copy (the table's words; the tensor-map copy at its swizzled place)"));
+  r.check(waits_check(x, S));
+  std::vector<unsigned long long> h(S);
+  CK(cudaMemcpy(h.data(), held, S * 8, cudaMemcpyDeviceToHost));
+  double mean = 0;
+  for (unsigned long long v : h) mean += static_cast<double>(v) / S;
+  const double ghz = card_ghz(x);
+  if (latency) {
+    r.add("latency_cycles", "cycles from a copy's issue (the counter read by the issuing lane before it) to the waiting warp's wait returning, one copy at a time (the last launch's mean over its copies and CTAs)",
+          std::vector<double>(t.size(), mean / copies));
+    r.add("cycles_per_round", "cycles a copy, issue to the next issue (the launch's span over its copies: the latency and the wait's hand-back)", span_cycles(x, t, copies));
+  } else {
+    r.add("cycles_per_copy", "cycles a copy at this count in flight (the issuing lane's first issue to the last landing, over the copies; the last launch's mean over the CTAs)",
+          std::vector<double>(t.size(), mean / copies));
+    std::vector<double> bpc;
+    for (size_t i = 0; i < t.size(); ++i) bpc.push_back(static_cast<double>(copies) * bytes / mean);
+    r.add("bytes_per_cycle", "the copies' bytes a cycle an SM at this count in flight", bpc);
+  }
+  r.member("copies", std::to_string(copies));
+  r.member("in_flight", std::to_string(inflight));
+  r.member("bytes_a_copy", std::to_string(bytes));
+  (void)ghz;
   write_result(x, r);
 }
 

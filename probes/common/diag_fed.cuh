@@ -11,6 +11,9 @@
 //     issued for both blocks into two accumulators (columns 0 and N);
 //   STREAM: A and B both streamed in stages of K KB (32: a 64-byte box, SWIZZLE_64B; 64 and 128: 128-byte boxes, SWIZZLE_128B), K
 //     4,096 a tile, A from the 512 MiB table, B from the 16 MiB one (`pd_fed`'s `stream.l2` at another stage size);
+//   TWO_A_STREAM: both token blocks STREAMED (the real width: hidden 4,096): a stage is two A tiles (a token block's own, 128 rows x K KB) and one B tile
+//     (N rows), each stage's steps issued for both blocks into two accumulators (columns 0 and N), K 4,096 a tile (K 96: 4,032, 42 stages of three
+//     64-byte boxes, SWIZZLE_64B);
 //   STREAM_A2: each K-64 stage of A used for two B stages (two column tiles, B rows b and b + N, two accumulators);
 //   PORT: THE PORT ALONE: the static chain (A 16 KiB and B 32 KiB resident, never reloaded, a K-64 stage's four steps over and
 //     over) beside tile loads into shared memory the chain does not read (KB the tile's KiB: 32 = 256 rows x 128 bytes, 64 = 128
@@ -26,8 +29,8 @@
 
 namespace probes {
 
-enum PdFedForm : int { kFedResident = 0, kFedTwoA = 1, kFedStream = 2, kFedStreamA2 = 3, kFedPort = 4 };
-constexpr const char* kFedFormNames[] = {"resident", "two_a", "stream", "stream_a2", "port"};
+enum PdFedForm : int { kFedResident = 0, kFedTwoA = 1, kFedStream = 2, kFedStreamA2 = 3, kFedPort = 4, kFedTwoAStream = 5 };
+constexpr const char* kFedFormNames[] = {"resident", "two_a", "stream", "stream_a2", "port", "two_a_stream"};
 
 //: a K-major SWIZZLE_64B descriptor: 8-row atoms of 512 bytes (SBO), the layout mode 4 at bits 61 to 63
 __device__ __forceinline__ uint64_t pd_sw64(uint32_t addr) {
@@ -37,6 +40,7 @@ __device__ __forceinline__ uint64_t pd_sw64(uint32_t addr) {
 template <int KB>
 __device__ __forceinline__ uint64_t fed_desc(uint32_t stage, int rows, int j) {
   if constexpr (KB == 32) return pd_sw64(stage) + 2 * j;
+  else if constexpr (KB == 96) return pd_sw64(stage + (j / 2) * rows * 64) + 2 * (j % 2);
   else return pd_sw128(stage + (j / 4) * rows * 128) + 2 * (j % 4);
 }
 
@@ -50,12 +54,15 @@ __host__ __device__ constexpr int fed_slot(int form, int n, int kb) {
   return form == kFedPort ? kb * 1024
        : form == kFedResident || form == kFedTwoA ? fed_op(n, kb)
        : form == kFedStreamA2 ? fed_op(128, kb) + 2 * fed_op(n, kb)
+       : form == kFedTwoAStream ? 2 * fed_op(128, kb) + fed_op(n, kb)
                                : fed_op(128, kb) + fed_op(n, kb);
 }
-__host__ __device__ constexpr int fed_k(int form, int h) { return form == kFedResident ? h : form == kFedTwoA ? 256 : form == kFedPort ? 64 : 4096; }
+__host__ __device__ constexpr int fed_k(int form, int h, int kb = 64) {
+  return form == kFedResident ? h : form == kFedTwoA ? 256 : form == kFedPort ? 64 : kb == 96 ? 4032 : 4096;
+}
 //: the steps a stage issues (both blocks' or both tiles' where two)
 __host__ __device__ constexpr int fed_steps(int form, int kb) {
-  return (form == kFedTwoA || form == kFedStreamA2 ? 2 : 1) * (kb / 16);
+  return (form == kFedTwoA || form == kFedStreamA2 || form == kFedTwoAStream ? 2 : 1) * (kb / 16);
 }
 
 struct PdFed2Args {
@@ -74,8 +81,11 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
   __shared__ __align__(8) uint64_t full[DEPTH], empty[DEPTH], a_bar, done;
   __shared__ volatile int flag;
   constexpr bool port = FORM == kFedPort, two = FORM == kFedTwoA;
-  constexpr int resident = fed_resident(FORM, H, N), slot = fed_slot(FORM, N, KB), K = fed_k(FORM, H);
-  constexpr int a_stage = FORM == kFedStream || FORM == kFedStreamA2 ? fed_op(128, KB) : 0;
+  constexpr int resident = fed_resident(FORM, H, N), slot = fed_slot(FORM, N, KB), K = fed_k(FORM, H, KB);
+  constexpr bool two_s = FORM == kFedTwoAStream;
+  constexpr int a_stage = FORM == kFedStream || FORM == kFedStreamA2 ? fed_op(128, KB) : two_s ? 2 * fed_op(128, KB) : 0;
+  //: a box's bytes a row and its K elements: 128 bytes and 64 (SWIZZLE_128B), K 96's 64 bytes and 32 (SWIZZLE_64B: three boxes a stage)
+  constexpr int kbox = KB == 96 ? 64 : 128, kstep = KB == 96 ? 32 : 64;
   constexpr int KS = port ? 1 : K / KB;
   tm_alloc(&base_s);
   if (threadIdx.x == 0) {
@@ -132,17 +142,20 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
         const uint32_t brow = pd_fed_brow(PdFedArgs{q.tiles, q.b_mask, q.b_spread, q.a_mask}, two || FORM == kFedStreamA2 ? 2 * N : N,
                                           blockIdx.x, t, gridDim.x);
         const uint32_t arow = pd_fed_arow(PdFedArgs{q.tiles, q.b_mask, q.b_spread, q.a_mask}, blockIdx.x, t, gridDim.x);
-        constexpr int boxes = KB == 128 ? 2 : 1, ncopy = FORM == kFedStreamA2 ? 2 : 1;
+        constexpr int boxes = KB == 128 ? 2 : KB == 96 ? 3 : 1, ncopy = FORM == kFedStreamA2 ? 2 : 1;
 #pragma unroll
         for (int b = 0; b < boxes; ++b) {
-          const int kc = KB * kq + 64 * b;
+          const int kc = KB * kq + kstep * b;
 #pragma unroll
           for (int c = 0; c < ncopy; ++c)
             asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
-                         ::"r"(at + a_stage + c * fed_op(N, KB) + b * N * 128), "l"(&bmap), "r"(kc), "r"(brow + c * N), "r"(bar) : "memory");
+                         ::"r"(at + a_stage + c * fed_op(N, KB) + b * N * kbox), "l"(&bmap), "r"(kc), "r"(brow + c * N), "r"(bar) : "memory");
           if constexpr (a_stage > 0)
             asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
-                         ::"r"(at + b * 128 * 128), "l"(&amap), "r"(kc), "r"(arow), "r"(bar) : "memory");
+                         ::"r"(at + b * 128 * kbox), "l"(&amap), "r"(kc), "r"(arow), "r"(bar) : "memory");
+          if constexpr (two_s)
+            asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                         ::"r"(at + fed_op(128, KB) + b * 128 * kbox), "l"(&amap), "r"(kc), "r"(arow + 128), "r"(bar) : "memory");
         }
       }
     }
@@ -185,6 +198,10 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
             for (int blk = 0; blk < 2; ++blk)
               dmma_warp_ss(d + blk * N, pd_sw128(smem_of(dyn + blk * 65536 + c * 16384)) + 2 * (j % 4), fed_desc<KB>(at, N, j), id,
                            accumulate, one);
+          } else if constexpr (two_s) {
+#pragma unroll
+            for (int blk = 0; blk < 2; ++blk)
+              dmma_warp_ss(d + blk * N, fed_desc<KB>(at + blk * fed_op(128, KB), 128, j), fed_desc<KB>(at + a_stage, N, j), id, accumulate, one);
           } else {
             const uint64_t ad = fed_desc<KB>(at, 128, j);
 #pragma unroll
@@ -204,7 +221,7 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
   }
   span_end(s);
   tm_sync();
-  tm_dump(base, 0, two || FORM == kFedStreamA2 ? 2 * N : N, dump);
+  tm_dump(base, 0, two || two_s || FORM == kFedStreamA2 ? 2 * N : N, dump);
   tm_free(base);
 #endif
 }
@@ -213,12 +230,22 @@ using PdFed2Kernel = void (*)(const CUtensorMap, const CUtensorMap, const CUtens
                               unsigned long long*, uint32_t*, Span*);
 
 //: the kernels the cases run: p = {form, N, depth, KB, H, B past the L2}
-inline PdFed2Kernel pd_fed2_of(int form, int depth, int kb) {
+inline PdFed2Kernel pd_fed2_of(int form, int depth, int kb, int n = 256) {
+  if (form == kFedTwoAStream && n == 192) {
+    if (kb == 96) return pd_fed2<192, 2, 96, kFedTwoAStream, 0>;
+    return depth == 3 ? pd_fed2<192, 3, 64, kFedTwoAStream, 0> : pd_fed2<192, 2, 64, kFedTwoAStream, 0>;
+  }
   switch (form) {
-    case kFedResident: return pd_fed2<256, 2, 128, kFedResident, 256>;
+    case kFedResident:
+      if (kb == 64) return depth == 3 ? pd_fed2<256, 3, 64, kFedResident, 256> : pd_fed2<256, 4, 64, kFedResident, 256>;
+      return pd_fed2<256, 2, 128, kFedResident, 256>;
     case kFedTwoA: return pd_fed2<256, 2, 64, kFedTwoA, 256>;
+    case kFedTwoAStream:
+      if (kb == 96) return pd_fed2<256, 2, 96, kFedTwoAStream, 0>;
+      return depth == 3 ? pd_fed2<256, 3, 64, kFedTwoAStream, 0> : pd_fed2<256, 2, 64, kFedTwoAStream, 0>;
     case kFedStream:
       if (kb == 128) return pd_fed2<256, 2, 128, kFedStream, 0>;
+      if (kb == 64) return depth == 2 ? pd_fed2<256, 2, 64, kFedStream, 0> : depth == 3 ? pd_fed2<256, 3, 64, kFedStream, 0> : pd_fed2<256, 4, 64, kFedStream, 0>;
       return depth == 4 ? pd_fed2<256, 4, 32, kFedStream, 0> : pd_fed2<256, 8, 32, kFedStream, 0>;
     case kFedStreamA2: return pd_fed2<256, 2, 64, kFedStreamA2, 0>;
     default: return kb == 32 ? pd_fed2<256, 2, 32, kFedPort, 0> : pd_fed2<256, 2, 64, kFedPort, 0>;
@@ -260,19 +287,24 @@ inline CUtensorMap fed_map64(void* base, uint64_t cols, uint64_t rows, uint32_t 
 inline void pd_fed2_case(Diag& x, const DiagCase& c) {
   const int form = static_cast<int>(c.p[0]), n = static_cast<int>(c.p[1]), depth = static_cast<int>(c.p[2]), kb = static_cast<int>(c.p[3]),
             h = static_cast<int>(c.p[4]), big = static_cast<int>(c.p[5]);
-  const bool port = form == kFedPort, two = form == kFedTwoA;
+  const bool port = form == kFedPort, two = form == kFedTwoA, two_s = form == kFedTwoAStream;
   const bool resident_a = form == kFedResident || two;
+  const bool a32 = c.p[6] != 0;
   PdTables& tb = pd_tables();
-  const int K = fed_k(form, h), cols = two || form == kFedStreamA2 ? 2 * n : n;
+  const int K = fed_k(form, h, kb), cols = two || two_s || form == kFedStreamA2 ? 2 * n : n;
   //: the B table: the resident forms' (K 256), the streamed forms' (16 MiB or the 512 MiB one)
   uint16_t* btab = resident_a || port ? tb.b_res : big ? tb.b_big : tb.b_l2;
   const uint64_t bk = resident_a || port ? 256 : 4096, brows = resident_a || port ? 4096 : big ? 65536 : 2048;
   PdFed2Args q{};
   q.tiles = x.quick ? 1 : port ? 1 : resident_a ? 1024 : 8;
   q.chain_steps = x.quick ? 64 : 65536;
-  q.b_mask = static_cast<uint32_t>(brows / (two || form == kFedStreamA2 ? 2 * n : n) - 1);
+  //: a power of two of B's row blocks (N 192: 2,048 rows hold 10 blocks of 192, 8 are used)
+  uint32_t bblocks = static_cast<uint32_t>(brows / (two || form == kFedStreamA2 ? 2 * n : n));
+  while (bblocks & (bblocks - 1)) bblocks &= bblocks - 1;
+  q.b_mask = bblocks - 1;
   q.b_spread = resident_a ? 0 : static_cast<uint32_t>(big);
-  q.a_mask = resident_a ? 0 : 511;
+  //: A's rows: the 512 MiB table's 512 token blocks, or its first 32 blocks (32 MiB, which the warm-up launch holds in the L2)
+  q.a_mask = resident_a ? 0 : a32 ? 31 : 511;
   CUtensorMap amap, bmap;
   if (port) {
     amap = pd_map(tb.a_res, 256, 128, 64, 128, true);
@@ -283,7 +315,7 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
   } else if (two) {
     amap = pd_map(pd_table_two_a(), 256, 256, 64, 128, true);
     bmap = pd_map(btab, bk, brows, 64, static_cast<uint32_t>(n), true);
-  } else if (kb == 32) {
+  } else if (kb == 32 || kb == 96) {
     amap = fed_map64(tb.a_big, 4096, 65536, 128);
     bmap = fed_map64(btab, 4096, brows, static_cast<uint32_t>(n));
   } else {
@@ -292,7 +324,7 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
   }
   //: the PORT's B map is its loads' (from the 2 MiB table, no swizzle); its resident B stage is the table's first 256 rows of K 64
   const CUtensorMap pbmap = port ? pd_map(tb.b_res, 256, 4096, 64, 256, true) : bmap;
-  PdFed2Kernel k = pd_fed2_of(form, depth, kb);
+  PdFed2Kernel k = pd_fed2_of(form, depth, kb, n);
   const int dynamic = std::max(kDiagOccupy, fed_resident(form, h, n) + depth * fed_slot(form, n, kb));
   CK(cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic));
   cudaLaunchConfig_t config{};
@@ -326,7 +358,7 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
     for (int l = 0; l < 128; ++l)
       for (int col = 0; col < cols; ++col, ++checked) {
         const int blk = col / n, cc = col % n;
-        const uint32_t ar = arow + (two ? 128 * blk : 0) + l, br = brow + (form == kFedStreamA2 ? n * blk : 0) + cc;
+        const uint32_t ar = arow + (two || two_s ? 128 * blk : 0) + l, br = brow + (form == kFedStreamA2 ? n * blk : 0) + cc;
         const long long times = port ? q.chain_steps / 4 : 1;
         const long long want = static_cast<long long>(pd_a_row(ar)) * pd_b_row(br) * uv * times;
         wrong += d[(static_cast<size_t>(cta) * 128 + l) * cols + col] != pd_bits(static_cast<float>(want));
@@ -353,7 +385,7 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
     r.add("load_bytes_per_cycle", "the loads' bytes a cycle an SM (the producer's loads over its end; alone: g9.tile." + std::to_string(kb) + "k.none.s2.shared)", bpc);
   } else {
     //: the operand bytes read from the L2 or HBM: A a CTA's own (none where resident), B a CTA's
-    const double a_bytes = resident_a ? 0 : static_cast<double>(S) * q.tiles * (K / kb) * fed_op(128, kb);
+    const double a_bytes = resident_a ? 0 : static_cast<double>(S) * q.tiles * (K / kb) * fed_op(128, kb) * (two_s ? 2 : 1);
     const double b_bytes = static_cast<double>(S) * q.tiles * (K / kb) * fed_op(n, kb) * (form == kFedStreamA2 ? 2 : 1);
     std::vector<double> bw;
     for (const Sample& a : t) bw.push_back((a_bytes + b_bytes) / a.span_ns);
