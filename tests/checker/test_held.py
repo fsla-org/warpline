@@ -137,6 +137,10 @@ class SourceLines(unittest.TestCase):
         self.assertEqual(found["first"], {0x00: ("src/a.cu", 10), 0x10: ("src/a.cu", 10), 0x20: ("src/inc.cuh", 4),
                                           0x30: ("src/inc.cuh", 4)})
 
+    def test_the_router_workers_root_is_an_execution_root_too(self):
+        text = MARKED.replace("/work/sandbox/9/execroot/_main/", "/work/")
+        self.assertEqual(readers.source_lines(text), readers.source_lines(MARKED))
+
     def test_the_remote_executors_root_is_an_execution_root_too(self):
         text = MARKED.replace("/work/sandbox/9/execroot/_main/", "/buildbuddy-execroot/")
         self.assertEqual(readers.source_lines(text), readers.source_lines(MARKED))

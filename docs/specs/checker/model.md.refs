@@ -7,7 +7,7 @@
 {"pinned_at": "3053e1731770", "reviewed": true, "sha256": "10da8e0dd62e5c29", "target": "docs/specs/checker/manifest.md#a-kernels-figures"}
 {"pinned_at": "48dd1d1db6ea", "reviewed": true, "sha256": "0d2c7799675c2cb2", "target": "docs/specs/checker/model.md#register-liveness"}
 {"pinned_at": "741f1d03c70b", "reviewed": true, "sha256": "926ea1114c683eb2", "target": "docs/specs/checker/model.md#register-pressure"}
-{"pinned_at": "e2f8e922130c", "reviewed": true, "sha256": "c8499554aa86e398", "target": "docs/specs/checker/model.md#source-lines"}
+{"pinned_at": "c75615d2a914", "reviewed": true, "sha256": "a793fb7536e6bcdd", "target": "docs/specs/checker/model.md#source-lines"}
 {"pinned_at": "46775ee137ab", "reviewed": true, "sha256": "2e80db625e43b497", "target": "docs/specs/checker/model.md#step-kinds"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "7d9f717f0ff9f3f6", "target": "docs/specs/checker/model.md#the-example-kernels-and-their-saved-outputs"}
 {"pinned_at": "e2927cbae72f", "reviewed": true, "sha256": "002a8c2d8a10c452", "target": "docs/specs/checker/model.md#the-opcode-table"}

@@ -40,8 +40,9 @@ host_compiler = rule(
 )
 
 #: a listing's source paths cut to what follows the build's execution root, at the write: `.../execroot/<workspace>/` (a local
-#: sandbox's) and `/buildbuddy-execroot/` (the remote executor's) both name the same `examples/checker/k.cu`
-CUT_EXECROOT = " | sed -E 's#\"[^\"]*/(execroot/[^/\"]+|buildbuddy-execroot)/#\"#g'"
+#: sandbox's), `/buildbuddy-execroot/` (the remote executor's) and `/work/` (the router desk worker's action root) all name the
+#: same `examples/checker/k.cu`
+CUT_EXECROOT = " | sed -E 's#\"([^\"]*/(execroot/[^/\"]+|buildbuddy-execroot)|/work)/#\"#g'"
 
 _TOOL_ATTRS = {
     "_nvcc": attr.label(default = _NVCC, allow_single_file = True, cfg = "exec"),
