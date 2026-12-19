@@ -526,13 +526,13 @@ __global__ void __launch_bounds__(kThreads, 1) intra_copy(const __grid_constant_
 
 //: the tensor map of the copies' tile-mode form: the table as rows of 512 bytes (128 words), a box of 64 rows x 128 bytes,
 //: swizzle 128B
-inline CUtensorMap head_map(void* base) {
+inline CUtensorMap head_map(void* base, uint64_t rows = kCopyTable / 512, uint32_t box_rows = 64) {
   void* entry = nullptr;
   cudaDriverEntryPointQueryResult found{};
   CK(cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &found));
   CUtensorMap map{};
-  const cuuint64_t dims[2] = {128, kCopyTable / 512}, strides[1] = {512};
-  const cuuint32_t box[2] = {32, 64}, element[2] = {1, 1};
+  const cuuint64_t dims[2] = {128, rows}, strides[1] = {512};
+  const cuuint32_t box[2] = {32, box_rows}, element[2] = {1, 1};
   const CUresult r = reinterpret_cast<EncodeTiled>(entry)(&map, CU_TENSOR_MAP_DATA_TYPE_UINT32, 2, base, dims, strides, box, element,
                                                           CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_128B,
                                                           CU_TENSOR_MAP_L2_PROMOTION_NONE, CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);

@@ -35,8 +35,15 @@
 
 namespace probes {
 
-enum PipeSide : int { kPipeNone = 0, kPipeFrag = 1, kRouteCp = 2, kRouteSt = 3, kRouteMap = 4 };
-constexpr const char* kPipeSideNames[] = {"none", "fragment", "tcgen05_cp", "ld_st", "tensor_map"};
+enum PipeSide : int { kPipeNone = 0, kPipeFrag = 1, kRouteCp = 2, kRouteSt = 3, kRouteMap = 4, kRouteStCa = 5, kRouteStNone = 6, kPipeDrain = 7,
+                      kPipeDrainFrag = 8 };
+constexpr const char* kPipeSideNames[] = {"none", "fragment", "tcgen05_cp", "ld_st", "tensor_map", "ld_st_ca", "ld_st_nohint", "drain", "drain_fragment"};
+__host__ __device__ constexpr bool pipe_is_st(int side) { return side == kRouteSt || side == kRouteStCa || side == kRouteStNone; }
+__host__ __device__ constexpr bool pipe_is_route(int side) { return side >= kRouteCp && side < kPipeDrain; }
+__host__ __device__ constexpr bool pipe_is_frag(int side) { return side == kPipeFrag || side == kPipeDrainFrag; }
+//: THE DRAIN: its accumulator (72 columns of drain_value, written once before the span) at column kPipeDrainAcc, beside the SS pipeline
+//: (whose columns end at 384)
+constexpr int kPipeDrainAcc = 400, kPipeDrainFirst = 12;
 
 __host__ __device__ constexpr int pipe_steps(bool wide) { return wide ? 16 : 3; }
 __host__ __device__ constexpr int pipe_tiles(bool wide) { return wide ? 2 : 3; }
@@ -87,6 +94,8 @@ __device__ __forceinline__ uint64_t pipe_a_desc(uint32_t rb, bool wide, int k) {
 
 struct PipeArgs {
   int pairs, blocks, iters;
+  int source, dw, dc, dparts;
+  float* rows;
   const uint8_t* coef;
   const uint8_t* table;
 };
@@ -121,8 +130,91 @@ __device__ __forceinline__ int pipe_fragment(uint32_t base, int w, int lane, vol
   return it;
 }
 
+//: ONE LOAD OF C COLUMNS a lane (no wait): `tcgen05.ld.32x32b.xC`
+template <int C>
+__device__ __forceinline__ void pipe_ldx(uint32_t at, uint32_t (&r)[C]) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  if constexpr (C == 8)
+    asm volatile("tcgen05.ld.sync.aligned.32x32b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];"
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]), "=r"(r[4]), "=r"(r[5]), "=r"(r[6]), "=r"(r[7]) : "r"(at));
+  else
+    pd_ld<kPd32x32b, C>(at, r);
+#endif
+}
+
+//: THE DRAIN of the 72-column accumulator at `quarter` (this warp's lane quarter): a warp of sub-index `sub` of `nsub` takes the data
+//: units u = sub, sub + nsub, ... of 64 / C (C columns an instruction, each load issued before the reductions of the unit before
+//: it), and the first sub-index the mass column (an x8 load, one `red.global.add.f32`). PARTS 0 the whole (load, wait, `red.global.add.v4.f32`
+//: the unit's 64 channels' C / 4 reductions into the CTA's own contiguous rows, 64 f32 a row), 1 the loads alone (the registers
+//: folded), 2 the reductions alone (from registers set once: drain_value depends on the column's place in its eight, so every unit
+//: holds the same values). `passes` passes, or (0) until `flag`; returns the passes made
+template <int C, int PARTS>
+__device__ __forceinline__ int pipe_drain(uint32_t quarter, int row, float* mine, int sub, int nsub, int passes, volatile int* flag) {
+  int count = 0;
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  constexpr int nd = 64 / C;
+  uint32_t fold = 0, buf[2][C], mass[8];
+  float val[C];
+#pragma unroll
+  for (int j = 0; j < C; ++j) val[j] = 1.0f + static_cast<float>(row % 4) + static_cast<float>(j % 8);
+  const auto reduce = [&](const float (&v)[C], int u) {
+#pragma unroll
+    for (int j = 0; j < C / 4; ++j)
+      asm volatile("red.global.add.v4.f32 [%0], {%1, %2, %3, %4};" ::"l"(mine + row * 64 + C * u + 4 * j), "f"(v[4 * j]), "f"(v[4 * j + 1]),
+                   "f"(v[4 * j + 2]), "f"(v[4 * j + 3]) : "memory");
+  };
+#pragma unroll 1
+  while (passes ? count < passes : !*flag) {
+    if constexpr (PARTS != 2) {
+      if (sub < nd) pipe_ldx<C>(quarter + C * sub, buf[0]);
+#pragma unroll
+      for (int k = 0; k < nd; ++k) {
+        const int u = sub + k * nsub;
+        if (u < nd) {
+          wait_ld();
+          if (u + nsub < nd) pipe_ldx<C>(quarter + C * (u + nsub), buf[(k + 1) & 1]);
+          if constexpr (PARTS == 0) {
+            float f[C];
+#pragma unroll
+            for (int j = 0; j < C; ++j) f[j] = __uint_as_float(buf[k & 1][j]);
+            reduce(f, u);
+          } else {
+#pragma unroll
+            for (int j = 0; j < C; ++j) fold ^= buf[k & 1][j];
+          }
+        }
+      }
+      if (sub == 0) {
+        pipe_ldx<8>(quarter + 64, mass);
+        wait_ld();
+        if constexpr (PARTS == 0)
+          asm volatile("red.global.add.f32 [%0], %1;" ::"l"(mine + 128 * 64 + row), "f"(__uint_as_float(mass[0])) : "memory");
+        else
+          fold ^= mass[0];
+      }
+    } else {
+#pragma unroll
+      for (int k = 0; k < nd; ++k)
+        if (sub + k * nsub < nd) reduce(val, sub + k * nsub);
+      if (sub == 0)
+        asm volatile("red.global.add.f32 [%0], %1;" ::"l"(mine + 128 * 64 + row), "f"(val[0]) : "memory");
+    }
+    ++count;
+  }
+  asm volatile("" ::"r"(fold));
+#endif
+  return count;
+}
+
+template <int C>
+__device__ __forceinline__ int pipe_drain_parts(int parts, uint32_t quarter, int row, float* mine, int sub, int nsub, int passes, volatile int* flag) {
+  return parts == 0 ? pipe_drain<C, 0>(quarter, row, mine, sub, nsub, passes, flag)
+       : parts == 1 ? pipe_drain<C, 1>(quarter, row, mine, sub, nsub, passes, flag)
+                    : pipe_drain<C, 2>(quarter, row, mine, sub, nsub, passes, flag);
+}
+
 template <bool WIDE, bool TS, int NB, int S, bool STAGED, int SIDE>
-__global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant__ CUtensorMap vmap, const __grid_constant__ CUtensorMap rmap,
+__global__ void __launch_bounds__(SIDE >= kPipeDrain ? 768 : kThreads, 1) intra_pipe(const __grid_constant__ CUtensorMap vmap, const __grid_constant__ CUtensorMap rmap,
                                                           PipeArgs q, uint32_t* dump, unsigned long long* own, unsigned long long* st,
                                                           uint32_t* err, Span* s) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
@@ -130,7 +222,8 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
   __shared__ uint32_t base_s;
   __shared__ __align__(8) uint64_t cfull[S], vfull[S], empty[S], vbar[2], rbar[2], done;
   __shared__ volatile int flag;
-  __shared__ int counts[16];
+  __shared__ int counts[32];
+  __shared__ int drained;
   constexpr int rb = pipe_rb(WIDE), stg = pipe_stage(WIDE, NB), coef = pipe_coef(WIDE), steps = pipe_steps(WIDE);
   constexpr int w0 = pipe_w0(WIDE), acc = pipe_acc(WIDE), fin = pipe_frag_in(WIDE, NB), fout = fin + 64;
   uint8_t* rbm = dyn;
@@ -179,6 +272,7 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
     }
     bar_init(smem_of(&done), 1);
     flag = 0;
+    drained = 0;
     asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
   }
   tm_sync();
@@ -186,15 +280,19 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
   //: tensor memory: scores and the accumulator 0, the weight set (1 and 2 by lane half), the fragment's scores, the TS read block
   tm_fill(base, 0, kPipeA, [&](uint32_t l, int c) -> uint32_t {
     if (c >= w0 && c < w0 + 32) return a_word(kF16, 0, l);
-    if (SIDE == kPipeFrag && c >= fin && c < fout) {
+    if (pipe_is_frag(SIDE) && c >= fin && c < fout) {
       const int j = (c - fin) % 8, level = ((c - fin) / 8) % 2;
       return static_cast<uint32_t>(level ? frag_l2(static_cast<int>(l % 32), j) : frag_l1(static_cast<int>(l % 32), j));
     }
     return 0u;
   });
   tm_fill(base, kPipeA, 512 - kPipeA, [&](uint32_t l, int c) -> uint32_t {
-    return TS && (SIDE == kPipeNone || SIDE == kPipeFrag) ? pipe_a_word(q.table, blockIdx.x, WIDE, static_cast<int>(l), c - kPipeA) : 0u;
+    return TS && (SIDE == kPipeNone || SIDE == kPipeFrag || SIDE >= kPipeDrain) ? pipe_a_word(q.table, blockIdx.x, WIDE, static_cast<int>(l), c - kPipeA) : 0u;
   });
+  if (SIDE >= kPipeDrain)
+    tm_fill(base, kPipeDrainAcc, 72, [](uint32_t l, int c) {
+      return __float_as_uint(static_cast<float>(drain_value(static_cast<int>(l), c - kPipeDrainAcc)));
+    });
   asm volatile("tcgen05.fence::before_thread_sync;");
   span_begin(s);
   asm volatile("tcgen05.fence::after_thread_sync;");
@@ -254,24 +352,37 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
 #pragma unroll
           for (int l = 0; l < 2; ++l)
             asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
-                         ::"r"(sg + l * 16384), "l"(q.coef + copy_offset(blockIdx.x, 2 * p + l, 16384)), "n"(16384), "r"(cbar) : "memory");
+                         ::"r"(sg + l * 16384), "l"(q.source ? q.coef + (q.source == 1 ? blockIdx.x : 0u) * 524288ull + ((2 * p + l) % 32) * 16384ull : q.coef + copy_offset(blockIdx.x, 2 * p + l, 16384)), "n"(16384), "r"(cbar) : "memory");
         } else {
           asm volatile("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
-                       ::"r"(sg), "l"(q.coef + copy_offset(blockIdx.x, p, 4096)), "n"(3072), "r"(cbar) : "memory");
+                       ::"r"(sg), "l"(q.source ? q.coef + (q.source == 1 ? blockIdx.x : 0u) * 524288ull + (p % 128) * 4096ull : q.coef + copy_offset(blockIdx.x, p, 4096)), "n"(3072), "r"(cbar) : "memory");
         }
         asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(vb), "r"(pipe_val(NB)) : "memory");
 #pragma unroll
         for (int v = 0; v < NB / 64; ++v) {
-          const uint32_t at = copy_offset(blockIdx.x, p + 7919 * v, 64 * 512) / 512;
+          const uint32_t at = q.source ? (q.source == 1 ? blockIdx.x : 0u) * 256 + 64 * ((p + v) % 4) : copy_offset(blockIdx.x, p + 7919 * v, 64 * 512) / 512;
           asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
                        ::"r"(sg + coef + v * 8192), "l"(&vmap), "r"(32 * (p % 4)), "r"(at), "r"(vb) : "memory");
         }
       }
       end_word = 0;
     }
-  } else if (SIDE == kPipeFrag && w >= 4 && w < 12) {
+  } else if (pipe_is_frag(SIDE) && w >= 4 && w < 12) {
     count = pipe_fragment<fin, fout>(base, w, lane, &flag);
     end_word = 2 + (w - 4) / 4;
+  } else if (SIDE >= kPipeDrain && w >= kPipeDrainFirst && w < kPipeDrainFirst + 12 && w - kPipeDrainFirst < q.dw) {
+    //: THE DRAIN: warp w - 12 of q.dw, its lane quarter (w - 12) % 4 and sub-index (w - 12) / 4
+    const int dwi = w - kPipeDrainFirst, qd = dwi % 4, row = 32 * qd + lane;
+    const uint32_t quarter = base + ((32u * qd) << 16) + kPipeDrainAcc;
+    float* mine = q.rows + static_cast<size_t>(blockIdx.x) * (kDrainStageBytes / 4);
+    switch (q.dc) {
+      case 8: count = pipe_drain_parts<8>(q.dparts, quarter, row, mine, dwi / 4, q.dw / 4, q.blocks, &flag); break;
+      case 16: count = pipe_drain_parts<16>(q.dparts, quarter, row, mine, dwi / 4, q.dw / 4, q.blocks, &flag); break;
+      default: count = pipe_drain_parts<32>(q.dparts, quarter, row, mine, dwi / 4, q.dw / 4, q.blocks, &flag); break;
+    }
+    asm volatile("fence.acq_rel.gpu;" ::: "memory");
+    __syncwarp();
+    if (lane == 0 && atomicAdd(&drained, 1) == q.dw - 1) stamp_ns(st, 10, s);
   } else if (SIDE == kRouteCp && w == 2) {
     //: TCGEN05.CP: the 16 slices from the shared read block into the TS columns, one commit and its wait a read block
     const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
@@ -286,7 +397,7 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
       dwait(smem_of(&rbar[0]), count & 1, err);
     }
     end_word = 5;
-  } else if (SIDE == kRouteSt && w >= 4 && w < 8) {
+  } else if (pipe_is_st(SIDE) && w >= 4 && w < 8) {
     //: LD + ST: a thread its token (lane quarter w % 4), four slices a trip, their loads before their stores
     const int qq = w % 4, tok = 32 * qq + lane;
     const uint32_t at = base + ((32u * qq) << 16) + kPipeA;
@@ -301,8 +412,15 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
 #pragma unroll
           for (int hf = 0; hf < 2; ++hf) {
             const uint8_t* src = q.table + pipe_offset(blockIdx.x, k / 8, tok, 2 * (k % 8) + hf, 0);
-            asm volatile("ld.global.cg.v4.u32 {%0, %1, %2, %3}, [%4];"
-                         : "=r"(v[j][hf].x), "=r"(v[j][hf].y), "=r"(v[j][hf].z), "=r"(v[j][hf].w) : "l"(src));
+            if constexpr (SIDE == kRouteSt)
+              asm volatile("ld.global.cg.v4.u32 {%0, %1, %2, %3}, [%4];"
+                           : "=r"(v[j][hf].x), "=r"(v[j][hf].y), "=r"(v[j][hf].z), "=r"(v[j][hf].w) : "l"(src));
+            else if constexpr (SIDE == kRouteStCa)
+              asm volatile("ld.global.ca.v4.u32 {%0, %1, %2, %3}, [%4];"
+                           : "=r"(v[j][hf].x), "=r"(v[j][hf].y), "=r"(v[j][hf].z), "=r"(v[j][hf].w) : "l"(src));
+            else
+              asm volatile("ld.global.v4.u32 {%0, %1, %2, %3}, [%4];"
+                           : "=r"(v[j][hf].x), "=r"(v[j][hf].y), "=r"(v[j][hf].z), "=r"(v[j][hf].w) : "l"(src));
           }
         }
 #pragma unroll
@@ -336,11 +454,11 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
     }
   }
   if (end_word >= 0 && lane == 0) stamp_ns(st, end_word, s);
-  if (lane == 0 && w < 16) counts[w] = count;
+  if (lane == 0 && w < 32) counts[w] = count;
   span_end(s);
   //: THE ROUTE'S CHECK: a Gram stepped from what it wrote (TS: the read block's columns; the tensor map: the landed read block)
   //: against the K-varying B, into the check's two tiles
-  if (SIDE >= kRouteCp && w == 0) {
+  if (pipe_is_route(SIDE) && w == 0) {
     const uint32_t t = __shfl_sync(0xFFFFFFFFu, base, 0), one = elect_one();
     asm volatile("tcgen05.fence::after_thread_sync;");
 #pragma unroll
@@ -353,7 +471,7 @@ __global__ void __launch_bounds__(kThreads, 1) intra_pipe(const __grid_constant_
     dwait(smem_of(&done), q.pairs > 0 ? 1 : 0, err);
   }
   __syncthreads();
-  if (threadIdx.x < 16) own[gridDim.x + blockIdx.x * 16 + threadIdx.x] = static_cast<unsigned long long>(counts[threadIdx.x]);
+  if (threadIdx.x < 32) own[gridDim.x + blockIdx.x * 32 + threadIdx.x] = static_cast<unsigned long long>(counts[threadIdx.x]);
   tm_sync();
   tm_dump(base, 0, 512, dump);
   //: the last stage and the read block as they are after the span (the landed bytes' check)
@@ -372,6 +490,10 @@ using PipeKernel = void (*)(const CUtensorMap, const CUtensorMap, PipeArgs, uint
 inline PipeKernel pipe_of(bool wide, bool ts, int nb, int stages, int side) {
   if (side == kRouteCp) return intra_pipe<true, true, 72, 2, true, kRouteCp>;
   if (side == kRouteSt) return intra_pipe<true, true, 72, 2, true, kRouteSt>;
+  if (side == kRouteStCa) return intra_pipe<true, true, 72, 2, true, kRouteStCa>;
+  if (side == kRouteStNone) return intra_pipe<true, true, 72, 2, true, kRouteStNone>;
+  if (side == kPipeDrain) return intra_pipe<true, false, 72, 2, true, kPipeDrain>;
+  if (side == kPipeDrainFrag) return intra_pipe<true, false, 72, 2, true, kPipeDrainFrag>;
   if (side == kRouteMap) return intra_pipe<true, false, 72, 2, true, kRouteMap>;
   if (side == kPipeFrag)
     return ts ? (stages == 2 ? intra_pipe<true, true, 72, 2, true, kPipeFrag> : intra_pipe<true, true, 72, 3, true, kPipeFrag>)
@@ -396,15 +518,43 @@ __global__ void pipe_values(uint32_t* t, uint32_t words) {
   }
 }
 
+//: THE SOURCE AXIS' TABLES: a 512 KiB region of coefficients (bytes 1) and a 128 KiB region of values (256 rows of 512 bytes) for each of `regions`
+//: CTAs (or pairs), warmed by the warm-up launch; made once a process (and again where more regions are asked)
+inline void pipe_own_tables(int regions, uint8_t*& coef, uint8_t*& values) {
+  static uint8_t* coef_own = nullptr;
+  static uint8_t* value_own = nullptr;
+  static int have = 0;
+  if (have < regions) {
+    if (coef_own) CK(cudaFree(coef_own));
+    if (value_own) CK(cudaFree(value_own));
+    CK(cudaMalloc(&coef_own, static_cast<size_t>(regions) * 524288));
+    CK(cudaMalloc(&value_own, static_cast<size_t>(regions) * 256 * 512));
+    CK(cudaMemset(coef_own, 1, static_cast<size_t>(regions) * 524288));
+    pipe_values<<<regions * 4, 256>>>(reinterpret_cast<uint32_t*>(value_own), static_cast<uint32_t>(regions) * 256 * 128);
+    CK(cudaDeviceSynchronize());
+    have = regions;
+  }
+  coef = coef_own;
+  values = value_own;
+}
+
 //: A PIPELINE OR ROUTE CASE: p = {wide, ts, nb, stages (0: resident), side, route alone (1)}
 inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   const bool wide = c.p[0] != 0, ts = c.p[1] != 0, alone = c.p[5] != 0;
   const int nb = static_cast<int>(c.p[2]), stages = static_cast<int>(c.p[3]), side = static_cast<int>(c.p[4]), S = x.d.sms;
-  const bool route = side >= kRouteCp, staged = stages != 0 || route || side == kPipeFrag;
+  const int source = static_cast<int>(c.p[6]), dw = static_cast<int>(c.p[7] >> 16), dc = static_cast<int>((c.p[7] >> 4) & 0xFFF),
+            dparts = static_cast<int>(c.p[7] & 15);
+  const bool drain = side >= kPipeDrain, route = pipe_is_route(side), frag = pipe_is_frag(side), staged = stages != 0 || route || frag || drain;
   const int S_ = stages == 0 ? 2 : stages, rb = pipe_rb(wide), stg = pipe_stage(wide, nb), coef = pipe_coef(wide);
   PipeArgs q{};
   q.pairs = alone ? 0 : x.quick ? 4 : 1024;
   q.blocks = alone ? (x.quick ? 2 : 256) : 0;
+  q.source = source;
+  q.dw = dw;
+  q.dc = dc;
+  q.dparts = dparts;
+  q.rows = reinterpret_cast<float*>(x.scratch + (size_t{14} << 20) + 16384);
+  const size_t range = static_cast<size_t>(S) * kDrainStageBytes;
   uint8_t* ones = reinterpret_cast<uint8_t*>(x.d.dst);
   uint8_t* values = ones + kCopyTable;
   CK(cudaMemset(ones, 1, kCopyTable));
@@ -412,15 +562,25 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
   CK(cudaDeviceSynchronize());
   q.coef = ones;
   q.table = reinterpret_cast<const uint8_t*>(x.d.src);
-  const CUtensorMap vmap = head_map(values), rmap = read_block_map(x.d.src);
+  CUtensorMap vmap = head_map(values);
+  if (source) {
+    uint8_t *coef_own = nullptr, *value_own = nullptr;
+    pipe_own_tables(S, coef_own, value_own);
+    q.coef = coef_own;
+    vmap = head_map(value_own, static_cast<uint64_t>(S) * 256);
+  }
+  const CUtensorMap rmap = read_block_map(x.d.src);
   PipeKernel k = pipe_of(wide, ts, nb, stages, side);
   const int dynamic = std::max(kDiagOccupy, rb + S_ * stg + kPipeCheckB + 1024);
   occupy(k, dynamic - kDiagOccupy);
   unsigned long long* own = reinterpret_cast<unsigned long long*>(x.scratch + (size_t{14} << 20));
   Result r;
   r.c = &c;
-  std::vector<Sample> t = timed(x, S, [&] { k<<<S, kThreads, dynamic>>>(vmap, rmap, q, x.scratch, own, x.stamps, x.err, x.d.spans); },
-                                kDiagRepeats, true);
+  const int threads = drain ? 32 * (kPipeDrainFirst + dw) : kThreads;
+  std::vector<Sample> t = timed(x, S, [&] {
+    if (drain) CK(cudaMemsetAsync(q.rows, 0, range));
+    k<<<S, threads, dynamic>>>(vmap, rmap, q, x.scratch, own, x.stamps, x.err, x.d.spans);
+  }, kDiagRepeats, true);
   //: the host's table and the sums the Gram steps make of it
   std::vector<uint8_t> tab(kCopyTable);
   CK(cudaMemcpy(tab.data(), x.d.src, kCopyTable, cudaMemcpyDeviceToHost));
@@ -460,7 +620,7 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
             rwrong += row[kPipeCheck + 64 * tl + col] != static_cast<uint32_t>(sum);
           }
       }
-      if (side == kPipeFrag)
+      if (frag)
         for (int col = fin + 64; col < fin + 96; ++col, ++fchecked) {
           //: a warp's weights at 16 h + 4 f, f < 2 (the rest of its 16 columns never written: 0)
           const int qq = ((col - fin - 64) % 16) / 4, j = (col - fin - 64) % 4;
@@ -476,7 +636,7 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
     }
   if (q.pairs > 0) r.check(counted(wrong, checked, "words of the score tiles (a level's digits by B 1), the accumulator and the weights"));
   if (route) r.check(counted(rwrong, rchecked, "words of the Gram stepped from what the route wrote, against the host's sums by a K-varying B"));
-  if (side == kPipeFrag) r.check(counted(fwrong, fchecked, "the fragment's stored bf16 weights"));
+  if (frag) r.check(counted(fwrong, fchecked, "the fragment's stored bf16 weights"));
   //: THE LANDED BYTES: the read block (a route's or the one written before the span) and the last stage's copies
   {
     const size_t per = static_cast<size_t>(rb + stg) / 4;
@@ -504,7 +664,7 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
     r.check(counted(bad, seen, "landed bytes of the read block and of the last stage's copies"));
   }
   r.check(waits_check(x, S));
-  std::vector<unsigned long long> o(static_cast<size_t>(S) * 17);
+  std::vector<unsigned long long> o(static_cast<size_t>(S) * 33);
   CK(cudaMemcpy(o.data(), own, o.size() * 8, cudaMemcpyDeviceToHost));
   const double ghz = card_ghz(x);
   if (q.pairs > 0) {
@@ -525,28 +685,60 @@ inline void intra_pipe_case(Diag& x, const DiagCase& c) {
     for (const Sample& a : t) operands.push_back(static_cast<double>(q.pairs) * read / (a.ns * ghz));
     r.add("operand_bytes_per_cycle", "the steps' shared-memory operand bytes a cycle an SM (A where SS, B, the values)", operands);
   }
-  if (side == kPipeFrag) {
+  if (frag) {
     double iters = 0;
     for (int cta = 0; cta < S; ++cta)
-      for (int w = 4; w < 12; ++w) iters += static_cast<double>(o[S + cta * 16 + w]) / (S * 8);
+      for (int w = 4; w < 12; ++w) iters += static_cast<double>(o[S + cta * 32 + w]) / (S * 8);
     r.add("fragment_cycles", "a fragment warp's cycles a fragment (its end over its fragments, 2 a trip; last launch's count)",
           cycles(x, t, std::max(1.0, 2 * iters), [](const Sample& a) { return std::max(a.stamps[2], a.stamps[3]); }));
   }
   if (route) {
-    const int role = side == kRouteSt ? 4 : 2;
+    const int role = pipe_is_st(side) ? 4 : 2;
     double blocks = 0;
-    for (int cta = 0; cta < S; ++cta) blocks += static_cast<double>(o[S + cta * 16 + role]) / S;
-    const int word = side == kRouteSt ? 6 : 5;
+    for (int cta = 0; cta < S; ++cta) blocks += static_cast<double>(o[S + cta * 32 + role]) / S;
+    const int word = pipe_is_st(side) ? 6 : 5;
     r.add("cycles_per_read_block", "the route's cycles a read block (its end over its read blocks: 16 K32 slices, 64 KiB)",
           cycles(x, t, std::max(1.0, blocks), [&](const Sample& a) { return a.stamps[word]; }));
     std::vector<double> bpc;
     for (const Sample& a : t) bpc.push_back(blocks * 65536 / (a.stamps[word] * ghz));
     r.add("bytes_per_cycle", "the route's bytes a cycle an SM (64 KiB a read block)", bpc);
-    if (side != kRouteSt)
+    if (!pipe_is_st(side))
       r.add("issue_cycles_per_instruction", "the issuing lane's cycles an instruction (its last issue over its instructions)",
             cycles(x, t, std::max(1.0, blocks * (side == kRouteCp ? 16 : 32)), [](const Sample& a) { return a.stamps[4]; }));
     r.member("read_blocks", json_number(blocks));
-    if (side == kRouteSt) r.member("warp_instructions_a_read_block", "\"4 warps x (32 ld.global.cg.v4 + 16 tcgen05.st.32x32b.x8 + 1 wait::st), the addressing beside (the listing's)\"");
+    if (pipe_is_st(side)) r.member("warp_instructions_a_read_block", "\"4 warps x (32 ld.global.cg.v4 + 16 tcgen05.st.32x32b.x8 + 1 wait::st), the addressing beside (the listing's)\"");
+  }
+  if (route && !alone)
+    r.member("pipeline_without_the_route", std::string("\"") + (ts ? "g7.pipe.ts.staged.s2.n72" : "g7.pipe.ss.staged.s2.n72") + "\"");
+  if (drain) {
+    std::vector<float> got(range / 4);
+    CK(cudaMemcpy(got.data(), q.rows, range, cudaMemcpyDeviceToHost));
+    const int nsub = dw / 4;
+    long long wrong = 0, seen = 0;
+    double passes = 0;
+    for (int cta = 0; cta < S; ++cta) {
+      for (int dwi = 0; dwi < dw; ++dwi) passes += static_cast<double>(o[S + cta * 32 + kPipeDrainFirst + dwi]) / (static_cast<double>(S) * dw);
+      for (int i = 0; i < 128 * 64 + 128; ++i, ++seen) {
+        const int row = i < 128 * 64 ? i / 64 : i - 128 * 64, col = i < 128 * 64 ? i % 64 : 64;
+        const int sub = col < 64 ? (col / dc) % nsub : 0, dwi = row / 32 + 4 * sub;
+        const double times = dparts == 1 ? 0.0 : static_cast<double>(o[S + cta * 32 + kPipeDrainFirst + dwi]);
+        wrong += got[static_cast<size_t>(cta) * (128 * 64 + 128) + i] != static_cast<float>(drain_value(row, col) * times);
+      }
+    }
+    r.check(counted(wrong, seen, "sums of the CTAs' ranges after the kernel's boundary (each unit's passes by its drain warp; the loads alone: 0)"));
+    r.add("cycles_per_pass", "cycles a pass over the whole 128 x 72 accumulator (the drain warps' last end over the passes, the card's clock)",
+          cycles(x, t, std::max(1.0, passes), [](const Sample& a) { return a.stamps[10]; }));
+    std::vector<double> c128, bpc, bpn;
+    for (const Sample& a : t) {
+      const double useful = passes * (128.0 * 64 * 4 + 128 * 4), cyc = a.stamps[10] * ghz;
+      c128.push_back(cyc / (useful / 128));
+      bpc.push_back(useful / cyc);
+      bpn.push_back(S * useful / a.stamps[10]);
+    }
+    r.add("cycles_per_128_useful_bytes", "cycles to perform a 128 useful bytes an SM (the pass's 128 x 64 f32 and 128 masses: 33,280 bytes)", c128);
+    r.add("useful_bytes_per_cycle", "useful bytes a cycle an SM", bpc);
+    r.add("device_bytes_per_ns", "useful bytes a nanosecond, every SM draining (against the card's global.reduce)", bpn);
+    r.member("passes", json_number(passes));
   }
   r.member("tile_pairs", std::to_string(q.pairs));
   write_result(x, r);

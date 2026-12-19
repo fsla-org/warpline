@@ -174,6 +174,44 @@ class Manifest(unittest.TestCase):
         for case in ids:
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
 
+    def test_the_intras_third_request_is_whole(self):
+        """Group 7: the source axis (staged forms, each CTA its own region and every CTA one), the register route at each cache hint,
+        and the drain's binding (4, 8 and 12 warps, 8, 16 and 32 columns a load, the whole and its two halves, alone and beside the
+        pipeline and the fragment): every case run and isolated, the besides' halves sweeps."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 7}
+        ids = [f"g7.pipe.{a}.staged.s{d}.n{n}.{src}" for a in ("ss", "ts") for d in (2, 3) for n in (72, 136) for src in ("own", "shared")]
+        ids += [f"g7.pipe.{a}.staged.s2.narrow.own" for a in ("ss", "ts")]
+        ids += [f"g7.route.{r}.{w}" for r in ("ld_st_ca", "ld_st_nohint") for w in ("alone", "beside_ts")]
+        for case in ids:
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
+        for case in ("g7.cpair.ss.staged.s2", "g7.cpair.ts.staged.s2", "g7.cpair.ss.resident", "g7.cpair.ts.resident"):
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
+        drains = [c for c in by if c.startswith("g7.drain.w")]
+        self.assertEqual(len(drains), 3 * 3 * 3 * 3)
+        for beside in ("alone", "beside_ss", "beside_ss_fragment"):
+            for part in ("whole", "loads", "reductions"):
+                for w in (4, 8, 12):
+                    for cols in (8, 16, 32):
+                        case = by[f"g7.drain.w{w}.c{cols}.{part}.{beside}"]
+                        want = "core" if beside == "alone" or part == "whole" else "sweep"
+                        self.assertEqual((case["tier"], case["supported"], case["isolated"]), (want, True, True), case["case"])
+
+    def test_the_producers_third_request_is_whole(self):
+        """Group 9: the CTA pair's step (the layout, both streamed at depths 2, 3 and 4 from both tables, A resident, beside the
+        sweep), the clusters of 4 and 2 x 2, the TS and cp.async supplies, the 16-wide rows: run and isolated; item J listed."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 9}
+        ids = ["g9.pair.layout.own_half", "g9.pair.layout.full_b_in_cta0", "g9.pair.resident.d2", "g9.pair.resident.d3",
+               "g9.pair.stream.d4.beside_sweep", "g9.pair.resident.d3.beside_sweep"]
+        ids += [f"g9.pair.stream.d{d}.{b}.{a}" for d in (2, 3, 4) for b in ("b16m", "b512m") for a in ("a32m", "a512m")]
+        ids += [f"g9.clu.c{s}.d4.{w}" for s in ("4x1", "2x2") for w in ("hbm", "l2")]
+        ids += [f"g9.ts.{h}.d{d}.{a}" for h in ("cg", "ca") for d in (2, 4) for a in ("a32m", "a512m")]
+        ids += [f"g9.ts.cp.d{d}.a32m" for d in (2, 4)]
+        ids += [f"g9.cpa.w{w}.d{d}" for w in (4, 8) for d in (2, 3, 4)] + ["g9.cpa.resident.d2", "g9.cpa.resident.d3"]
+        ids += [f"g9.rows16.{k}.{w}" for k in ("ffma", "ex2") for w in ("alone", "beside_chain")]
+        for case in ids:
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
+        self.assertNotIn("g9.fed.cluster.n256.d4.hbm.pair", by)
+
     def test_the_observer_under_load_is_whole(self):
         """Group 8: the four matched L1-bypass cells (16-byte cp.async .cg and .ca, adjacent and scattered) on both working sets
         with the idle and arithmetic controls, under the BFLY and LDS observers (core); 8 and 12 traffic warps, the 4-byte copy,

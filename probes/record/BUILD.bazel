@@ -400,7 +400,7 @@ store_samples(
 #: the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's new rows), its pass and its run each its
 #: own sample and store, depending on no lock and no other diagnostic; with them the intra's second request (the tile pair's pipeline,
 #: SS against TS with its staging, and the read block's routes) and the observer's gather, other-SM and paced traffic. ITS WORST
-#: CASE is its timeouts: 900 (the pass) + 1500 (the run) = 2,400 s, 0.67 h:
+#: CASE is its timeouts: 1300 (the pass) + 2400 (the run) = 3,700 s, 1.03 h (the second request's source axis, route hints and drain's 81 cases, 105 new cases of their own processes):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
 probe_diagnostics(
@@ -421,7 +421,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 900,
+    timeout_s = 1300,
     visibility = ["//:__subpackages__"],
 )
 
@@ -462,7 +462,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1500,
+    timeout_s = 2400,
     visibility = ["//:__subpackages__"],
 )
 
@@ -490,8 +490,9 @@ store_samples(
 #: new solve rows: the float, packed-half, special-function and ballot kinds' `issue.kind` and `issue.placed` measures), its pass and
 #: its run each its own sample and store, depending on no lock and no other diagnostic; in the second command beside the intra's.
 #: With them the producer's follow-up: the port alone, the stage sizes, the small-hidden resident forms, a weight stage used twice,
-#: the pair's multicast weights from HBM, the values' store staged token-major. ITS WORST CASE is its timeouts: 600 (the pass) +
-#: 1200 (the run) = 1,800 s, 0.5 h:
+#: the pair's multicast weights from HBM, the values' store staged token-major, the CTA pair's true step, the clusters of 4 and 2 x 2,
+#: the TS and cp.async supplies and the 16-wide rows. ITS WORST CASE is its timeouts: 800 (the pass) +
+#: 1600 (the run) = 2,400 s, 0.67 h (the CTA pair, the clusters, the TS and cp.async supplies and the 16-wide rows, 44 new cases of their own processes):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
 probe_diagnostics(
@@ -509,7 +510,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 600,
+    timeout_s = 800,
     visibility = ["//:__subpackages__"],
 )
 
@@ -547,7 +548,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1200,
+    timeout_s = 1600,
     visibility = ["//:__subpackages__"],
 )
 
