@@ -14,8 +14,9 @@
 
 namespace probes {
 
-template <bool EX2, bool CHAIN>
-__global__ void __launch_bounds__(CHAIN ? 288 : 256, 1)
+//: WARPS 8 (two a lane quarter, 8 rows of 16 columns a warp) or 4 (one a lane quarter, all 16 rows)
+template <bool EX2, bool CHAIN, int WARPS>
+__global__ void __launch_bounds__(CHAIN ? 32 * WARPS + 32 : 32 * WARPS, 1)
     pd_rows16(int tiles, int groups, uint4* out, uint32_t* steps_out, uint32_t* dump, unsigned long long* st, uint32_t* err, Span* s) {
 #if defined(__CUDA_ARCH_FEAT_SM100_ALL)
   __shared__ __align__(1024) uint8_t a_tile[4096];
@@ -38,18 +39,19 @@ __global__ void __launch_bounds__(CHAIN ? 288 : 256, 1)
   span_begin(s);
   asm volatile("tcgen05.fence::after_thread_sync;");
   const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
-  if (w < 8) {
+  constexpr int R = 64 / WARPS;
+  if (w < WARPS) {
     const int qd = w % 4, half = w / 4, row = 32 * qd + lane;
     const uint32_t at = base + ((32u * qd) << 16) + 128u * half;
     uint32_t buf[2][16];
     pd_ld<kPd32x32b, 16>(at, buf[0]);
-    uint4* o = out + (static_cast<size_t>(blockIdx.x) * 128 + row) * 16 + 8 * half;
+    uint4* o = out + (static_cast<size_t>(blockIdx.x) * 128 + row) * 16 + R * half;
 #pragma unroll 1
     for (int t = 0; t < tiles; ++t) {
 #pragma unroll
-      for (int r = 0; r < 8; ++r) {
+      for (int r = 0; r < R; ++r) {
         wait_ld();
-        pd_ld<kPd32x32b, 16>(at + static_cast<uint32_t>(((r + 1) % 8) * 16), buf[(r + 1) & 1]);
+        pd_ld<kPd32x32b, 16>(at + static_cast<uint32_t>(((r + 1) % R) * 16), buf[(r + 1) & 1]);
         float v[16];
 #pragma unroll
         for (int j = 0; j < 16; ++j) v[j] = __uint_as_float(buf[r & 1][j]);
@@ -81,8 +83,8 @@ __global__ void __launch_bounds__(CHAIN ? 288 : 256, 1)
     }
     wait_ld();
     __syncwarp();
-    if (lane == 0 && atomicAdd(&solved, 1) == 7) stamp_ns(st, 0, s);
-  } else if (CHAIN && w == 8) {
+    if (lane == 0 && atomicAdd(&solved, 1) == WARPS - 1) stamp_ns(st, 0, s);
+  } else if (CHAIN && w == WARPS) {
     const uint32_t d = __shfl_sync(0xFFFFFFFFu, base, 0) + 256u, one = elect_one();
     const uint64_t ad = tc_desc(smem_of(a_tile)), bd = tc_desc(smem_of(b_tile));
     constexpr uint32_t id = idesc_f16(128, 256);
@@ -94,7 +96,7 @@ __global__ void __launch_bounds__(CHAIN ? 288 : 256, 1)
       tc_commit_warp(smem_of(&bars[g & 1]), one);
       if (g >= 1) dwait(smem_of(&bars[(g - 1) & 1]), ((g - 1) >> 1) & 1, err);
       ++g;
-      if (*reinterpret_cast<volatile int*>(&solved) == 8) break;
+      if (*reinterpret_cast<volatile int*>(&solved) == WARPS) break;
     }
     dwait(smem_of(&bars[(g - 1) & 1]), ((g - 1) >> 1) & 1, err);
     if (lane == 0) {
@@ -111,23 +113,28 @@ __global__ void __launch_bounds__(CHAIN ? 288 : 256, 1)
 
 using PdRowsKernel = void (*)(int, int, uint4*, uint32_t*, uint32_t*, unsigned long long*, uint32_t*, Span*);
 
-inline PdRowsKernel pd_rows_of(bool ex2, bool chain) {
-  if (ex2) return chain ? pd_rows16<true, true> : pd_rows16<true, false>;
-  return chain ? pd_rows16<false, true> : pd_rows16<false, false>;
+inline PdRowsKernel pd_rows_of(bool ex2, bool chain, int warps) {
+  if (warps == 4) {
+    if (ex2) return chain ? pd_rows16<true, true, 4> : pd_rows16<true, false, 4>;
+    return chain ? pd_rows16<false, true, 4> : pd_rows16<false, false, 4>;
+  }
+  if (ex2) return chain ? pd_rows16<true, true, 8> : pd_rows16<true, false, 8>;
+  return chain ? pd_rows16<false, true, 8> : pd_rows16<false, false, 8>;
 }
 
-//: A ROWS CASE: p = {ex2, chain beside}
+//: A ROWS CASE: p = {ex2, chain beside, warps (8 or 4)}
 inline void pd_rows_case(Diag& x, const DiagCase& c) {
   const bool ex2 = c.p[0] != 0, chain = c.p[1] != 0;
+  const int warps = static_cast<int>(c.p[2]);
   const int S = x.d.sms, tiles = x.quick ? 4 : 4096, groups = kPdChainCap;
   Result r;
   r.c = &c;
-  PdRowsKernel k = pd_rows_of(ex2, chain);
+  PdRowsKernel k = pd_rows_of(ex2, chain, warps);
   occupy(k);
   uint32_t* steps = x.scratch + (size_t{1} << 23);
   //: the packed bytes' room (S x 128 x 256 bytes) lies inside the scratch (its 2^24 words end where the old place began)
   uint4* out = reinterpret_cast<uint4*>(x.scratch + (size_t{1} << 23) + (size_t{1} << 20));
-  std::vector<Sample> t = timed(x, S, [&] { k<<<S, chain ? 288 : 256, kDiagOccupy>>>(tiles, groups, out, steps, x.scratch, x.stamps, x.err, x.d.spans); },
+  std::vector<Sample> t = timed(x, S, [&] { k<<<S, chain ? 32 * warps + 32 : 32 * warps, kDiagOccupy>>>(tiles, groups, out, steps, x.scratch, x.stamps, x.err, x.d.spans); },
                                 kDiagRepeats, true);
   std::vector<uint8_t> got(static_cast<size_t>(S) * 128 * 256);
   CK(cudaMemcpy(got.data(), out, got.size(), cudaMemcpyDeviceToHost));
@@ -169,8 +176,8 @@ inline void pd_rows_case(Diag& x, const DiagCase& c) {
     rpc.push_back(rows / (a.stamps[0] * ghz));
     cpt.push_back(a.stamps[0] * ghz / tiles);
   }
-  r.add("rows_per_cycle", "16-column rows a cycle an SM (128 lanes x 16 rows a tile, to the 8 warps' last end)", rpc);
-  r.add("cycles_per_tile", "cycles a 128 x 256 tile (the 8 warps' sweep of it)", cpt);
+  r.add("rows_per_cycle", "16-column rows a cycle an SM (128 lanes x 16 rows a tile, to the solver warps' last end)", rpc);
+  r.add("cycles_per_tile", "cycles a 128 x 256 tile (the solver warps' sweep of it)", cpt);
   write_result(x, r);
 }
 

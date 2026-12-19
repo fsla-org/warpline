@@ -18,6 +18,18 @@ CLUSTER_CLOCK_CASES = [
     "g10.global.st_global",
 ]
 
+#: THE CASES OF THE WHOLE KERNEL'S TRAFFIC RUN UNLOCKED (`b200_producer_unlocked`): each once, at the card's own clock
+PRODUCER_TRAFFIC_CASES = [
+    "g9.traffic.b4.sw4.r3000",
+    "g9.traffic.b4.sw4.r5000",
+    "g9.traffic.b4.sw8.r3000",
+    "g9.traffic.b4.sw8.r5000",
+    "g9.traffic.b6.sw4.r3000",
+    "g9.traffic.b6.sw4.r5000",
+    "g9.traffic.b6.sw8.r3000",
+    "g9.traffic.b6.sw8.r5000",
+]
+
 #: A PROBE PROCESS'S OUTPUT READ AS IT IS WRITTEN (`child_output.py`): the runners' reader of a probe's file (`os.pread`, its own
 #: offset), the card's recording's and the diagnostics'
 py_library(
@@ -80,6 +92,32 @@ host_and_device_binary(
         "include",
         ".",
     ],
+)
+
+#: THE DIAGNOSTICS' HOST CHECKS, with no card: each exact check whose judgment is host code run on a known-good fill and a faulty one (`diag_checks_test.bin`)
+host_and_device_binary(
+    name = "diag_checks_test",
+    src = "diag_checks_test.cu",
+    archs = ["sm_100a"],
+    hdrs = [
+        "//include/warpline:headers",
+        "//probes/common",
+    ],
+    includes = [
+        "include",
+        ".",
+    ],
+)
+
+warpline_py_test(
+    name = "test_diag_checks",
+    size = "small",
+    srcs = ["test_diag_checks.py"],
+    args = ["$(rootpath :diag_checks_test.bin)"],
+    data = [":diag_checks_test.bin"],
+    imports = ["."],
+    main = "test_diag_checks.py",
+    tier = "unit",
 )
 
 #: THE WRITER AS A MODULE, which `//tests:test_probes` reads each descriptor's measuring files with (`measuring_files`)
@@ -408,7 +446,7 @@ store_samples(
 #: the diagnostics' lock (1500 MHz), after the card's 8 locks (which record the card's new rows), its pass and its run each its
 #: own sample and store, depending on no lock and no other diagnostic; with them the intra's second request (the tile pair's pipeline in its nine cases,
 #: the read block's routes, the drain's binding and the score loop) and the observer's gather, other-SM and paced traffic. ITS WORST
-#: CASE is its timeouts: 1000 (the pass) + 1850 (the run) = 2,850 s, 0.79 h (130 isolated cases of groups 7 and 8, each a process of its own):
+#: CASE is its timeouts: 1200 (the pass) + 2150 (the run) = 3,350 s, 0.93 h (193 isolated cases of groups 7 and 8, each a process of its own):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
 probe_diagnostics(
@@ -429,7 +467,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1000,
+    timeout_s = 1200,
     visibility = ["//:__subpackages__"],
 )
 
@@ -470,7 +508,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1850,
+    timeout_s = 2150,
     visibility = ["//:__subpackages__"],
 )
 
@@ -498,8 +536,8 @@ store_samples(
 #: new solve rows: the float, packed-half, special-function and ballot kinds' `issue.kind` and `issue.placed` measures), its pass and
 #: its run each its own sample and store, depending on no lock and no other diagnostic; in the second command beside the intra's.
 #: With them the producer's follow-up: the port alone, the stage sizes, a weight stage used twice, the values' store staged
-#: token-major, the CTA pair's true step, the TS step by tcgen05.cp, the cp.async supplies, the 16-wide rows and the hand-off to registers. ITS WORST CASE is its timeouts: 550 (the pass) +
-#: 1100 (the run) = 1,650 s, 0.46 h (61 isolated cases of group 9, each a process of its own):
+#: token-major, the CTA pair's true step, the TS step by tcgen05.cp, the cp.async supplies, the 16-wide rows and the hand-off to registers. ITS WORST CASE is its timeouts: 700 (the pass) +
+#: 1350 (the run) = 2,050 s, 0.57 h (110 isolated cases of group 9, each a process of its own):
 #:     bazel build --gpu_work --keep_going //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
 probe_diagnostics(
@@ -517,7 +555,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 550,
+    timeout_s = 700,
     visibility = ["//:__subpackages__"],
 )
 
@@ -555,7 +593,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 1100,
+    timeout_s = 1350,
     visibility = ["//:__subpackages__"],
 )
 
@@ -574,6 +612,50 @@ probe_recording_sample(
 store_samples(
     name = "b200_producer_diagnostics.store",
     samples = [":b200_producer_diagnostics.sample"],
+    venv = VENV,
+)
+
+#: THE B200's PRODUCER TRAFFIC, UNLOCKED (docs/specs/probes/diagnostics.md#the-session): the whole kernel's traffic at once (`g9.traffic.*`, the one-block form beside 4 and 8 solver
+#: warps and the direct stores at 3,000 and 5,000 bytes a nanosecond) run once with no clock lock (`clock_mhz = 0`: the needs name no `gpu_clock_lock`), each case reporting the card's own
+#: SM clock (NVML's over its launches, and the counter's), `locked_mhz` 0; its own sample and store, the cases having been passed in the producer session (no pass behind it). ITS WORST CASE
+#: is its timeout, 300 s (8 isolated cases of group 9):
+#:     bazel build --gpu_work --keep_going //probes/record:b200_producer_unlocked.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_unlocked/<run>/b200_producer_unlocked
+probe_diagnostics(
+    name = "b200_producer_unlocked",
+    affinity = "b200",
+    cases = PRODUCER_TRAFFIC_CASES,
+    clock_mhz = 0,
+    groups = [9],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+    ],
+    probe = "//probes:sm100a",
+    run_without_pass = True,
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 300,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_producer_unlocked.sample",
+    diagnostics = True,
+    recording = "b200_producer_unlocked",
+    recordings = [":b200_producer_unlocked"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_producer_unlocked.store",
+    samples = [":b200_producer_unlocked.sample"],
     venv = VENV,
 )
 
@@ -705,7 +787,7 @@ probe_recordings(
 #: receiver, the staged bulk copy, the rolling exchange whole on the kernel's grids, the route through global memory, the grid launch check and the
 #: tensor steps and reductions at partial rates; clusters of 2, 4, 8 and 16), on the B200 session's box (affinity `b200`), at the diagnostics' lock
 #: (1500 MHz), its pass and its run each its own sample and store, depending on no lock and no other diagnostic. ITS WORST CASE is its timeouts:
-#: 2700 (the pass) + 5400 (the run) = 8,100 s, 2.25 h, for 476 cases of their own processes:
+#: 3000 (the pass) + 6000 (the run) = 9,000 s, 2.5 h, for 520 cases of their own processes:
 #:     bazel build --gpu_work --keep_going //probes/record:b200_cluster_check.store //probes/record:b200_cluster_diagnostics.store --define=probe_commit=$(git rev-parse HEAD)
 #:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_cluster_check/<run>/b200_cluster_check <records>/warpline/probes/record/b200_cluster_diagnostics/<run>/b200_cluster_diagnostics
 probe_diagnostics(
@@ -723,7 +805,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 2700,
+    timeout_s = 3000,
     visibility = ["//:__subpackages__"],
 )
 
@@ -761,7 +843,7 @@ probe_diagnostics(
         "gpu",
         "manual",
     ],
-    timeout_s = 5400,
+    timeout_s = 6000,
     visibility = ["//:__subpackages__"],
 )
 

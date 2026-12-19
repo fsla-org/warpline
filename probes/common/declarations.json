@@ -434,5 +434,9 @@
   {"kernel": "^void probes::atomic_add<\\(int\\)0, \\(int\\)32, \\(int\\)32>\\(", "check": "bound", "figure": "loops/(atomic\\.cuh/1|loop 1)/class/global", "exactly": 32,
    "reason": "TRIP 32: 32 independent atom.global.add.u32 a warp a trip, all lanes: the count the sweep extends to where it is still rising at 16"},
   {"kernel": "probes::", "rule": "load_in_trip", "allow": 4,
-   "reason": "a bounded wait (core.cuh's `bounded`) that has waited 20 us reads the card's count of waits that gave up (its give-up sticky), and the assembler may compare it in the try that loaded it: a read no timed operation waits for (a wait past 20 us is a hang's, or a CTA pair's whole launch), one a wait in a loop (the dependent hand-off's three a transaction, the most)"}
+   "reason": "a bounded wait (core.cuh's `bounded`) that has waited 20 us reads the card's count of waits that gave up (its give-up sticky), and the assembler may compare it in the try that loaded it: a read no timed operation waits for (a wait past 20 us is a hang's, or a CTA pair's whole launch), one a wait in a loop (the dependent hand-off's three a transaction, the most)"},
+  {"kernel": "^void probes::handoff_tile<", "rule": "loop_convergence", "allow": 5, "reason": "the copy's single issuing lane (a lane of warp 0 elected once a trip) and the bounded wait on the box's barrier: the joins of the loop whose copies the case measures"},
+  {"kernel": "^void probes::handoff_tile<", "rule": "shared_window_in_loop", "allow": 2, "reason": "the bounded wait's shared base (the CTA's window read through the wait's address) in the loop whose copies the case measures"},
+  {"kernel": "^void probes::port_dma<", "rule": "loop_convergence", "allow": 5, "reason": "the copy engine's issuing lane (one lane of each warp electing a copy a trip) and the bounded wait on the batch's barrier: the joins of the loop whose copies the case measures"},
+  {"kernel": "^void probes::port_dma<", "rule": "shared_window_in_loop", "allow": 1, "reason": "the bounded wait's shared base (the CTA's window read through the wait's address) in the loop whose copies the case measures"}
 ]}

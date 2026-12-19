@@ -209,22 +209,41 @@ class Manifest(unittest.TestCase):
         for gone in ("g7.route.ld_st.alone", "g7.route.ld_st_ca.alone", "g7.cpair.ts.staged.s2", "g7.pipe.ss.staged.s2.n72"):
             self.assertNotIn(gone, by)
 
+    def test_the_intras_third_request_is_whole(self):
+        """Group 7, the third request: the score loop with every latency a series of its own (serial, rotated, rotated on 16 scale warps; fragment and
+        chain, one and two weight sets), the tile pair whole (serial and rotated, Grams one and two ahead) and the read block through registers (alone and
+        beside the pipeline at every hint, the kernel's form loaded and in place, one and nine slices every tile pair): every case run and isolated."""
+        by = {c["case"]: c for c in self.cases if c["group"] == 7}
+        ids = ["g7.score.pass.serial.w8.a1.fragment", "g7.score.pass.serial.w8.a1.chain.sets1", "g7.score.pass.serial.w8.a1.chain.sets2",
+               "g7.score.pass.rotated.w8.a2.chain.sets1", "g7.score.pass.rotated.w8.a2.chain.sets2"]
+        ids += [f"g7.score.pass.rotated.{w}.a1.{k}" for w in ("w8", "w16") for k in ("fragment", "chain.sets1", "chain.sets2")]
+        ids += [f"g7.whole.score.{f}.sets2.a{a}" for f in ("serial", "rotated") for a in (1, 2)]
+        ids += [f"g7.rb.regs.{b}.{h}" for b in ("alone", "beside_ts_s4") for h in ("nohint", "cg", "ca")]
+        ids += ["g7.rb.regs.kernel_form.loaded", "g7.rb.regs.kernel_form.in_place", "g7.rb.regs.slices1_every_pair.beside_ts_s4",
+                "g7.rb.regs.slices9_every_pair.beside_ts_s4"]
+        for case in ids:
+            self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
+
     def test_the_producers_third_request_is_whole(self):
         """Group 9: the CTA pair's step (the layout, both streamed at depths 2, 3 and 4 from both tables, A resident, beside the
         sweep), the TS step by tcgen05.cp, the cp.async supplies on 4 warps, the 16-wide rows and the hand-off to registers at W 96, 128
-        and 160 (200 listed): run and isolated; the second wave listed."""
+        and 160 on 8 warps and on 4 and at 200 (twelve x16 loads and one x8), the two N224 accumulators and the whole kernel's traffic: run and
+        isolated; the A slab listed."""
         by = {c["case"]: c for c in self.cases if c["group"] == 9}
         ids = ["g9.pair.layout.own_half", "g9.pair.layout.full_b_in_cta0", "g9.pair.resident.d2", "g9.pair.resident.d3",
                "g9.pair.stream.d4.beside_sweep", "g9.pair.resident.d3.beside_sweep"]
         ids += [f"g9.pair.stream.d{d}.{b}.{a}" for d in (2, 3, 4) for b in ("b16m", "b512m") for a in ("a32m", "a512m")]
         ids += [f"g9.ts.cp.d{d}.a32m" for d in (2, 4)]
         ids += [f"g9.cpa.w4.d{d}" for d in (2, 3, 4)] + ["g9.cpa.resident.d2", "g9.cpa.resident.d3"]
-        ids += [f"g9.rows16.{k}.{w}" for k in ("ffma", "ex2") for w in ("alone", "beside_chain")]
-        ids += [f"g9.handoff.w{w}" for w in (96, 128, 160)]
+        ids += [f"g9.rows16.{k}.{w}{s}" for k in ("ffma", "ex2") for w in ("alone", "beside_chain") for s in ("", ".w4")]
+        ids += [f"g9.handoff.w{w}{s}" for w in (96, 128, 160, 200) for s in ("", ".w4")]
+        ids += [f"g9.ts.cp.two_n224.b{d}.a32m" for d in (4, 6)]
+        ids += [f"g9.traffic.b{d}.sw{w}.r{r}" for d in (4, 6) for w in (4, 8) for r in (3000, 5000)]
         for case in ids:
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
-        for listed in ("g9.handoff.w200", "g9.second_wave.traffic", "g9.second_wave.a_slab"):
-            self.assertFalse(by[listed]["supported"], listed)
+        self.assertFalse(by["g9.second_wave.a_slab"]["supported"])
+        for gone in ("g9.second_wave.traffic",):
+            self.assertNotIn(gone, by)
         for gone in ("g9.clu.c4x1.d4.hbm", "g9.ts.cg.d2.a32m", "g9.ts.ca.d2.a32m", "g9.cpa.w8.d2", "g9.fed.cluster.n256.d4.hbm", "g9.mcast.32k.s2.each",
                      "g9.fed.resident512.n256.d2", "g9.fed.resident.n256.d3", "g9.fed.two_a.n128.d2", "g9.fed.one_load"):
             self.assertNotIn(gone, by)
@@ -389,6 +408,13 @@ class Manifest(unittest.TestCase):
                                  "g10.grid.c16x1.n8.no_opt_in"]))
         self.assertIn("g10.global.bulk_store", by)
         self.assertIn("g10.global.st_global", by)
+        # the carry's rows8 reductions beside the mma and cp.async observers (unpaced and at 0.01), the push and the reductions together, two pending grids
+        for obs in ("mma.m64n72k16.d32", "cp.async.cg.16"):
+            for pace in ("unpaced", "paced0p01"):
+                self.assertTrue(by[f"g10.red.rows8.{pace}.obs.{obs}.c8"]["supported"])
+        for obs in ("shfl.bfly", "lds.chase"):
+            self.assertTrue(by[f"g10.red.b4.obs.{obs}.c8"]["supported"])
+        self.assertTrue(by["g10.pdl.two_grids.c8"]["supported"])
         # a pace of the paced cases is the push's own rate: it is in the manifest's text
         self.assertIn("paced", by["g10.obs.shfl.bfly.c8.r512.d1.plain"]["about"])
 

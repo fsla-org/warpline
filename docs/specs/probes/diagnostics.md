@@ -13,6 +13,8 @@ applies-to:
   - "probes/common/diag_producer.cuh"
   - "probes/common/diag_pipe.cuh"
   - "probes/common/diag_score.cuh"
+  - "probes/common/diag_whole.cuh"
+  - "probes/common/diag_traffic.cuh"
   - "probes/common/diag_fed.cuh"
   - "probes/common/diag_pair.cuh"
   - "probes/common/diag_regsupply.cuh"
@@ -24,6 +26,7 @@ applies-to:
   - "probes/common/diag_cluster_hand.cuh"
   - "probes/common/diag_cluster_obs.cuh"
   - "probes/common/diag_cluster_mix.cuh"
+  - "probes/common/diag_cluster_red.cuh"
   - "probes/common/diag_cluster_roll.cuh"
   - "probes/common/diag_cluster_list.cuh"
   - "probes/sm100a.cu"
@@ -270,7 +273,21 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    copy lane's waiting on a released stage; `.coef_map` at 4 stages: a tile pair's two levels' coefficients as one tile-mode tensor-map copy of 32 KiB. A COPY'S LATENCY AND THE ENGINE'S SERVICE
    (`g7.copy.latency.*`, `g7.copy.service.*.n{1,2,4,8,16}`): `cp.async.bulk` of 2, 8, 16 and 32 KiB and the tile-mode copy of 8 KiB from the warmed table, the latency one copy at a time (issue to a
    waiting warp's return), the service with N copies in flight each on a slot of its own (cycles a copy, bytes a cycle an SM; counts whose slots pass 200 KiB listed), every slot's last copy held word
-   for word (the tensor-map copy at its swizzled place). Not built: the score loop's rotated forms (case 3), the read block through registers (4), the whole tile pair (7) and the card rows (8).
+   for word (the tensor-map copy at its swizzled place).
+   THE SCORE LOOP, EVERY LATENCY A SERIES (`g7.score.pass.{serial,rotated}.w{8,16}.a{1,2}.{fragment,chain.sets{1,2}}`, `score_pass`): the loop on the level commit with its per-launch
+   series (the issuer's cycles a tile pair waiting a FREE barrier, a level's last step issued to a scale warp's wait on its commit returning, a load's issue to its wait's return, the arithmetic
+   alone, `chain`: the weights' store to the value group's first step and the scale warps' cycles waiting a free weight set), `serial` (load, wait, arithmetic, store) or `rotated` (two register
+   sets: a level's load issued into the set not in use as its commit arrives, the level before's arithmetic running from the other, the wait only where the words are first used; the sets alternate by
+   tile pair), on 8 scale warps and, rotated, on 16 (four a lane quarter, 16 columns each), `chain` with one weight set and with two, Grams one tile pair ahead (rotated at 8 warps also two ahead); every
+   score word, the weight set (each of two) and every scale thread's sum held. THE TILE PAIR WHOLE (`g7.whole.score.{serial,rotated}.sets2.a{1,2}`, `diag_whole.cuh`): the 4-stage pipeline of
+   `g7.pipe.ts.staged.n72.s4.own` with the scale warps on it (the Gram into a tile waits its FREE barrier, the value group waits the stored weights, two weight sets), every wait series of the ring and
+   of the loop. THE READ BLOCK THROUGH REGISTERS (`g7.rb.regs.*`, `diag_whole.cuh`): four warps, a lane quarter each, a thread loading its token's line of a K32 slice's two 16-digit blocks (two
+   16-byte `ld.global`) and the warp storing them with one `tcgen05.st.32x32b.x8` at the slice's columns, 4 slices a trip with a trip's loads issued before its stores, 16 slices a read block (64
+   KiB), `alone` and `beside_ts_s4` (beside the 4-stage pipeline) with no hint, `.cg` and `.ca`; THE KERNEL'S FORM (`kernel_form.{loaded,in_place}`: the drain warps hold the next block in registers, their loads starting
+   at the second to last tile pair's Gram and their stores at the last Gram's commit, 8 tile pairs a block, the block loaded or already in place) reporting the cycles from the last Gram commit to the next
+   block's first Gram step; THE DEGRADED FORM (`slices{1,9}_every_pair.beside_ts_s4`: 1 and 9 slices brought again every tile pair ahead of the steps that read them); a TS Gram stepped from what the
+   route wrote is held against the host's sums by a K-varying B. THE CARD'S ROWS (the intra's case 8) are the card's, [the probes](../floor/floor.md#the-probes): `global.reduce` at `red.global.add.v4.f32`
+   (`own`, `spread`), `shared.port` at `cp.async.bulk` and `cp.async.bulk.tensor.tile`, `tmem.access` at `tcgen05.cp` and `handoff` at the tile-mode tensor-map copy of 2 and 8 KiB boxes.
 
 8. AN OBSERVER UNDER LOAD (`diag_observer.cuh`): one CTA an SM of 16 warps, OBSERVER warps 0 to 3 (one a sub-core) and TRAFFIC
    warps 4 to 3 + T (T 4, 8, 12, all four sub-cores), the rest resident; the observers run a fixed count of trips and raise the
@@ -359,20 +376,26 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    loads from the 16 MiB table at the same depth. THE SS FED STEP BY `cp.async.cg` (`g9.cpa.w4.d{2,3,4}`, `g9.cpa.resident.d{2,3}`): A and B
    streamed by 16-byte per-thread copies into the 128B-swizzled layout by 4 supply warps, each thread committing its stage's copies as a `cp.async`
    group, waiting the group `depth - 1` old, fencing the async proxy and arriving on the stage's one barrier (a count of every supply thread); A
-   resident, only B by `cp.async.cg`. A 16-WIDE ROW (`g9.rows16.{ffma,ex2}.{alone,beside_chain}`, `diag_rows16.cuh`): 8 warps over a 128 x 256 f32 tile as
+   resident, only B by `cp.async.cg`. A 16-WIDE ROW (`g9.rows16.{ffma,ex2}.{alone,beside_chain}` and `.w4`, `diag_rows16.cuh`): 8 warps (`.w4`: 4, one a lane quarter, 16 rows each) over a 128 x 256 f32 tile as
    sixteen 16-column rows a lane, a row one `tcgen05.ld.32x32b.x16` (the next row's load in flight), the max (a fused FMNMX3 chain), one
    `rsqrt.approx` and one `rcp.approx` of an exact 4, 16 FFMA (or 16 `ex2.approx`, the softmax row), the bytes packed and one 16-byte
    `st.global`; rows a cycle an SM and cycles a tile, alone and beside the M128 N256 chain; the packed bytes held (the EX2 form within
-   one). THE HAND-OFF TO REGISTERS (`g9.handoff.w{96,128,160}`, `diag_regload.cuh`): a finished 128 x 512 f32 group of tensor memory loaded whole into
-   8 solver warps' registers (two a lane quarter), a thread W words of its token's rows by W / 16 independent `tcgen05.ld.32x32b.x16` issued back to
+   one). THE HAND-OFF TO REGISTERS (`g9.handoff.w{96,128,160,200}` and `.w4`, `diag_regload.cuh`): a finished 128 x 512 f32 group of tensor memory loaded whole into
+   8 solver warps' registers (two a lane quarter; `.w4`: 4 warps, one a lane quarter), a thread W words of its token's rows by W / 16 independent `tcgen05.ld.32x32b.x16` issued back to
    back, one wait, every word then used once (an FMNMX3 tree a row of 16 and one 16-byte store); the cycles from the first load issued to the last
    word landed, the cycles a hand-off and the loaded bytes a cycle, and the listing's registers and local bytes a thread (`spills`: a nonzero local
-   size), every stored byte and every thread's checksum of its rows' maxes held; none of W = 96, 128 and 160 spills in the listing (`//probes:sm100a_check` holds no local memory in any); W = 200 is listed (12.5 loads of x16: the request names no tail).
+   size), every stored byte and every thread's checksum of its rows' maxes held; none of W = 96, 128, 160 and 200 spills in the listing (`//probes:sm100a_check` holds no local memory in any); W = 200 is twelve x16 loads and one x8 (its tail row an 8-byte store).
    Every accumulator word of the last tile, every sweep checksum and every stored word held.
 
    THE PRODUCER'S THIRD REQUEST: `g9.fed.two_a_stream.n{256,192}.k{64,96}.d*.a{32m,512m}.b{16m,512m}` (two token blocks a CTA both streamed: a stage two A tiles and one B tile, steps for both
    blocks into two accumulators, K-64 stages at depth 2 and 3 and K-96 (three 64-byte boxes) at depth 2 where K-128's 256 KiB does not fit, N 192 being the widest two-block group 8 warps take whole),
    `g9.fed.stream.n256.k64.d{2,3,4}.a32m.b16m`, `g9.fed.resident.n256.k64.d{3,4}` and `g9.ts.cp.d4.a512m` (A's source apart from its path).
+   TWO N224 ACCUMULATORS (`g9.ts.cp.two_n224.b{4,6}.a32m`, `diag_regsupply.cuh`): the TS fed step with two accumulators alternating by token tile (448 columns), A by tile-mode load into a
+   two-stage staging and `tcgen05.cp` into a ring of two K-64 stages in tensor memory (64 columns), B (224 rows, 28 KiB a stage) in a shared ring of 4 and 6 stages, A from the warmed 32 MiB table, K 4,096
+   a tile; both accumulators' last tiles held word for word. THE WHOLE KERNEL'S TRAFFIC (`g9.traffic.b{4,6}.sw{4,8}.r{3000,5000}`, `diag_traffic.cuh`): the one-block form (M128 N224 TS, every tile into the
+   first accumulator) beside 4 and 8 solver warps running `g9.sweep.three.n32` over the other accumulator's columns and issuing `g9.store.direct` stores at 3,000 and 5,000 bytes a nanosecond over the card
+   (each warp's unit due at the span's start plus its index times the unit's period); three groups of launches in a case (the form alone, the solvers and stores alone, all together) so each rate is read
+   against its value alone; the form's last tile, every solver thread's checksum of its row and every stored word held. These cases run once more UNLOCKED (`:b200_producer_unlocked`, `clock_mhz = 0`), each reporting the card's own SM clock.
 
 10. THE CLUSTER EXCHANGE (`diag_cluster*.cuh`, the primitives `cluster.cuh`'s: `mapa`, `getctarank`, `st.shared::cluster`, `st.async`,
    `cp.async.bulk.shared::cluster.shared::cta`, the remote `mbarrier.arrive` and the cluster fences; the carry's request for the cluster
@@ -444,7 +467,13 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    cluster of 16 does not tile and is listed with its reason) and beside the SHFL.BFLY and LDS-chase observers (`g10.obs.*.c{16,8,4,2}.pair.d1.async`). THE ROLLING EXCHANGE AT A
    4,096-TOKEN WINDOW (`g10.roll.w4096.g{4,2,1}.c{8,16}.in_place.async`): the fold at 10 and at 20 steps a block (twice the fold steps; the image unchanged; the kernel's fold has no value gather,
    so none is doubled), the whole and the fold with and without the push; and A CLUSTER LAUNCH THAT EXCHANGES NOTHING (`g10.roll.launch.g1.{no_cluster,c8,c16}.in_place`): the control (every store local)
-   as 128 CTAs of no cluster and in the clusters of 8 and 16 the card places, cycles a trip of each. TENSOR STEPS AND REDUCTIONS AT PARTIAL RATES (`g10.mix.*`): warp 0's M64 N72 K16
+   as 128 CTAs of no cluster and in the clusters of 8 and 16 the card places, cycles a trip of each. THE ROWS8 REDUCTIONS BESIDE THE MMA AND CP.ASYNC OBSERVERS (`g10.red.rows8.{unpaced,paced0p01}.obs.{mma.m64n72k16.d32,cp.async.cg.16}.c8`,
+   `diag_cluster_red.cuh`): the push kernel hosts the `mma.m64n72k16.d32` and `cp.async.cg.16` observers, so the rows8 `red.global.add.v2.f32` role (4 warps, the 8 lane groups' sectors 1,024 bytes apart, a window
+   of 16 sets of 8 KiB a warp) runs there, nothing pushed, the observer alone and beside the reductions, unpaced and at 0.01 warp instructions a cycle an SM by independent register arithmetic, every word of the
+   windows and a paced warp's least spacing held. THE PUSH AND THE REDUCTIONS TOGETHER (`g10.red.b4.obs.{shfl.bfly,lds.chase}.c8`): on one SM of a cluster of 8 the push in pairs (4 warps, ordered, `st.async`) at 0.75
+   of its unpaced rate and the 4 rows8 warps at 0.01 together with the observers on the rest, against each traffic alone and the observers alone. TWO PENDING GRIDS (`g10.pdl.two_grids.c8`): 32 clusters of 8
+   (each CTA a 200 microsecond spin of the global timer) and, on the same stream with programmatic dependent launch (the long CTAs releasing it at their entry), 4,096 short CTAs (20 microseconds, no cluster), each
+   CTA's start and end on the device timer: the start of each cluster, the SMs the short CTAs held at each cluster's start and the time each later wave's cluster waited past the end of the cluster whose SMs it took. TENSOR STEPS AND REDUCTIONS AT PARTIAL RATES (`g10.mix.*`): warp 0's M64 N72 K16
    steps (A in tensor memory, B a slab) in groups of 32 at 30%, 50% and 100% of their own rate (a group every 1 / f of the flat-out group's cycles) beside
    warps 4 to 7 reducing from tensor memory, `red.global.add.v2.f32` of 256-byte rows and a `red.global.add.f32` mass a row, 32, 64, 128 or 256 rows a
    12,000-cycle period or flat out, each row added by 4 or 32 CTAs, for 8 periods: alone, together, and with the push (r64, 4 warps, clusters 8 and 16, each
@@ -464,12 +493,8 @@ the assembler's choice, held by no check here). Of the producer's: the batches p
 `g9.ld.32x32b.x128`, `g9.ld.16x128b.x64`), the three-instruction sweep at x64 (`g9.sweep.three.n64`: the assembler spills), the
 single 512-byte box at 128B and two 128 KiB stages (`g9.tile.64k.sw128`, `g9.tile.128k.sw128`, `g9.tile.128k.s2`), the optional
 whole fragment (`g9.fragment.whole`: wanted only if the rest leave the per-logit price uncertain), the stream with a stage of A used
-twice at depth 3 (`g9.fed.stream_a2.n256.d3.l2`: 240 KiB, past a CTA's shared memory) and the hand-off at W = 200 (`g9.handoff.w200`: 12.5 loads of
-x16, a tail the request does not name). THE PRODUCER'S SECOND WAVE waits on the first wave's results and is not built: its item 8, the whole kernel's
-traffic at once (`g9.second_wave.traffic`: the best fed form of the first wave beside 8 solver warps and the direct stores at 3,000 and 5,000 bytes a
-nanosecond, and the same load once unlocked reporting the card's own SM clock), and its item 9, one A slab for a whole depth-4 head
-(`g9.second_wave.a_slab`: built only if the hand-off holds without a spill); the beside-sweep forms of the pair, `g9.pair.*.beside_sweep`, are the
-traffic cases that exist. The intra's drain beside the pipeline and the scale fragment (`g7.drain.beside_ts_fragment`) does not fit tensor memory. The counters the requests ask (group 8's tag requests, wavefronts, sectors and samples; group 9's
+twice at depth 3 (`g9.fed.stream_a2.n256.d3.l2`: 240 KiB, past a CTA's shared memory). THE PRODUCER'S ITEM 9, one A slab for a whole depth-4 head (`g9.second_wave.a_slab`), is listed: it is built only if the hand-off holds without a spill, which only the hand-off's run names; the
+beside-sweep forms of the pair, `g9.pair.*.beside_sweep`, and `g9.traffic.*` are the traffic cases that exist. The intra's drain beside the pipeline and the scale fragment (`g7.drain.beside_ts_fragment`) does not fit tensor memory. The counters the requests ask (group 8's tag requests, wavefronts, sectors and samples; group 9's
 DRAM bytes during the stores) are the profiled pass's ([below](#the-profiled-pass)). The request's card rows (its items 1, 2 and 4) are the card's
 `issue.kind` and `issue.placed` measures ([the probes](../floor/floor.md#the-probes)), not cases; `HADD2` and `HMUL2` alone are no
 measure: the assembler compiles every second `add.f16x2` and `mul.f16x2` to HFMA2 in every form tried.
@@ -577,8 +602,8 @@ float, packed-half, special-function and ballot `issue.kind` and `issue.placed` 
 chains' limit and the slow class together), each pass and run its own sample and store, depending on no lock and no other
 diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its
 store, [the profiled pass](#the-profiled-pass)), a third command, so the profiler perturbs no timed run and a profiler that fails
-costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1000 + 1850 (the intra's pass and run) and 550 +
-1100 (the producer's) = 4,500 s, then the profiled pass's 1,800 s: 14,100 s, 3.92 h, about $12.9 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 580 cases of their own processes, then THE CLUSTER EXCHANGE AT THREE LOCKS (`:b200_cluster_clock_{1050,1500,1800}`, the carry's part C, a fifth command: the four cases whose bytes a cycle say whether the peer path is bound in cycles, each lock its own run, sample and store behind no pass, 900 s each, 2,700 s), which makes the session's worst case 24,900 s, 6.92 h, about $22.8 at $3.3/h):
+costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1200 + 2150 (the intra's pass and run) and 700 +
+1350 (the producer's) = 5,400 s, then the profiled pass's 1,800 s: 15,000 s, 4.17 h, about $13.8 at $3.3/h before the box's start (THE PRODUCER TRAFFIC UNLOCKED, `:b200_producer_unlocked`, a fourth command: the 8 cases of the whole kernel's traffic once at the card's own clock behind no pass, 300 s; THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fifth command: 3,000 + 6,000 = 9,000 s for its 520 cases of their own processes, then THE CLUSTER EXCHANGE AT THREE LOCKS (`:b200_cluster_clock_{1050,1500,1800}`, the carry's part C, a sixth command: the four cases whose bytes a cycle say whether the peer path is bound in cycles, each lock its own run, sample and store behind no pass, 900 s each, 2,700 s), which makes the session's worst case 27,000 s, 7.5 h, about $24.8 at $3.3/h):
 
     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \
@@ -587,7 +612,12 @@ costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeou
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
     bazel run //probes/record:diagnose -- --read-profile <records>/warpline/probes/record/b200_profile/<run>/b200_profile
 
-THE CLUSTER-EXCHANGE SESSION'S COMMANDS, fourth and fifth (the pass and the run, then the three locks, `;` between, each its own run behind no pass):
+THE PRODUCER TRAFFIC'S COMMAND, fourth (one run, unlocked, behind no pass):
+
+    bazel build --gpu_work --keep_going //probes/record:b200_producer_unlocked.store --define=probe_commit=$(git rev-parse HEAD)
+    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_unlocked/<run>/b200_producer_unlocked
+
+THE CLUSTER-EXCHANGE SESSION'S COMMANDS, fifth and sixth (the pass and the run, then the three locks, `;` between, each its own run behind no pass):
 
     bazel build --gpu_work --keep_going //probes/record:b200_cluster_check.store //probes/record:b200_cluster_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \
     bazel build --gpu_work --keep_going //probes/record:b200_cluster_clock_{1050,1500,1800}.store --define=probe_commit=$(git rev-parse HEAD)

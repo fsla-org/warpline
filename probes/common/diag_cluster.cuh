@@ -270,9 +270,18 @@ struct CxArgs {
   int mix_cycles, step_period, red_rows, red_period, red_share;
   float* rows;
   float* mass;
+  //: THE REDUCTION WARPS (the carry's rows8 traffic beside the push and the observers): `rr_warps` warps from warp `rr_w0` of every observing CTA, each running batches of 8
+  //: `red.global.add.v2.f32` (a lane group of 4 adjacent lanes one aligned 32-byte sector, the 8 groups 1,024 bytes apart: group 8's rows8) over its window of `rr_sets` sets of 8 KiB
+  //: of `rr_table`, until the observers end; `rr_pace` cycles from a reduction to its next (0: unpaced), the wait independent register arithmetic; `rr_stats` the warps' least and
+  //: summed spacings
+  int rr_warps, rr_w0, rr_sets;
+  long long rr_pace;
+  uint8_t* rr_table;
+  unsigned long long* rr_stats;
 };
 
-constexpr int kCxStampObsStart = 0, kCxStampObsEnd = 1, kCxStampPush = 5, kCxStampRecvEnd = 9, kCxStampPushNote = 10, kCxStampRecvNote = 12;
+constexpr int kCxStampObsStart = 0, kCxStampObsEnd = 1, kCxStampPush = 5, kCxStampRecvEnd = 9, kCxStampPushNote = 10, kCxStampRecvNote = 12, kCxStampRedStart = 14,
+              kCxStampRedEnd = 15;
 
 template <int OBS>
 __global__ void __launch_bounds__(kThreads, 1) cx_push(const __grid_constant__ CxArgs q, const uint32_t* plan, const uint8_t* table,
@@ -497,6 +506,59 @@ __global__ void __launch_bounds__(kThreads, 1) cx_push(const __grid_constant__ C
         out[blockIdx.x * 16 + 10 + (w - 4)] = perform;
       }
     }
+  }
+  // ---- THE REDUCTION WARPS: rows8 `red.global.add.v2.f32` batches until the observers end
+  if (q.rr_warps && observing && w >= q.rr_w0 && w < q.rr_w0 + q.rr_warps) {
+    const int tw = w - q.rr_w0;
+    constexpr int set_bytes = kObsElements * 8;
+    uint8_t* mine = q.rr_table + (static_cast<size_t>(blockIdx.x) * q.rr_warps + tw) * static_cast<size_t>(q.rr_sets) * set_bytes;
+    const uint32_t set_mask = static_cast<uint32_t>(q.rr_sets) - 1;
+    float f[kObsBatch];
+#pragma unroll
+    for (int j = 0; j < kObsBatch; ++j) f[j] = static_cast<float>(lane + j);
+    long long last = 0, least = 0x7fffffffffffffffll, spaced = 0;
+    bool first_issue = false;
+    uint32_t n = 0, sum = 0;
+    if (lane == 0 && tw == 0) stamp_ns(st, kCxStampRedStart, s);
+#pragma unroll 1
+    while (!flag) {
+#pragma unroll
+      for (int j = 0; j < kObsBatch; ++j) {
+        const uint32_t k = n * kObsBatch + j, t = k % 32, set = (k / 32) & set_mask;
+        const uint32_t elem = static_cast<uint32_t>((lane >> 2) * 128 + t * 4 + (lane & 3));
+        uint8_t* at = mine + set * set_bytes + elem * 8;
+        if (q.rr_pace > 0) {
+          long long now = clock64();
+          if (n == 0 && j == 0) {
+            last = now - q.rr_pace;
+            first_issue = true;
+          }
+          while (now < last + q.rr_pace) {
+#pragma unroll
+            for (int qq = 0; qq < kObsBatch; ++qq) f[qq] = f[qq] * 1.0000001f + 1.0f;
+            now = clock64();
+          }
+          if (!first_issue) {
+            least = now - last < least ? now - last : least;
+            spaced += now - last;
+          }
+          first_issue = false;
+          last = now;
+        }
+        asm volatile("red.global.add.v2.f32 [%0], {%1, %2};" ::"l"(at), "f"(1.0f), "f"(1.0f) : "memory");
+      }
+      ++n;
+    }
+#pragma unroll
+    for (int j = 0; j < kObsBatch; ++j) sum += __float_as_uint(f[j]);
+    out[(blockIdx.x * kThreads + threadIdx.x) * 2] = sum;
+    out[(blockIdx.x * kThreads + threadIdx.x) * 2 + 1] = n;
+    if (lane == 0) {
+      q.rr_stats[(static_cast<size_t>(blockIdx.x) * q.rr_warps + tw) * 2] = static_cast<unsigned long long>(least);
+      q.rr_stats[(static_cast<size_t>(blockIdx.x) * q.rr_warps + tw) * 2 + 1] = static_cast<unsigned long long>(spaced);
+    }
+    __syncwarp();
+    if (lane == 0 && tw == 0) stamp_ns(st, kCxStampRedEnd, s);
   }
   // ---- the pushing warps
   if (pushing) {

@@ -6,6 +6,8 @@
 // (`cx_case_grid`: whether clusters of 8 and of 16 launch, are resident at once, and on which SMs).
 #pragma once
 #include "diag_cluster_obs.cuh"
+#include <algorithm>
+#include <iterator>
 #include "tcgen05_mn.cuh"
 
 namespace probes {
@@ -554,6 +556,243 @@ inline void cx_case_occupancy(Diag& x, const DiagCase& c) {
     CK(cudaFree(seen));
     CK(cudaFree(smid));
   }
+  write_result(x, r);
+}
+
+
+// ---- TWO PENDING GRIDS (the carry's second round, B7): programmatic dependent launch
+//: the long grid: clusters of 8, the carry's CTA (16 warps, 160 KiB of shared memory, 512 columns of tensor memory), each CTA spinning `spin_ns` of the global timer; at its entry a CTA lets the
+//: dependent grid go (`griddepcontrol.launch_dependents`); every CTA stamps its start, end and SM
+__global__ void __launch_bounds__(kThreads, 1) cx_pdl_long(unsigned long long* t0, unsigned long long* t1, uint32_t* smid_out, unsigned long long spin_ns) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ uint32_t base_s;
+  tm_alloc(&base_s);
+  tm_sync();
+  const uint32_t id = (blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+  if (threadIdx.x == 0) {
+    asm volatile("griddepcontrol.launch_dependents;" ::: "memory");
+    uint32_t smid;
+    asm volatile("mov.u32 %0, %%smid;" : "=r"(smid));
+    smid_out[id] = smid;
+    dyn[0] = 1;
+    const unsigned long long a = timer();
+    t0[id] = a;
+    while (timer() - a < spin_ns) {}
+    t1[id] = timer();
+  }
+  tm_sync();
+  tm_free(base_s);
+#endif
+}
+
+//: the dependent grid: short CTAs of `kPdlShortThreads` threads and no shared memory, each spinning `spin_ns`, stamping start, end and SM
+constexpr int kPdlShortThreads = 128;
+__global__ void __launch_bounds__(kPdlShortThreads) cx_pdl_short(unsigned long long* t0, unsigned long long* t1, uint32_t* smid_out, unsigned long long spin_ns) {
+#if defined(__CUDA_ARCH__)
+  if (threadIdx.x == 0) {
+    uint32_t smid;
+    asm volatile("mov.u32 %0, %%smid;" : "=r"(smid));
+    smid_out[blockIdx.x] = smid;
+    const unsigned long long a = timer();
+    t0[blockIdx.x] = a;
+    while (timer() - a < spin_ns) {}
+    t1[blockIdx.x] = timer();
+  }
+#endif
+}
+
+//: one launch's stamps judged (host code): the CTAs that did not stamp (a start of 0), and the CTAs whose span was shorter than its spin
+inline long long cx_pdl_stamps_wrong(const std::vector<unsigned long long>& a, const std::vector<unsigned long long>& b, unsigned long long spin_ns) {
+  long long wrong = 0;
+  for (size_t i = 0; i < a.size(); ++i) wrong += a[i] == 0 || b[i] < a[i] || b[i] - a[i] < spin_ns;
+  return wrong;
+}
+
+//: one launch's account (host code): for each cluster of `C` CTAs of the long grid its start (the earliest CTA's), end (the latest's), the SMs it ran on; the number of distinct SMs the short CTAs
+//: held at each cluster's start (a short CTA whose start <= the time < its end); the cluster whose SMs a waiting cluster took (the cluster sharing an SM that ended last before it started) and the
+//: time waited past that end (its wave one more than that cluster's); the first wave has no predecessor
+struct CxPdlAccount {
+  std::vector<double> start, end, held, wait;
+  std::vector<int> wave;
+  int waves = 0;
+};
+inline CxPdlAccount cx_pdl_account(const std::vector<unsigned long long>& a0, const std::vector<unsigned long long>& a1, const std::vector<uint32_t>& asm_, int C,
+                                   const std::vector<unsigned long long>& b0, const std::vector<unsigned long long>& b1, const std::vector<uint32_t>& bsm) {
+  const int n = static_cast<int>(a0.size()) / C;
+  CxPdlAccount o;
+  o.start.assign(n, 0);
+  o.end.assign(n, 0);
+  o.held.assign(n, 0);
+  o.wait.assign(n, 0);
+  o.wave.assign(n, 1);
+  std::vector<std::vector<uint32_t>> sms(n);
+  unsigned long long first = ~0ull;
+  for (int j = 0; j < n; ++j) {
+    unsigned long long s = ~0ull, e = 0;
+    for (int k = 0; k < C; ++k) {
+      s = std::min(s, a0[j * C + k]);
+      e = std::max(e, a1[j * C + k]);
+      sms[j].push_back(asm_[j * C + k]);
+    }
+    std::sort(sms[j].begin(), sms[j].end());
+    o.start[j] = static_cast<double>(s);
+    o.end[j] = static_cast<double>(e);
+    first = std::min(first, s);
+  }
+  for (int j = 0; j < n; ++j) {
+    std::vector<uint32_t> held;
+    for (size_t i = 0; i < b0.size(); ++i)
+      if (b0[i] <= static_cast<unsigned long long>(o.start[j]) && static_cast<unsigned long long>(o.start[j]) < b1[i]) held.push_back(bsm[i]);
+    std::sort(held.begin(), held.end());
+    o.held[j] = static_cast<double>(std::unique(held.begin(), held.end()) - held.begin());
+  }
+  //: waves in start order: a cluster's predecessor shares an SM and ended before it started
+  std::vector<int> order(n);
+  for (int j = 0; j < n; ++j) order[j] = j;
+  std::sort(order.begin(), order.end(), [&](int x, int y) { return o.start[x] < o.start[y]; });
+  for (int oi = 0; oi < n; ++oi) {
+    const int j = order[oi];
+    int pred = -1;
+    for (int i = 0; i < n; ++i) {
+      if (i == j || o.end[i] > o.start[j]) continue;
+      std::vector<uint32_t> both;
+      std::set_intersection(sms[i].begin(), sms[i].end(), sms[j].begin(), sms[j].end(), std::back_inserter(both));
+      if (!both.empty() && (pred < 0 || o.end[i] > o.end[pred])) pred = i;
+    }
+    if (pred >= 0) {
+      o.wave[j] = o.wave[pred] + 1;
+      o.wait[j] = o.start[j] - o.end[pred];
+    }
+    o.waves = std::max(o.waves, o.wave[j]);
+  }
+  for (int j = 0; j < n; ++j) o.start[j] -= static_cast<double>(first), o.end[j] -= static_cast<double>(first);
+  return o;
+}
+
+//: B7 (no parameters): a grid of 32 clusters of 8 of the carry's CTA (each CTA a fixed 200 us spin, the first waves full and a partial last) and on the same stream, launched with
+//: programmatic stream serialization, a dependent grid of 4,096 short CTAs (each a 20 us spin, no cluster), the second let go by the first's CTAs at their entry. Seven timed launches after one
+//: warm-up, each synchronized; every CTA's start and end on the global timer
+inline void cx_case_pdl(Diag& x, const DiagCase& c) {
+  Result r;
+  r.c = &c;
+  constexpr int C = 8, clusters = 32, shorts = 4096;
+  const unsigned long long long_ns = 200000, short_ns = 20000;
+  const int total = C * clusters;
+  CK(cudaFuncSetAttribute(cx_pdl_long, cudaFuncAttributeMaxDynamicSharedMemorySize, 160 * 1024));
+  cudaLaunchConfig_t cfg{};
+  cudaLaunchAttribute attr[1]{};
+  attr[0].id = cudaLaunchAttributeClusterDimension;
+  attr[0].val.clusterDim.x = C;
+  attr[0].val.clusterDim.y = 1;
+  attr[0].val.clusterDim.z = 1;
+  cfg.attrs = attr;
+  cfg.numAttrs = 1;
+  cfg.blockDim = dim3(kThreads);
+  cfg.dynamicSmemBytes = 160 * 1024;
+  cfg.gridDim = dim3(total);
+  cudaLaunchConfig_t scfg{};
+  cudaLaunchAttribute sattr[1]{};
+  sattr[0].id = cudaLaunchAttributeProgrammaticStreamSerialization;
+  sattr[0].val.programmaticStreamSerializationAllowed = 1;
+  scfg.attrs = sattr;
+  scfg.numAttrs = 1;
+  scfg.blockDim = dim3(kPdlShortThreads);
+  scfg.gridDim = dim3(shorts);
+  scfg.dynamicSmemBytes = 0;
+  unsigned long long *a0, *a1, *b0, *b1;
+  uint32_t *asm_d, *bsm_d;
+  CK(cudaMalloc(&a0, total * 8));
+  CK(cudaMalloc(&a1, total * 8));
+  CK(cudaMalloc(&b0, shorts * 8));
+  CK(cudaMalloc(&b1, shorts * 8));
+  CK(cudaMalloc(&asm_d, total * 4));
+  CK(cudaMalloc(&bsm_d, shorts * 4));
+  std::vector<double> late, wait_mean, wait_max, held_mean, held_max, waves, late_short;
+  std::vector<unsigned long long> h0(total), h1(total), g0(shorts), g1(shorts);
+  std::vector<uint32_t> hs(total), gs(shorts);
+  long long wrong = 0, seen = 0;
+  CxPdlAccount last;
+  std::string launched = "launched";
+  const int launches = x.quick ? 1 : 1 + kDiagRepeats;
+  for (int i = 0; i < launches; ++i) {
+    CK(cudaMemset(a0, 0, total * 8));
+    CK(cudaMemset(a1, 0, total * 8));
+    CK(cudaMemset(b0, 0, shorts * 8));
+    CK(cudaMemset(b1, 0, shorts * 8));
+    cudaError_t e = cudaLaunchKernelEx(&cfg, cx_pdl_long, a0, a1, asm_d, long_ns);
+    if (e == cudaSuccess) e = cudaLaunchKernelEx(&scfg, cx_pdl_short, b0, b1, bsm_d, short_ns);
+    if (e == cudaSuccess) e = cudaDeviceSynchronize();
+    if (e != cudaSuccess) {
+      launched = std::string(cudaGetErrorName(e)) + ": " + cudaGetErrorString(e);
+      cudaGetLastError();
+      break;
+    }
+    CK(cudaMemcpy(h0.data(), a0, total * 8, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(h1.data(), a1, total * 8, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(g0.data(), b0, shorts * 8, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(g1.data(), b1, shorts * 8, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(hs.data(), asm_d, total * 4, cudaMemcpyDeviceToHost));
+    CK(cudaMemcpy(gs.data(), bsm_d, shorts * 4, cudaMemcpyDeviceToHost));
+    if (i == 0 && !x.quick) continue;
+    wrong += cx_pdl_stamps_wrong(h0, h1, long_ns) + cx_pdl_stamps_wrong(g0, g1, short_ns);
+    seen += total + shorts;
+    last = cx_pdl_account(h0, h1, hs, C, g0, g1, gs);
+    double wm = 0, wx = 0, hm = 0, hx = 0;
+    int nw = 0;
+    for (int j = 0; j < clusters; ++j) {
+      hm += last.held[j] / clusters;
+      hx = std::max(hx, last.held[j]);
+      if (last.wave[j] > 1) {
+        wm += last.wait[j];
+        wx = std::max(wx, last.wait[j]);
+        ++nw;
+      }
+    }
+    wait_mean.push_back(nw ? wm / nw : 0.0);
+    wait_max.push_back(wx);
+    held_mean.push_back(hm);
+    held_max.push_back(hx);
+    waves.push_back(last.waves);
+    unsigned long long first_short = ~0ull, last_cluster = 0;
+    for (unsigned long long v : g0) first_short = std::min(first_short, v);
+    unsigned long long first_long = ~0ull;
+    for (unsigned long long v : h0) first_long = std::min(first_long, v);
+    late_short.push_back(static_cast<double>(first_short) - static_cast<double>(first_long));
+    (void)last_cluster;
+  }
+  r.check(counted(launched == "launched" ? wrong : 1, launched == "launched" ? seen : 1,
+                  launched == "launched" ? "CTAs of both grids that stamped a start and ran their whole spin (200 us the long, 20 us the short)" : "launch refused: its message is the result"));
+  r.member("launch", json_text(launched));
+  if (launched == "launched") {
+    r.add("wait_past_predecessor_ns_mean", "the mean over the clusters of waves 2 and on of the nanoseconds from the end of the cluster whose SMs it took to its own start (the global timer)", wait_mean);
+    r.add("wait_past_predecessor_ns_max", "the largest such wait", wait_max);
+    r.add("short_ctas_sms_held_at_cluster_start_mean", "the mean over the 32 clusters of the SMs the short CTAs held at the cluster's start", held_mean);
+    r.add("short_ctas_sms_held_at_cluster_start_max", "the most SMs the short CTAs held at any cluster's start", held_max);
+    r.add("waves", "the waves the long grid ran in (a cluster's wave one more than that of the cluster whose SMs it took)", waves);
+    r.add("first_short_start_minus_first_long_start_ns", "nanoseconds from the first long CTA's start to the first short CTA's", late_short);
+    std::string st = "[", en = "[", hd = "[", wt = "[", wv = "[";
+    for (int j = 0; j < clusters; ++j) {
+      st += (j ? ", " : "") + json_number(last.start[j]);
+      en += (j ? ", " : "") + json_number(last.end[j]);
+      hd += (j ? ", " : "") + json_number(last.held[j]);
+      wt += (j ? ", " : "") + json_number(last.wait[j]);
+      wv += (j ? ", " : "") + std::to_string(last.wave[j]);
+    }
+    r.member("last_launch_cluster_start_ns", st + "]");
+    r.member("last_launch_cluster_end_ns", en + "]");
+    r.member("last_launch_short_ctas_sms_held_at_cluster_start", hd + "]");
+    r.member("last_launch_wait_past_predecessor_ns", wt + "]");
+    r.member("last_launch_cluster_wave", wv + "]");
+  }
+  r.member("long_grid", "{\"clusters\": 32, \"cluster\": 8, \"spin_ns\": 200000, \"warps\": 16, \"shared_bytes\": 163840, \"tensor_memory_columns\": 512}");
+  r.member("short_grid", "{\"ctas\": 4096, \"threads\": 128, \"shared_bytes\": 0, \"spin_ns\": 20000, \"cluster\": false, \"launch\": \"programmatic stream serialization, the long CTAs' griddepcontrol.launch_dependents at entry\"}");
+  CK(cudaFree(a0));
+  CK(cudaFree(a1));
+  CK(cudaFree(b0));
+  CK(cudaFree(b1));
+  CK(cudaFree(asm_d));
+  CK(cudaFree(bsm_d));
   write_result(x, r);
 }
 

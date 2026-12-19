@@ -1,11 +1,13 @@
 // probes/common/port.cuh -- THE SHARED-MEMORY PORT (docs/specs/floor/floor.md#the-probes): a load's cycles of the port a 128 bytes, where
 // the L2 holds the table and a CTA holds the port's shared memory. 8 warps of `ldmatrix.x4` over their own conflict-free rows,
-// alone and beside 8 warps of the load (`ld.global.cg`, `cp.async.cg`, `cp.async.ca`, 16 bytes a lane) from a table the L2
+// alone and beside 8 warps of the load (`ld.global.cg`, `cp.async.cg`, `cp.async.ca`, 16 bytes a lane; or the copy engine's: `cp.async.bulk` of 4 KiB and
+// the tile-mode tensor-map copy of a box of 32 rows x 128 bytes, one lane of each warp issuing, two batches in flight on mbarriers) from a table the L2
 // holds: the cycles the ldmatrix warps lose, over the bytes the load moves, a 128. `shared_port`: one load's (a
 // `shared.port` cost). The ldmatrix warps alone are measured once, before the first load's cost, and every cost reads them.
 #pragma once
 #include <string_view>
 
+#include "bulkrows.cuh"
 #include "core.cuh"
 #include "descriptor.cuh"
 
@@ -93,7 +95,110 @@ __global__ void __launch_bounds__(kThreads, 1) port(int iters, int stream, const
   warpline::sink(sums, sum);
 }
 
+
+//: THE COPY ENGINE'S LOADS BESIDE THE PORT: the ldmatrix warps as `port`'s; each stream warp's lane 0 copies a batch (4 KiB: 8 x 512 bytes, the cp.async forms' own) into its ring's half by
+//: OP 0 `cp.async.bulk` or OP 1 the tile-mode tensor-map copy (a box of 32 rows x 128 bytes of the table seen as rows of 32 words, no swizzle: the same bytes, row-major), each batch on
+//: an mbarrier of its own (a warp's two), a batch issued then the one before it waited (two in flight, as the cp.async forms' `wait_group 1`)
+template <int OP>
+__global__ void __launch_bounds__(kThreads, 1) port_dma(int iters, int stream, const uint4* table, uint32_t* sums, int* batches, uint4* landed, long long* clocks,
+                                                        const __grid_constant__ CUtensorMap map) {
+#if __CUDA_ARCH__ >= 900
+  extern __shared__ __align__(128) uint8_t port_smem[];
+  __shared__ __align__(8) uint64_t bars[kPortHalf][2];
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  uint32_t* rows = reinterpret_cast<uint32_t*>(port_smem);
+  for (int i = threadIdx.x; i < kPortHalf * kPortRow / 4; i += kThreads) rows[i] = word_of(i);
+  volatile int* done = reinterpret_cast<volatile int*>(port_smem + kPortDoneAt);
+  if (threadIdx.x == 0) {
+    *done = 0;
+    for (int g = 0; g < kPortHalf; ++g)
+      for (int h = 0; h < 2; ++h) asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(shared_address(&bars[g][h])) : "memory");
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  __syncthreads();
+  uint32_t sum = 0;
+  const long long c0 = clock64();
+  if (warp < kPortHalf) {
+    const uint32_t row = shared_address(port_smem + kPortRow * warp) + 16u * lane;
+#pragma unroll 1
+    for (int it = 0; it < iters; ++it) {
+#pragma unroll
+      for (int u = 0; u < kPortTrip; ++u) {
+        uint32_t r0, r1, r2, r3;
+        asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0, %1, %2, %3}, [%4];"
+                     : "=r"(r0), "=r"(r1), "=r"(r2), "=r"(r3)
+                     : "r"(row + 512u * ((it + u) & 7)));
+        sum += r0 + r1 + r2 + r3;
+      }
+    }
+    if (lane == 0) atomicAdd(const_cast<int*>(done), 1);
+  } else if (stream) {
+    const uint32_t g = warp - kPortHalf, ring = shared_address(port_smem + kPortRingsAt + g * kPortRing);
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(table);
+    uint32_t at = ((blockIdx.x * kPortHalf + g) * 64u * 512u) & (kPortTable - 1);
+    int n = 0;
+    const unsigned long long t0 = timer();
+#pragma unroll 1
+    while (*done < kPortHalf && timer() - t0 < kWaitNs) {
+      if (lane == 0) {
+        const uint32_t bar = shared_address(&bars[g][n & 1]), dst = ring + 4096u * (n & 1);
+        asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(4096) : "memory");
+        if constexpr (OP == 0)
+          asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], 4096, [%2];" ::"r"(dst), "l"(bytes + at), "r"(bar) : "memory");
+        else
+          asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                       ::"r"(dst), "l"(&map), "r"(0), "r"(at / 128), "r"(bar) : "memory");
+        if (n >= 1) bounded_wait(shared_address(&bars[g][(n - 1) & 1]), ((n - 1) >> 1) & 1);
+      }
+      __syncwarp();
+      at = (at + 4096u) & (kPortTable - 1);
+      ++n;
+    }
+    if (lane == 0 && n >= 1) bounded_wait(shared_address(&bars[g][(n - 1) & 1]), ((n - 1) >> 1) & 1);
+    __syncwarp();
+    uint4* mine = landed + (blockIdx.x * kPortHalf + g) * (kPortRing / 16) + lane;
+    const uint8_t* own = port_smem + kPortRingsAt + g * kPortRing + 16 * lane;
+#pragma unroll
+    for (int k = 0; k < kPortRing / 512; ++k) mine[32 * k] = *reinterpret_cast<const uint4*>(own + 512 * k);
+    if (lane == 0) {
+      batches[blockIdx.x * kPortHalf + g] = n;
+      if (*done < kPortHalf) atomicAdd(&g_waits_gave_up, 1u);
+    }
+  }
+  const long long c1 = clock64();
+  if (lane == 0) {
+    clocks[2 * (blockIdx.x * kPortWarps + warp)] = c0;
+    clocks[2 * (blockIdx.x * kPortWarps + warp) + 1] = c1;
+  }
+  warpline::sink(sums, sum);
+#endif
+}
+
+//: the table as rows of 32 words (128 bytes), a box of 32 rows (4 KiB), no swizzle
+inline CUtensorMap port_map(const void* table) {
+  void* entry = nullptr;
+  cudaDriverEntryPointQueryResult found{};
+  CK(cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &found));
+  if (found != cudaDriverEntryPointSuccess || !entry) {
+    std::fprintf(stderr, "shared.port: the driver has no cuTensorMapEncodeTiled\n");
+    std::exit(2);
+  }
+  CUtensorMap map{};
+  const cuuint64_t dims[2] = {32, kPortTable / 128}, strides[1] = {128};
+  const cuuint32_t box[2] = {32, 32}, element[2] = {1, 1};
+  const CUresult r = reinterpret_cast<EncodeTiled>(entry)(&map, CU_TENSOR_MAP_DATA_TYPE_UINT32, 2, const_cast<void*>(table), dims, strides, box, element,
+                                                            CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                                                            CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+  if (r != CUDA_SUCCESS) {
+    std::fprintf(stderr, "shared.port: cuTensorMapEncodeTiled refused the table's map (%d)\n", static_cast<int>(r));
+    std::exit(2);
+  }
+  return map;
+}
+
 enum class Port : int { ld_global_cg, cp_async_cg, cp_async_ca };
+//: the copy engine's loads (`shared_port_dma`, sm_90 and later)
+enum class PortDma : int { bulk = 0, tile = 1 };
 
 //: THE PORT'S BENCH, made once a program: its buffers, each lane's expected sums, and the ldmatrix warps alone
 struct PortBench {
@@ -115,10 +220,10 @@ struct PortBench {
 
   //: one launch: the ldmatrix warps' cycles a wavefront and the stream's bytes a cycle, each the mean over SMs of its own
   //: warps' span; checked: every lane's sum, and a copy's last two batches in its ring
-  template <class Kernel>
-  Launch launch(const Device& d, Kernel kernel, int op, int stream) const {
+  template <class Kernel, class... Extra>
+  Launch launch(const Device& d, Kernel kernel, int op, int stream, const Extra&... extra) const {
     const int S = d.sms;
-    kernel<<<S, kThreads, kPortSmem>>>(kIters, stream, d.src, d.sums, batches, landed, clocks);
+    kernel<<<S, kThreads, kPortSmem>>>(kIters, stream, d.src, d.sums, batches, landed, clocks, extra...);
     CK(cudaDeviceSynchronize());
     CK(cudaGetLastError());
     std::vector<long long> c(S * kPortWarps * 2);
@@ -232,5 +337,36 @@ inline void shared_port_run(Device& d, std::string_view fact, const Measure& m) 
 
 //: the shared-memory port's cost of the load `p` (a `shared.port` cost)
 constexpr Measure shared_port(Port p) { return {&shared_port_run, static_cast<long long>(p)}; }
+
+
+//: THE COPY ENGINE'S COST: as `shared_port_run`'s, the stream warps' copies `cp.async.bulk` (PortDma::bulk) or the tile-mode tensor-map copy (PortDma::tile) of 4 KiB batches; checked as the
+//: cp.async forms' (the lanes' sums, the ring's last two batches landed). Sm_90 and later
+inline void shared_port_dma_run(Device& d, std::string_view fact, const Measure& m) {
+  if (kPortTable > static_cast<uint64_t>(d.l2) || d.prop.sharedMemPerBlockOptin < static_cast<size_t>(kPortSmem) || d.prop.major < 9) return;
+  static const PortBench bench(d);
+  static const CUtensorMap map = port_map(d.src);
+  for (auto k : {port_dma<0>, port_dma<1>}) CK(cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, kPortSmem));
+  const bool tile = m.a == 1;
+  const char* name = tile ? "cp.async.bulk.tensor.tile" : "cp.async.bulk";
+  Cost c{std::string(fact), std::string(", \"op\": \"") + name + "\"",
+         std::string("8 warps of ldmatrix.x4 (rows consecutive) beside 8 warps of ") + name +
+             ", one lane of each warp copying a batch of 4 KiB " + (tile ? "(a box of 32 rows x 128 bytes of the table)" : "(one bulk copy)") +
+             ", two batches in flight on mbarriers, from a table the L2 holds, and the ldmatrix warps alone: the cycles they lose, over the bytes the copy moves, a 128",
+         ""};
+  const auto launch = [&] { return tile ? bench.launch(d, port_dma<1>, 4, 1, map) : bench.launch(d, port_dma<0>, 3, 1, map); };
+  launch();
+  long long wrong = bench.alone_wrong, checked = bench.alone_checked;
+  for (int i = 0; i < kRepeats; ++i) {
+    const PortBench::Launch x = launch();
+    c.runs.push_back((1.0 - bench.alone / x.wavefront) / (x.rate / 128.0));
+    wrong += x.wrong;
+    checked += x.checked;
+  }
+  c.cycles = *std::min_element(c.runs.begin(), c.runs.end());
+  d.costs.push_back(finish(c, counted(wrong, checked, "lanes' sums and units landed")));
+}
+
+//: the shared-memory port's cost of the copy engine's load `p` (a `shared.port` cost)
+constexpr Measure shared_port_dma(PortDma p) { return {&shared_port_dma_run, static_cast<long long>(p)}; }
 
 }  // namespace probes

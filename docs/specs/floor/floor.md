@@ -95,9 +95,9 @@ numbers or expressions over its declared `parameters`, the cell's numbers. `test
     at once; `chain`, whether each warp's steps form a dependent chain): priced at the points that match ([points by
     situation](#points-by-situation));
   - `reduce`: a list of `{"op", "rows", "bytes"}`, bytes of fp32 reductions into global memory (the card's `global.reduce` cost:
-    `op` `red.global.add.f32`, `red.global.add.v2.f32`; `rows` `own` or `spread`), priced by the card's cycles a 128 bytes of
+    `op` `red.global.add.f32`, `red.global.add.v2.f32`, `red.global.add.v4.f32`; `rows` `own` or `spread`), priced by the card's cycles a 128 bytes of
     that operation; `shared_port`: a list of `{"op", "bytes"}`, bytes an async copy lands at the shared-memory port (the card's
-    `shared.port` cost: `op` `ld.global.cg`, `cp.async.cg`, `cp.async.ca`). THE COSTS' KINDS ([the pricing
+    `shared.port` cost: `op` `ld.global.cg`, `cp.async.cg`, `cp.async.ca`, and on sm_100a the copy engine's `cp.async.bulk` and `cp.async.bulk.tensor.tile`). THE COSTS' KINDS ([the pricing
     primitive](#the-pricing-primitive)): every cost the card holds is a kind of work, an SM's own stream of its bytes (a
     cost's cycles a 128 bytes read as 128 bytes over them a cycle), its family the L2's (the reduce drain's lines) or the
     shared memory's (the port): the idle check reads it so; no card that states no such cost prices them (refused: a cost

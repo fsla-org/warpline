@@ -20,12 +20,12 @@
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "156292ff4429bbea", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
 {"pinned_at": "f320c74044db", "reviewed": true, "sha256": "7efbe0dc76b4955c", "target": "docs/specs/floor/floor.md#the-twin-check"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "99370f8020de5fc0", "target": "docs/specs/floor/floor.md#the-work-function"}
-{"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
+{"pinned_at": "96776fd2c94c", "reviewed": true, "sha256": "1b49e6414efefe75", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
 {"pinned_at": "515521dad434", "reviewed": true, "sha256": "d7baf587824ba3bc", "target": "docs/specs/floor/floor.md#work-function-inputs"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/platform/modules.md"}
 {"pinned_at": "02d79ffac21e", "reviewed": true, "sha256": "c18a0b45e6cc414f", "target": "docs/specs/probes/clocks.md#device-streams"}
 {"pinned_at": "11d5af96cd92", "reviewed": true, "sha256": "8c4d428d539116cc", "target": "docs/specs/probes/clocks.md#light-load"}
-{"pinned_at": "8725a8d8b62a", "reviewed": true, "sha256": "d17d2a33a8e87a4b", "target": "docs/specs/probes/diagnostics.md#the-session"}
+{"pinned_at": "96776fd2c94c", "reviewed": true, "sha256": "f53aa2c910fa6cde", "target": "docs/specs/probes/diagnostics.md#the-session"}
 {"pinned_at": "2260059f742f", "reviewed": true, "sha256": "", "target": "docs/specs/run/run-manifest.md"}
 {"pinned_at": "5cc42ecc868c", "reviewed": true, "sha256": "7ebbc0fadf3b0956", "target": "docs/specs/run/run-manifest.md#one-launch"}
 {"pinned_at": "08f3921eac42", "reviewed": true, "sha256": "802e36c35a6f243c", "target": "docs/specs/run/run-manifest.md#the-twin"}

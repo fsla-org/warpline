@@ -3,7 +3,8 @@
 // warp its own mbarrier: an arrive; a wait that succeeds at once (`test_wait`, sm_90's `try_wait`); the block-scope fence; a
 // 16-byte `cp.async` a lane (its issue, pipelined two batches deep) and its landed arrive (a copy, its
 // `cp.async.mbarrier.arrive.noinc` and the wait for it: a round trip); MANY SMALL BULK COPIES (sm_90's `cp.async.bulk`, 128
-// bytes a lane, each warp's batch counted on its mbarrier's transaction bytes). Each a `handoff` measure: the operations a cycle
+// bytes a lane, each warp's batch counted on its mbarrier's transaction bytes); THE TILE-MODE TENSOR-MAP COPY (`handoff_tile`: a box of 2 or 8 KiB, 16 or 64 rows of 128 bytes, a batch of
+// boxes on one mbarrier, one lane issuing). Each a `handoff` measure: the operations a cycle
 // an SM, `batch` of them a warp a trip, back to back. A copy's wait is bounded (`bounded_test`, `bounded_wait`: a copy that never
 // lands ends its warp's loop, its trips short in the check, and the waits that gave up recorded). The copies' rates are the
 // L2's in SM cycles, so they move with the SM clock: the `handoff` fact is measured at every lock of a card's recording, and
@@ -11,6 +12,7 @@
 #pragma once
 #include <string_view>
 
+#include "bulkrows.cuh"
 #include "core.cuh"
 #include "descriptor.cuh"
 #include "kinds.cuh"
@@ -250,6 +252,123 @@ void handoff_one(Device& d, uint32_t active) {
   if (r) d.measures.push_back(*r);
 }
 
+
+//: THE TILE-MODE COPY: warp 0's lane 0 issues BATCH boxes of BYTES (BYTES / 128 rows of 128 bytes of the table seen as rows of 32 words, no swizzle: the bytes row-major) a trip on the warp's
+//: barrier (its expect_tx first), the wait bounded (a copy that never lands ends the loop, its trips short); the last trip's words read back as the bulk copies' are
+template <int BYTES, int BATCH>
+__global__ void __launch_bounds__(kThreads, 1) handoff_tile(int iters, const __grid_constant__ CUtensorMap map, uint32_t* out, uint4* landed, Span* s) {
+#if __CUDA_ARCH__ >= 900
+  extern __shared__ __align__(1024) uint8_t hand_smem[];
+  const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+  const uint32_t bar = shared_address(hand_smem);
+  const uint32_t data = shared_address(hand_smem + kHandoffData);
+  if (threadIdx.x == 0) {
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(bar) : "memory");
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  __syncthreads();
+  span_begin(s);
+  uint32_t seen = 0;
+  if (warp == 0) {
+#pragma unroll 1
+    for (int it = 0; it < iters; ++it) {
+      if (lane == 0) {
+        asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(BATCH * BYTES) : "memory");
+#pragma unroll
+        for (int c = 0; c < BATCH; ++c) {
+          const uint32_t row = ((it * BATCH + c) * (BYTES / 128)) & (kHandoffTable / 128 - 1);
+          asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                       ::"r"(data + c * BYTES), "l"(&map), "r"(0), "r"(row), "r"(bar) : "memory");
+        }
+      }
+      __syncwarp();
+      //: the wait spun on try_wait, bounded: bytes that never complete end the loop, its trips short
+      if (!bounded_wait(bar, static_cast<uint32_t>(it & 1))) break;
+      ++seen;
+    }
+    __syncwarp();
+    if (lane == 0) {
+      out[2 * (blockIdx.x * 16 + warp)] = seen;
+      out[2 * (blockIdx.x * 16 + warp) + 1] = 0;
+    }
+    //: the words the last trip landed: a lane's 16 bytes of each 512 of the first 32 KiB
+    for (int u = 0; u < (BATCH * BYTES < 32768 ? BATCH * BYTES : 32768) / 512; ++u)
+      landed[(static_cast<size_t>(blockIdx.x * 16 + warp) * 64 + u) * 32 + lane] = *reinterpret_cast<const uint4*>(hand_smem + kHandoffData + 512 * u + 16 * lane);
+  }
+  span_end(s);
+#endif
+}
+
+//: the table byte a lane's 16 landed bytes of unit `u` (512 bytes each) of the last trip came from (host code): copy c = byte / BYTES at its rows, row-major
+inline uint64_t handoff_tile_from(int bytes, int batch, int iters, int u, int lane) {
+  const uint64_t byte = 512u * u + 16u * lane, c = byte / bytes;
+  return ((static_cast<uint64_t>(iters - 1) * batch + c) * bytes + byte % bytes) & (kHandoffTable - 1);
+}
+
+//: the wrong words of a warp's landed units (host code): unit u's lane's 16 bytes against the table's words at `handoff_tile_from`; `units` the units read back
+inline long long handoff_tile_wrong(const uint4* words, int bytes, int batch, int iters, int units, long long& checked) {
+  long long wrong = 0;
+  for (int u = 0; u < units; ++u)
+    for (int lane = 0; lane < 32; ++lane, ++checked) {
+      const uint64_t e = handoff_tile_from(bytes, batch, iters, u, lane) / 16;
+      const uint4 v = words[u * 32 + lane];
+      wrong += v.x != word_of(4 * e) || v.y != word_of(4 * e + 1) || v.z != word_of(4 * e + 2) || v.w != word_of(4 * e + 3);
+    }
+  return wrong;
+}
+
+//: ONE TILE-COPY HAND-OFF: BYTES the box, BATCH boxes a trip, one warp: its rate the boxes a cycle an SM (a `handoff` measure; bytes a cycle is it x BYTES)
+template <int BYTES, int BATCH>
+void handoff_tile_one(Device& d) {
+  static HandoffBench bench(d);
+  static const CUtensorMap map = [&] {
+    void* entry = nullptr;
+    cudaDriverEntryPointQueryResult found{};
+    CK(cudaGetDriverEntryPointByVersion("cuTensorMapEncodeTiled", &entry, 12000, cudaEnableDefault, &found));
+    if (found != cudaDriverEntryPointSuccess || !entry) {
+      std::fprintf(stderr, "handoff: the driver has no cuTensorMapEncodeTiled\n");
+      std::exit(2);
+    }
+    CUtensorMap m{};
+    const cuuint64_t dims[2] = {32, kHandoffTable / 128}, strides[1] = {128};
+    const cuuint32_t box[2] = {32, BYTES / 128}, element[2] = {1, 1};
+    const CUresult r = reinterpret_cast<EncodeTiled>(entry)(&m, CU_TENSOR_MAP_DATA_TYPE_UINT32, 2, const_cast<uint4*>(d.src), dims, strides, box, element,
+                                                              CU_TENSOR_MAP_INTERLEAVE_NONE, CU_TENSOR_MAP_SWIZZLE_NONE, CU_TENSOR_MAP_L2_PROMOTION_NONE,
+                                                              CU_TENSOR_MAP_FLOAT_OOB_FILL_NONE);
+    if (r != CUDA_SUCCESS) {
+      std::fprintf(stderr, "handoff: cuTensorMapEncodeTiled refused the table's map (%d)\n", static_cast<int>(r));
+      std::exit(2);
+    }
+    return m;
+  }();
+  const int S = d.sms, smem = kHandoffData + BATCH * BYTES;
+  CK(cudaFuncSetAttribute(handoff_tile<BYTES, BATCH>, cudaFuncAttributeMaxDynamicSharedMemorySize, smem));
+  std::optional<Row> r = single(measure(
+      d, S, static_cast<double>(BATCH) * kHandoffIters * S,
+      {"handoff",
+       std::string(", \"op\": \"cp.async.bulk.tensor.tile.") + std::to_string(BYTES) + "\", \"warps\": 1, \"batch\": " + std::to_string(BATCH),
+       "the tile-mode tensor-map copy of a box of " + std::to_string(BYTES) + " bytes (" + std::to_string(BYTES / 128) + " rows of 128 bytes, no swizzle) from a table the L2 holds, " +
+           std::to_string(BATCH) + " boxes a trip on the warp's mbarrier (lane 0's expect_tx of the trip's bytes first), the wait for its phase (try_wait spun): the boxes of a trip in flight "
+           "at once, one warp a CTA an SM: the operations (boxes) a cycle an SM",
+       ""},
+      [&] { handoff_tile<BYTES, BATCH><<<S, kThreads, smem>>>(kHandoffIters, map, bench.out, bench.landed, d.spans); },
+      [&] {
+        std::vector<uint32_t> got(S * 16 * 2);
+        CK(cudaMemcpy(got.data(), bench.out, got.size() * 4, cudaMemcpyDeviceToHost));
+        const int units = (BATCH * BYTES < 32768 ? BATCH * BYTES : 32768) / 512;
+        std::vector<uint4> words(static_cast<size_t>(S) * 16 * 64 * 32);
+        CK(cudaMemcpy(words.data(), bench.landed, words.size() * 16, cudaMemcpyDeviceToHost));
+        long long wrong = 0, checked = 0;
+        for (int c = 0; c < S; ++c) {
+          wrong += got[2 * (c * 16)] != static_cast<uint32_t>(kHandoffIters);
+          ++checked;
+          wrong += handoff_tile_wrong(&words[static_cast<size_t>(c * 16) * 64 * 32], BYTES, BATCH, kHandoffIters, units, checked);
+        }
+        return counted(wrong, checked, "warps' trips and words landed");
+      }), BATCH);
+  if (r) d.measures.push_back(*r);
+}
+
 inline void handoffs_run(Device& d, std::string_view, const Measure&) {
   const bool hopper = d.prop.major >= 9;
   handoff_one<kArrive, 8>(d, 0x1u);
@@ -271,7 +390,22 @@ inline void handoffs_run(Device& d, std::string_view, const Measure&) {
   }
 }
 
+//: the tile-mode copy's hand-offs (`handoff` measures of the B200's: boxes of 2 and 8 KiB, 1, 2, 4 and 8 a trip)
+inline void handoff_tiles_run(Device& d, std::string_view, const Measure&) {
+  if (d.prop.major < 9) return;
+  handoff_tile_one<2048, 1>(d);
+  handoff_tile_one<2048, 2>(d);
+  handoff_tile_one<2048, 4>(d);
+  handoff_tile_one<2048, 8>(d);
+  handoff_tile_one<8192, 1>(d);
+  handoff_tile_one<8192, 2>(d);
+  handoff_tile_one<8192, 4>(d);
+  handoff_tile_one<8192, 8>(d);
+}
+
 //: the hand-off kinds (`handoff` measures); sm_90's try_wait and bulk copies on a card of compute capability 9 or more
 constexpr Measure handoffs() { return {&handoffs_run}; }
+//: the tile-mode tensor-map copy's `handoff` measures (sm_90 and later: the B200's descriptor lists them)
+constexpr Measure handoff_tiles() { return {&handoff_tiles_run}; }
 
 }  // namespace probes

@@ -13,6 +13,8 @@
 #include "common/diag_observer.cuh"
 #include "common/diag_pipe.cuh"
 #include "common/diag_score.cuh"
+#include "common/diag_whole.cuh"
+#include "common/diag_traffic.cuh"
 #include "common/diag_fed.cuh"
 #include "common/diag_pair.cuh"
 #include "common/diag_cluster_list.cuh"
@@ -33,6 +35,8 @@
 namespace {
 
 using namespace probes;
+
+constexpr const char* kHintIds[] = {"nohint", "cg", "ca"};
 
 constexpr Answer kSm100a[] = {
     // an architecture's facts: the runtime's attributes where it states them
@@ -85,9 +89,11 @@ constexpr Answer kSm100a[] = {
      tcgen05_mn_rate(128, 72, false, 2)},
     {"issue", issue_rate(Issue::mix), issue_rate(Issue::float_pipe)},
     // the rates' costs
-    {"shared.port", shared_port(Port::ld_global_cg), shared_port(Port::cp_async_cg), shared_port(Port::cp_async_ca)},
+    {"shared.port", shared_port(Port::ld_global_cg), shared_port(Port::cp_async_cg), shared_port(Port::cp_async_ca), shared_port_dma(PortDma::bulk),
+     shared_port_dma(PortDma::tile)},
     {"global.reduce", reduce_rate(Reduce::f32, Lines::own), reduce_rate(Reduce::f32, Lines::spread),
-     reduce_rate(Reduce::v2_f32, Lines::own), reduce_rate(Reduce::v2_f32, Lines::spread)},
+     reduce_rate(Reduce::v2_f32, Lines::own), reduce_rate(Reduce::v2_f32, Lines::spread), reduce_rate(Reduce::v4_f32, Lines::own),
+     reduce_rate(Reduce::v4_f32, Lines::spread)},
     // the measures: facts no floor prices yet
     {"hbm.scatter", scatter_reads(16), scatter_reads(32), scatter_reads(64)},
     // the returning atom's sweep stops at 60 in flight, the most sm_100a's assembler holds in registers (61 spills)
@@ -100,10 +106,10 @@ constexpr Answer kSm100a[] = {
     {"issue.placed", placed_kinds(), placed_conversions(), placed_floats()},
     {"issue.beside", beside_kinds()},
     {"branch.taken", taken_branches()},
-    {"tmem.access", tmem_access(Tmem::store), tmem_access(Tmem::load)},
+    {"tmem.access", tmem_access(Tmem::store), tmem_access(Tmem::load), tmem_access(Tmem::cp)},
     {"bulk.rows", bulk_gather4(16), bulk_gather4(32), bulk_gather4(64), bulk_gather4(128), bulk_scatter4(16), bulk_scatter4(32),
      bulk_scatter4(64), bulk_scatter4(128)},
-    {"handoff", handoffs()},
+    {"handoff", handoffs(), handoff_tiles()},
 };
 
 std::string num(long long v) { return std::to_string(v); }
@@ -670,6 +676,50 @@ std::vector<DiagCase> sm100a_cases() {
   omitted("g7.drain.beside_ts_fragment", 7, "\"side\": \"drain_fragment\"",
           "the drain beside the kernel's pipeline and the scale fragment needs tensor memory for the pipeline's 360 columns (two score tiles, a weight "
           "set, the accumulator and the read block), the fragment's 96 and the drained accumulator's 72: 528 of the 512 columns");
+  //: THE TILE PAIR WHOLE (the intra's third request, case 7): the 4-stage pipeline of case 1 with case 3's scale warps (the Gram into a tile waits its FREE barrier, the value group waits the
+  //: weights: a chain), two weight sets, serial and rotated at one Gram ahead and at two
+  for (int ahead : {1, 2})
+    for (int rot : {0, 1}) {
+      v.push_back(diag_case(std::string("g7.whole.score.") + kScoreFormNames[rot] + ".sets2.a" + num(ahead), 7, Tier::core, whole_case, {rot + 1, 2, ahead, kWNone, 0, 0, 0, 0},
+                            std::string("\"form\": \"tile_pair_whole\", \"stages\": 4, \"pass\": \"") + kScoreFormNames[rot] + "\", \"scale_warps\": 8, \"weight_sets\": 2, \"grams_ahead\": " + num(ahead) +
+                                ", \"after_the_loads\": \"chain\", \"source\": \"own (a 512 KiB region of a warmed table a CTA)\"",
+                            std::string("THE TILE PAIR WHOLE: `g7.pipe.ts.staged.n72.s4.own` (coefficients and values in rings of 4, a commit a level) with the score loop's scale warps on it (") +
+                                kScoreFormNames[rot] + ", chain, two weight sets), Grams " + num(ahead) + " tile pair" + (ahead == 1 ? "" : "s") +
+                                " ahead: the Gram into a tile waits its FREE barrier, the value group waits the stored weights; every wait series of the ring and of the loop",
+                            0.8));
+      isolate(true);
+    }
+  //: THE READ BLOCK THROUGH REGISTERS (case 4): alone and beside the 4-stage pipeline at each hint; the kernel's form (the drain warps holding the next block, 8 tile pairs a block) with the
+  //: loads and stores and with the block already in place; the degraded form (1 and 9 slices brought again every tile pair)
+  for (int beside : {0, 1})
+    for (int hint : {0, 1, 2}) {
+      v.push_back(diag_case(std::string("g7.rb.regs.") + (beside ? "beside_ts_s4" : "alone") + "." + kHintIds[hint], 7, Tier::core, whole_case,
+                            {0, 1, 1, kWBeside, hint, beside ? 0 : 2, 0, 0},
+                            std::string("\"form\": \"read_block_through_registers\", \"warps\": 4, \"slices_a_trip\": 4, \"hint\": \"") + kWholeHintNames[hint] + "\", \"beside\": " +
+                                (beside ? "\"the 4-stage TS pipeline of g7.pipe.ts.staged.n72.s4.own\"" : "null"),
+                            std::string("THE READ BLOCK THROUGH REGISTERS, four warps (a lane quarter each): a thread loads its token's line of a K32 slice's two 16-digit blocks (two 16-byte ld.global, ") +
+                                kWholeHintNames[hint] + ") and stores them with one tcgen05.st.32x32b.x8 at the slice's columns, 4 slices a trip with the trip's loads issued before its stores, 16 slices a read block (64 KiB)" +
+                                (beside ? ", beside the 4-stage pipeline: its cycles a tile pair against `g7.pipe.ts.staged.n72.s4.own`" : ", alone") + "; a TS Gram stepped from what it wrote is held against the host's sums",
+                            0.8));
+      isolate(true);
+    }
+  for (int place : {0, 1}) {
+    v.push_back(diag_case(std::string("g7.rb.regs.kernel_form.") + (place ? "in_place" : "loaded"), 7, Tier::core, whole_case, {0, 1, 1, kWBlock, 0, place, 0, 8},
+                          std::string("\"form\": \"read_block_drain_warps\", \"warps\": 4, \"tile_pairs_a_block\": 8, \"block\": \"") + (place ? "already in place" : "loaded by the drain warps") + "\", \"hint\": \"no hint\"",
+                          std::string("THE KERNEL'S FORM: the four drain warps hold the next read block (32 loads a thread) in registers, their loads starting when the Gram of the current block's second to last tile pair "
+                                      "has been issued and their stores (a trip's loads before its stores) when the last Gram has committed; the first Gram of the next block waits them, 8 tile pairs a block; reports the cycles from the "
+                                      "last Gram commit to the next block's first Gram step") + (place ? " with the block already in place (no loads, no stores: the same waits and arrivals)" : ""),
+                          0.8));
+    isolate(true);
+  }
+  for (int slices : {1, 9}) {
+    v.push_back(diag_case("g7.rb.regs.slices" + num(slices) + "_every_pair.beside_ts_s4", 7, Tier::core, whole_case, {0, 1, 1, kWSlice, 0, 0, slices, 0},
+                          "\"form\": \"read_block_degraded\", \"warps\": 4, \"slices\": " + num(slices) + ", \"bytes\": " + num(slices * 4096) + ", \"hint\": \"no hint\"",
+                          "THE DEGRADED FORM: " + num(slices) + " slice" + (slices == 1 ? "" : "s") + " (" + num(slices * 4) + " KiB) brought again through registers for every tile pair, the loads issued ahead and the stores after the Gram "
+                          "before has committed, the Gram waiting them, beside the 4-stage pipeline: the pipeline's cycles a tile pair against `g7.pipe.ts.staged.n72.s4.own`",
+                          0.8));
+    isolate(true);
+  }
   score_add_cases(v);
   for (int fill : {1, 0}) {
     v.push_back(diag_case(std::string("g7.bf16_gram.") + (fill ? "all255" : "mixed"), 7, Tier::optional, bf16_gram_case, {fill},
@@ -1020,6 +1070,17 @@ std::vector<DiagCase> sm100a_cases() {
                         "the TS fed step at depth 4, A by tile-mode load into shared memory then tcgen05.cp into the tensor-memory ring, A from the 512 MiB table (`g9.ts.cp.d4.a32m` is the warmed 32 MiB one)",
                         0.8));
   isolate(true);
+  //: TWO ACCUMULATORS OF N224 (the producer's third request, A2): alternating by token tile (448 columns), A's ring of two K-64 stages in tensor memory (64 columns), A from the
+  //: warmed 32 MiB table by a staging of two 16 KiB stages and tcgen05.cp, B (224 rows: 28 KiB a stage) in a shared ring of 4 and 6 stages
+  for (int depth : {4, 6}) {
+    v.push_back(diag_case("g9.ts.cp.two_n224.b" + num(depth) + ".a32m", 9, Tier::core, pd_ts2_case, {depth},
+                          "\"form\": \"ts_fed_two_accumulators\", \"m\": 128, \"n\": 224, \"accumulators\": 2, \"k\": 16, \"b_depth\": " + num(depth) +
+                              ", \"a_ring_stages\": 2, \"a_path\": \"tile-mode load into a 2-stage staging, tcgen05.cp into the tensor-memory ring\", \"a_source\": \"l2, a warmed 32 MiB\", \"b_stage_bytes\": 28672",
+                          "the TS fed step with two N224 accumulators alternating by token tile (448 columns) and A's ring two K-64 stages deep in tensor memory (64 columns), A by tile-mode load and "
+                          "tcgen05.cp, B in a shared ring of " + num(depth) + " stages (28 KiB each: 224 rows x 128 bytes), K 4,096 a tile, tile after tile",
+                          0.8));
+    isolate(true);
+  }
   for (int depth : {2, 3, 4}) {
     v.push_back(diag_case("g9.cpa.w4.d" + num(depth), 9, Tier::core, pd_cpa_case, {0, 4, depth},
                           "\"form\": \"cp_async_stream\", \"m\": 128, \"n\": 256, \"k\": 16, \"depth\": " + num(depth) + ", \"supply_warps\": 4"
@@ -1036,30 +1097,33 @@ std::vector<DiagCase> sm100a_cases() {
     isolate(true);
   }
   // ---- the producer's 16-wide row held in registers: an x16 load, the max, the special-function pair, 16 FFMA (or EX2) and one 16-byte store
-  for (int ex2 : {0, 1})
-    for (int chain : {0, 1}) {
-      v.push_back(diag_case(std::string("g9.rows16.") + (ex2 ? "ex2" : "ffma") + (chain ? ".beside_chain" : ".alone"), 9, Tier::core, pd_rows_case,
-                            {ex2, chain},
-                            std::string("\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": 8, \"rows_a_lane\": 16, \"per_word\": \"") + (ex2 ? "ex2.approx" : "ffma") + "\", \"chain\": " +
-                                (chain ? "true" : "false"),
-                            std::string("8 warps over a 128 x 256 f32 tile as sixteen 16-column rows a lane: an x16 load (the next row's in flight), the row's max (a fused "
-                                        "FMNMX3 chain), rsqrt and rcp, 16 ") + (ex2 ? "ex2.approx (the softmax row)" : "FFMA") +
-                                ", the bytes packed and one 16-byte st.global" + (chain ? ", beside the M128 N256 chain into the other 256 columns" : ", alone"),
+  for (int warps : {8, 4})
+    for (int ex2 : {0, 1})
+      for (int chain : {0, 1}) {
+        v.push_back(diag_case(std::string("g9.rows16.") + (ex2 ? "ex2" : "ffma") + (chain ? ".beside_chain" : ".alone") + (warps == 4 ? ".w4" : ""), 9, Tier::core, pd_rows_case,
+                              {ex2, chain, warps},
+                              std::string("\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": ") + num(warps) + ", \"rows_a_lane\": 16, \"per_word\": \"" + (ex2 ? "ex2.approx" : "ffma") +
+                                  "\", \"chain\": " + (chain ? "true" : "false"),
+                              num(warps) + " warps over a 128 x 256 f32 tile as sixteen 16-column rows a lane" + (warps == 4 ? " (one warp a lane quarter, 16 rows each)" : "") +
+                                  ": an x16 load (the next row's in flight), the row's max (a fused FMNMX3 chain), rsqrt and rcp, 16 " + (ex2 ? "ex2.approx (the softmax row)" : "FFMA") +
+                                  ", the bytes packed and one 16-byte st.global" + (chain ? ", beside the M128 N256 chain into the other 256 columns" : ", alone"),
+                              0.5));
+        isolate(true);
+      }
+  // ---- the producer's hand-off to registers: a finished accumulator group loaded whole into 8 solver warps' registers, W words a thread
+  //: THE HAND-OFF at 8 warps (two a lane quarter) and at 4 (one a lane quarter), W words a thread as W / 16 x16 loads (W = 200: twelve x16 and one x8)
+  for (int warps : {8, 4})
+    for (int w : {96, 128, 160, 200}) {
+      const std::string loads = w == 200 ? "twelve x16 loads and one x8" : num(w / 16) + " independent x16 loads";
+      v.push_back(diag_case("g9.handoff.w" + num(w) + (warps == 4 ? ".w4" : ""), 9, Tier::core, pd_regload_case, {w, warps},
+                            std::string("\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": ") + num(warps) + ", \"words_a_thread\": " + num(w) + ", \"loads_a_thread\": " +
+                                (w == 200 ? "13" : num(w / 16)),
+                            num(warps) + " solver warps (" + (warps == 8 ? "two" : "one") + " a lane quarter) each thread " + num(w) + " words of its token's rows by " + loads +
+                                ", one wait, every word then used once (an FMNMX3 tree a row of 16 and a 16-byte store; the x8 tail's row an 8-byte store); the cycles "
+                                "from the first load to the last word landed and whether the listing spills",
                             0.5));
       isolate(true);
     }
-  // ---- the producer's hand-off to registers: a finished accumulator group loaded whole into 8 solver warps' registers, W words a thread
-  for (int w : {96, 128, 160}) {
-    v.push_back(diag_case("g9.handoff.w" + num(w), 9, Tier::core, pd_regload_case, {w},
-                          "\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": 8, \"words_a_thread\": " + num(w) + ", \"loads_a_thread\": " + num(w / 16),
-                          "8 solver warps (two a lane quarter) each thread " + num(w) + " words of its token's rows by " + num(w / 16) +
-                              " independent x16 loads, one wait, every word then used once (an FMNMX3 tree a row of 16 and a 16-byte store); the cycles "
-                              "from the first load to the last word landed and whether the listing spills",
-                          0.5));
-    isolate(true);
-  }
-  omitted("g9.handoff.w200", 9, "\"op\": \"tcgen05.ld.32x32b.x16\", \"warps\": 8, \"words_a_thread\": 200",
-          "200 words a thread are 12.5 loads of x16: the request names no tail (12 x16 and one x8, or 13 x16 and 208 words), so the case waits on the owner's reading");
   v.push_back(diag_case("g9.store.token_staged.w4", 9, Tier::core, pd_store_token_case, {4},
                         "\"store\": \"token_staged\", \"warps\": 4, \"token_bytes\": 128, \"block_bytes\": 16384",
                         "the values' store: 128 tokens x 128 bytes staged token-major (8 st.shared.v4 a lane) into a 16 KiB block, one "
@@ -1085,9 +1149,20 @@ std::vector<DiagCase> sm100a_cases() {
   }
   omitted("g9.ld.16x128b.x64", 9, "\"op\": \"tcgen05.ld.16x128b.x64\", \"n\": 64, \"batch\": 2",
           "an x64 of 16x128b is 128 registers a thread: two in flight need 256, past the 255 a thread holds");
-  omitted("g9.second_wave.traffic", 9, "\"item\": 8, \"form\": \"the whole kernel's traffic at once\"",
-          "the producer's second wave waits on the first wave's results: item 8 runs the best fed form of the first wave beside the solvers and the "
-          "direct stores, which only the first wave's run names");
+  //: THE WHOLE KERNEL'S TRAFFIC AT ONCE (the producer's third request, B): the one-block form with two N224 accumulators (A2's `g9.ts.cp.two_n224`, every tile into the first accumulator, B ring 4 and 6)
+  //: beside 4 and 8 solver warps running `g9.sweep.three.n32` on the other accumulator and issuing `g9.store.direct` stores at 3,000 and 5,000 bytes a nanosecond over the card; the form alone, the
+  //: solvers and stores alone, and all together
+  for (int depth : {4, 6})
+    for (int warps : {4, 8})
+      for (int rate : {3000, 5000}) {
+        v.push_back(diag_case("g9.traffic.b" + num(depth) + ".sw" + num(warps) + ".r" + num(rate), 9, Tier::core, pd_traffic_case, {depth, warps, rate},
+                              "\"form\": \"ts_fed_two_accumulators\", \"b_depth\": " + num(depth) + ", \"solver_warps\": " + num(warps) + ", \"sweep\": \"three.n32\", \"store\": \"direct\", \"store_bytes_per_ns_card\": " + num(rate),
+                              "the whole kernel's traffic at once: the one-block form (M128 N224 TS, A by tile-mode load and tcgen05.cp, B in a shared ring of " + num(depth) + ") beside " + num(warps) +
+                                  " solver warps sweeping the other accumulator (three instructions a logit, x32) and issuing direct stores at " + num(rate) +
+                                  " bytes a nanosecond over the card; the form alone, the solvers and stores alone and all together: each rate against its value alone",
+                              1.5));
+        isolate(true);
+      }
   omitted("g9.second_wave.a_slab", 9, "\"item\": 9, \"form\": \"one A slab for a whole depth-4 head\"",
           "the producer's second wave waits on the first wave's results: item 9 is built only if item 7's hand-off holds without a spill, which only "
           "the first wave's run names");

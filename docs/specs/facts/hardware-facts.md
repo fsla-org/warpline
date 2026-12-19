@@ -156,8 +156,8 @@ model of a kernel prices its parts with and the floor reads as kinds of work (`r
 
 | cost | key | the cycles |
 | --- | --- | --- |
-| `shared.port` | `op` (`ld.global.cg`, `cp.async.cg`, `cp.async.ca`) | the shared-memory port's a 128 bytes a load hitting the L2 takes from it: what 8 warps of `ldmatrix` beside the load's 8 lose, over the bytes it moves |
-| `global.reduce` | `op` (`red.global.add.f32`, `red.global.add.v2.f32`), `rows` (`own`, `spread`) | an SM's a 128 bytes of fp32 reductions into global memory, every SM reducing, into lines of its CTA's own or lines every CTA shares |
+| `shared.port` | `op` (`ld.global.cg`, `cp.async.cg`, `cp.async.ca`; the copy engine's `cp.async.bulk` and `cp.async.bulk.tensor.tile`) | the shared-memory port's a 128 bytes a load hitting the L2 takes from it: what 8 warps of `ldmatrix` beside the load's 8 lose, over the bytes it moves (the copy engine's: a lane of each of 8 warps copying batches of 4 KiB, two in flight) |
+| `global.reduce` | `op` (`red.global.add.f32`, `red.global.add.v2.f32`, `red.global.add.v4.f32`: sm_100's), `rows` (`own`, `spread`) | an SM's a 128 bytes of fp32 reductions into global memory, every SM reducing, into lines of its CTA's own or lines every CTA shares |
 
     "costs": [{"cost": "shared.port", "op": "cp.async.cg", "cycles": 0.29}]
 
@@ -180,9 +180,9 @@ A table also holds MEASURES (`"measures"`, the schema's `measures`): facts a flo
 | `issue.placed` | `op`, `warps`, `subcores`, `chains` | a kind on `warps` warps of a CTA on `subcores` sub-cores, `chains` independent chains a thread: its steps a cycle an SM (at one warp and one chain, 1 / rate is its dependent latency in cycles; `FFMA` and `FMNMX+FFMA` at 4, 8 and 12 warps on all four sub-cores, the float pipe's rate from one group of warps or two; the slow class's mixes at 8 warps on 4 sub-cores, 4 chains, the solver group's) |
 | `issue.beside` | `beside`, `subcore` (`same`, `other`), `age` (`oldest`, `youngest`) | one warp's LOP3 a cycle beside `beside` busy warps, on its sub-core or the others, it the oldest or youngest of its sub-core's |
 | `branch.taken` | `form` (`none`, `uniform`, `bssy`), `every`, `warps` | every instruction a loop of LOP3 runs a cycle an SM with a taken branch every `every` steps |
-| `tmem.access` | `op` (`tcgen05.st`, `tcgen05.ld`), `shape` (`32x32b`), `columns`, `warps` | tensor memory's stores (8 a warp in flight, one wait) or loads (one at a time a warp, each address reading the sum of the one before: a dependent round trip, a latency's rate) alone, `columns` 32-bit columns a lane an instruction, on `warps` warps: the bytes a cycle an SM |
+| `tmem.access` | `op` (`tcgen05.st`, `tcgen05.ld`, `tcgen05.cp`), `shape` (`32x32b`; the copy's `128x256b`), `columns`, `warps` | tensor memory's stores (8 a warp in flight, one wait) or loads (one at a time a warp, each address reading the sum of the one before: a dependent round trip, a latency's rate) alone, `columns` 32-bit columns a lane an instruction, on `warps` warps: the bytes a cycle an SM (`tcgen05.cp`: the copy of a 4 KiB shared tile into 8 columns of 128 lanes, one elected lane of one warp, 8 copies a trip and one commit waited) |
 | `bulk.rows` | `op` (`gather4`, `scatter4`), `row_bytes` | the copy engine's four-row copies of a 2D tensor (`tile::gather4` into shared memory, `tile::scatter4` out of it), every SM issuing them: the rows' bytes a nanosecond |
-| `handoff` | `op`, `warps`, `batch` | a hand-off kind's operations a cycle an SM (`mbarrier.arrive`, `mbarrier.test_wait`, `mbarrier.try_wait`, `fence.acq_rel.cta`, `cp.async.cg.16`, `cp.async.landed`, `cp.async.bulk.128`), `batch` a warp a trip |
+| `handoff` | `op`, `warps`, `batch` | a hand-off kind's operations a cycle an SM (`mbarrier.arrive`, `mbarrier.test_wait`, `mbarrier.try_wait`, `fence.acq_rel.cta`, `cp.async.cg.16`, `cp.async.landed`, `cp.async.bulk.128`; `cp.async.bulk.tensor.tile.2048` and `.8192`, the tile-mode tensor-map copy of a box of 2 or 8 KiB, `batch` boxes a trip), `batch` a warp a trip |
 
     "measures": [{"measure": "hbm.scatter", "read_bytes": 16, "grain": 32, "sms": 132, "rate": 900.0, "dram_bytes_per_read": 32.0}]
 

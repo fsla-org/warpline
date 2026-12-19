@@ -25,10 +25,15 @@
 // ONE AT A TIME a warp, each load waited (`tcgen05.wait::ld`) and its address reading the sum of the one before: a dependent
 // round trip a load, the bytes a cycle an SM of the warps' round trips (a latency's rate, not the stores' bandwidth; the
 // diagnostics' independent-load burst is the bandwidth). Exact: the stores' last trip read back, the loads' sums of the words
-// stored.
+// stored. THE COPY (`Tmem::cp`): `tcgen05.cp.cta_group::1.128x256b` of a shared tile of 4 KiB (tagged words) into tensor memory, issued by one
+// elected lane of warp 0, 8 copies a trip (8 groups of 8 columns) and the trip's commit waited: the bytes a cycle an SM. Exact, whatever
+// the layout the copy reads the tile in: every group of columns holds the tile's words (the sorted words of a group of 128 lanes x 8 columns
+// equal the tile's).
 #pragma once
+#include <algorithm>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "core.cuh"
 #include "descriptor.cuh"
@@ -403,12 +408,15 @@ void tmem_one(Device& d, int warps) {
   if (r) d.measures.push_back(*r);
 }
 
+inline void tmem_cp_one(Device& d);
+
 inline void tmem_access_run(Device& d, std::string_view, const Measure& m) {
   if (d.prop.major != 10) {
     std::fprintf(stderr, "tmem_access: a card of compute capability 10.x measures it; this card is %d.%d\n", d.prop.major,
                  d.prop.minor);
     std::exit(2);
   }
+  if (m.a == 2) return tmem_cp_one(d);
   for (int warps : {4, 16}) {
     if (m.a) {
       tmem_one<true, 8>(d, warps);
@@ -422,8 +430,110 @@ inline void tmem_access_run(Device& d, std::string_view, const Measure& m) {
   }
 }
 
-enum class Tmem : int { load, store };
+//: THE COPY'S TILE: 1,024 tagged words (a word of a copy's 4 KiB source), and the columns a CTA's copies land in: 8 groups of 8
+__host__ __device__ constexpr uint32_t tmem_cp_word(uint32_t i) { return i * 0x9E3779B1u + 0x1234567u; }
+constexpr int kTmemCpGroups = 8, kTmemCpColumns = 64;
+
+//: `tcgen05.cp.cta_group::1.128x256b` a trip: kTmemCpGroups copies of the tile, each into 8 columns of its own, committed and waited, `iters` trips; then the 64 columns read back
+//: (`dump`: lane l, column c at l 64 + c) by the first 4 warps
+__global__ void __launch_bounds__(kThreads, 1) tmem_cp_loop(int iters, uint32_t* dump, Span* s) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  __shared__ __align__(1024) uint32_t tile[1024];
+  __shared__ uint32_t base;
+  __shared__ __align__(8) uint64_t bar;
+#pragma unroll 1
+  for (int i = threadIdx.x; i < 1024; i += blockDim.x) tile[i] = tmem_cp_word(i);
+  asm volatile("fence.proxy.async.shared::cta;" ::: "memory");
+  if (threadIdx.x < 32) {
+    asm volatile("tcgen05.alloc.cta_group::1.sync.aligned.shared::cta.b32 [%0], %1;" ::"r"(tc_smem(&base)), "n"(kTcColumns));
+    asm volatile("tcgen05.relinquish_alloc_permit.cta_group::1.sync.aligned;");
+  }
+  if (threadIdx.x == 0) {
+    asm volatile("mbarrier.init.shared::cta.b64 [%0], 1;" ::"r"(tc_smem(&bar)));
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  asm volatile("tcgen05.fence::before_thread_sync;");
+  __syncthreads();
+  asm volatile("tcgen05.fence::after_thread_sync;");
+  const uint32_t tmem = base, b = tc_smem(&bar);
+  span_begin(s);
+  if (__shfl_sync(0xFFFFFFFFu, threadIdx.x / 32, 0) == 0) {
+    const uint32_t t = __shfl_sync(0xFFFFFFFFu, tmem, 0), one = elect_one();
+    const uint64_t desc = tc_desc(tc_smem(&tile[0]));
+#pragma unroll 1
+    for (int it = 0; it < iters; ++it) {
+#pragma unroll
+      for (int k = 0; k < kTmemCpGroups; ++k)
+        asm volatile("{.reg .pred e; setp.ne.b32 e, %2, 0;\n@e tcgen05.cp.cta_group::1.128x256b [%0], %1;}" ::"r"(t + 8 * k), "l"(desc), "r"(one) : "memory");
+      asm volatile("{.reg .pred e; setp.ne.b32 e, %1, 0;\n@e tcgen05.commit.cta_group::1.mbarrier::arrive::one.shared::cluster.b64 [%0];}" ::"r"(b), "r"(one) : "memory");
+      tc_wait(b, it & 1);
+    }
+  }
+  span_end(s);
+  asm volatile("tcgen05.fence::after_thread_sync;");
+  if (threadIdx.x < 128) {
+    const uint32_t lane_bits = (32u * (threadIdx.x / 32)) << 16;
+#pragma unroll 1
+    for (int c = 0; c < kTmemCpColumns; c += 8) {
+      uint32_t r[8];
+      asm volatile("tcgen05.ld.sync.aligned.32x32b.x8.b32 {%0, %1, %2, %3, %4, %5, %6, %7}, [%8];"
+                   : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]), "=r"(r[4]), "=r"(r[5]), "=r"(r[6]), "=r"(r[7]) : "r"(tmem + lane_bits + c));
+      asm volatile("tcgen05.wait::ld.sync.aligned;");
+#pragma unroll
+      for (int i = 0; i < 8; ++i) dump[(static_cast<size_t>(blockIdx.x) * 128 + threadIdx.x) * kTmemCpColumns + c + i] = r[i];
+    }
+  }
+  asm volatile("tcgen05.fence::before_thread_sync;");
+  __syncthreads();
+  if (threadIdx.x < 32) asm volatile("tcgen05.dealloc.cta_group::1.sync.aligned.b32 %0, %1;" ::"r"(tmem), "n"(kTcColumns));
+#endif
+}
+
+//: the wrong words of one CTA's dump `d` (128 lanes x 64 columns, lane l column c at l 64 + c) (host code): each of the 8 groups of 8 columns holds, whatever the layout, the tile's 1,024
+//: words once (the sorted words of the group equal the tile's sorted words); counts the words compared in `checked`
+inline long long tmem_cp_wrong(const uint32_t* d, long long& checked) {
+  std::vector<uint32_t> want(1024);
+  for (uint32_t i = 0; i < 1024; ++i) want[i] = tmem_cp_word(i);
+  std::sort(want.begin(), want.end());
+  long long wrong = 0;
+  for (int g = 0; g < kTmemCpGroups; ++g) {
+    std::vector<uint32_t> got;
+    for (int l = 0; l < 128; ++l)
+      for (int c = 0; c < 8; ++c) got.push_back(d[l * kTmemCpColumns + 8 * g + c]);
+    std::sort(got.begin(), got.end());
+    for (size_t i = 0; i < 1024; ++i, ++checked) wrong += got[i] != want[i];
+  }
+  return wrong;
+}
+
+//: the `tmem.access` measure of the copy: one warp, 8 copies a trip, the bytes a cycle an SM
+inline void tmem_cp_one(Device& d) {
+  const int S = d.sms;
+  static uint32_t* dump = nullptr;
+  if (!dump) CK(cudaMalloc(&dump, static_cast<size_t>(S) * 128 * kTmemCpColumns * 4));
+  const double bytes = 4096.0 * kTmemCpGroups * kTmemIters * S;
+  const int per_sm = one_cta(tmem_cp_loop);
+  std::optional<Row> r = single(measure(
+      d, S, bytes,
+      {"tmem.access",
+       ", \"op\": \"tcgen05.cp\", \"shape\": \"128x256b\", \"columns\": 8, \"warps\": 1",
+       "tcgen05.cp.cta_group::1.128x256b of a shared tile of 4 KiB into 8 columns of 128 lanes, 8 copies a trip into 8 groups of columns and one commit waited a trip, "
+       "issued by one elected lane of one warp a CTA an SM: the bytes a cycle an SM",
+       ""},
+      [&] { tmem_cp_loop<<<S, kThreads, kOneCtaSmem>>>(kTmemIters, dump, d.spans); },
+      [&] {
+        std::vector<uint32_t> got(static_cast<size_t>(S) * 128 * kTmemCpColumns);
+        CK(cudaMemcpy(got.data(), dump, got.size() * 4, cudaMemcpyDeviceToHost));
+        long long wrong = 0, checked = 0;
+        for (int c = 0; c < S; ++c) wrong += tmem_cp_wrong(&got[static_cast<size_t>(c) * 128 * kTmemCpColumns], checked);
+        compared("CTAs an SM holds (one CTA an SM)", per_sm, 1);
+        return counted(wrong, checked, "words of the 8 groups of columns (each the tile's 1,024 words once)");
+      }), kTmemCpGroups);
+  if (r) d.measures.push_back(*r);
+}
+
+enum class Tmem : int { load, store, cp };
 //: the `tmem.access` measures of tensor memory's loads or stores: 8, 16, 32 columns a lane, on 4 and 16 warps
-constexpr Measure tmem_access(Tmem op) { return {&tmem_access_run, op == Tmem::store ? 1 : 0}; }
+constexpr Measure tmem_access(Tmem op) { return {&tmem_access_run, op == Tmem::cp ? 2 : op == Tmem::store ? 1 : 0}; }
 
 }  // namespace probes

@@ -3,7 +3,8 @@
 // warm-up, each run's counter clock and NVML's beside them, swept over the reductions a warp a trip (TRIP): its cycles move with
 // the SM clock (the L2's are its own), so it is measured at every lock of a card's recording. `reduce_rate`: one form and one placement (a
 // `global.reduce` cost). GUARDED: the two-wide form
-// (`red.global.add.v2.f32`) is sm_90's: its body compiles there alone, and run on a card below compute capability 9.0 it refuses.
+// (`red.global.add.v2.f32`) is sm_90's: its body compiles there alone, and run on a card below compute capability 9.0 it refuses; the four-wide form
+// (`red.global.add.v4.f32`, 512 bytes a warp instruction) is sm_100's, refused below compute capability 10.0.
 #pragma once
 #include <string_view>
 
@@ -17,11 +18,15 @@ namespace probes {
 constexpr int kReduceAll = 8192;
 constexpr uint32_t kReduceOwn = 64, kReduceSpread = 1024;
 
-//: one warp's reduction of 1.0 into each float of a line: `red.global.add.f32` (V2 0: 128 bytes a warp) or the two-wide
-//: `red.global.add.v2.f32` (V2 1: 256 bytes, sm_90's)
-template <int V2>
+//: one warp's reduction of 1.0 into each float of a line: `red.global.add.f32` (V 0: 128 bytes a warp), the two-wide
+//: `red.global.add.v2.f32` (V 1: 256 bytes, sm_90's) or the four-wide `red.global.add.v4.f32` (V 2: 512 bytes, sm_100's)
+template <int V>
 __device__ __forceinline__ void reduce_line(float* line, int lane) {
-  if constexpr (V2) {
+  if constexpr (V == 2) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 1000
+    asm volatile("red.global.add.v4.f32 [%0], {%1, %2, %3, %4};" ::"l"(line + 4 * lane), "f"(1.0f), "f"(1.0f), "f"(1.0f), "f"(1.0f) : "memory");
+#endif
+  } else if constexpr (V == 1) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 900
     asm volatile("red.global.add.v2.f32 [%0], {%1, %2};" ::"l"(line + 2 * lane), "f"(1.0f), "f"(1.0f) : "memory");
 #endif
@@ -38,35 +43,42 @@ __host__ __device__ inline uint32_t reduce_at(int own, uint32_t trip, uint32_t c
 }
 
 //: GLOBAL REDUCTION: every warp TRIP reductions of a line a trip, at the lines `reduce_at` names
-template <int V2, int TRIP>
+template <int V, int TRIP>
 __global__ void __launch_bounds__(kThreads, 1) reduce(int iters, int own, float* lines, Span* s) {
-  const uint32_t warp = threadIdx.x >> 5, lane = threadIdx.x & 31, width = V2 ? 64 : 32;
+  const uint32_t warp = threadIdx.x >> 5, lane = threadIdx.x & 31, width = V == 2 ? 128 : V == 1 ? 64 : 32;
   span_begin(s);
 #pragma unroll 1
   for (int it = 0; it < iters; ++it) {
 #pragma unroll
-    for (int k = 0; k < TRIP; ++k) reduce_line<V2>(lines + width * reduce_at(own, TRIP, blockIdx.x, warp, it, k), lane);
+    for (int k = 0; k < TRIP; ++k) reduce_line<V>(lines + width * reduce_at(own, TRIP, blockIdx.x, warp, it, k), lane);
   }
   span_end(s);
 }
 
-enum class Reduce : int { f32, v2_f32 };
+enum class Reduce : int { f32, v2_f32, v4_f32 };
 enum class Lines : int { own, spread };
 
-//: the lines every placement of either form reduces into, made once a program: 64 floats a line, the most lines a placement takes
+//: the lines every placement of any form reduces into, made once a program: 128 floats a line (the four-wide form's), the most lines a placement takes
 inline float* reduce_lines(const Device& d, size_t floats) {
   static float* lines = nullptr;
   if (!lines) CK(cudaMalloc(&lines, floats * 4));
   return lines;
 }
 
-template <int V2>
+//: the floats a reduction left that are not the count of reductions that landed on their line (host code: `landed[line]`, `width` floats a line)
+inline long long reduce_wrong(const float* got, size_t floats, const uint32_t* landed, uint32_t width) {
+  long long wrong = 0;
+  for (size_t f = 0; f < floats; ++f) wrong += got[f] != static_cast<float>(landed[f / width]);
+  return wrong;
+}
+
+template <int V>
 void reduce_rate_of(Device& d, std::string_view fact, int own) {
   const int S = d.sms;
-  const size_t floats = 64ull * std::max<uint32_t>(S * kReduceOwn, kReduceSpread);
+  const size_t floats = 128ull * std::max<uint32_t>(S * kReduceOwn, kReduceSpread);
   float* lines = reduce_lines(d, floats);
-  const std::string op = V2 ? "red.global.add.v2.f32" : "red.global.add.f32";
-  const uint32_t width = V2 ? 64 : 32, count = own ? S * kReduceOwn : kReduceSpread;
+  const std::string op = V == 2 ? "red.global.add.v4.f32" : V == 1 ? "red.global.add.v2.f32" : "red.global.add.f32";
+  const uint32_t width = V == 2 ? 128 : V == 1 ? 64 : 32, count = own ? S * kReduceOwn : kReduceSpread;
   std::optional<Cost> cost = sweep_cost<4, 8, 16>([&](auto n) -> std::optional<Cost> {
     constexpr int T = decltype(n)::value;
     constexpr int iters = kReduceAll / T;
@@ -80,7 +92,7 @@ void reduce_rate_of(Device& d, std::string_view fact, int own) {
     for (int i = 0; i <= kRepeats; ++i) {
       if (i == 1) card.start();
       CK(cudaMemset(lines, 0, floats * 4));
-      reduce<V2, T><<<S, kThreads>>>(iters, own, lines, d.spans);
+      reduce<V, T><<<S, kThreads>>>(iters, own, lines, d.spans);
       CK(cudaDeviceSynchronize());
       CK(cudaGetLastError());
       if (i) {
@@ -99,8 +111,7 @@ void reduce_rate_of(Device& d, std::string_view fact, int own) {
           for (int k = 0; k < T; ++k) ++landed[reduce_at(own, T, b, w, it, k)];
     std::vector<float> got(static_cast<size_t>(count) * width);
     CK(cudaMemcpy(got.data(), lines, got.size() * 4, cudaMemcpyDeviceToHost));
-    long long wrong = 0;
-    for (size_t f = 0; f < got.size(); ++f) wrong += got[f] != static_cast<float>(landed[f / width]);
+    const long long wrong = reduce_wrong(got.data(), got.size(), landed.data(), width);
     c.cycles = *std::min_element(c.runs.begin(), c.runs.end());
     return finish(c, counted(wrong, static_cast<long long>(got.size()), "floats reduced"));
   });
@@ -110,6 +121,13 @@ void reduce_rate_of(Device& d, std::string_view fact, int own) {
 inline void reduce_rate_run(Device& d, std::string_view fact, const Measure& m) {
   const int own = static_cast<Lines>(m.b) == Lines::own;
   if (static_cast<Reduce>(m.a) == Reduce::f32) return reduce_rate_of<0>(d, fact, own);
+  if (static_cast<Reduce>(m.a) == Reduce::v4_f32) {
+    if (d.prop.major < 10) {
+      std::fprintf(stderr, "red.global.add.v4.f32 is sm_100's: the card is of compute capability %d.%d\n", d.prop.major, d.prop.minor);
+      std::exit(2);
+    }
+    return reduce_rate_of<2>(d, fact, own);
+  }
   if (d.prop.major < 9) {
     std::fprintf(stderr, "red.global.add.v2.f32 is sm_90's: the card is of compute capability %d.%d\n", d.prop.major,
                  d.prop.minor);
@@ -118,7 +136,7 @@ inline void reduce_rate_run(Device& d, std::string_view fact, const Measure& m) 
   reduce_rate_of<1>(d, fact, own);
 }
 
-//: the reduce rate of the form `r` into the lines `lines` (a `global.reduce` cost); the two-wide form is sm_90's
+//: the reduce rate of the form `r` into the lines `lines` (a `global.reduce` cost); the two-wide form is sm_90's, the four-wide sm_100's
 constexpr Measure reduce_rate(Reduce r, Lines lines) {
   return {&reduce_rate_run, static_cast<long long>(r), static_cast<long long>(lines)};
 }

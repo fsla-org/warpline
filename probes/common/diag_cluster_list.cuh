@@ -3,6 +3,7 @@
 // `sm100a.cu`, which lists every group's cases.
 #pragma once
 #include "diag_cluster_roll.cuh"
+#include "diag_cluster_red.cuh"
 
 namespace probes {
 
@@ -193,6 +194,26 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
     add("g10.occupancy.c" + cx_num(C), cx_case_occupancy, {C}, "\"cluster\": " + cx_num(C) + ", \"warps\": 16, \"shared_bytes\": 163840, \"tensor_memory_columns\": 512",
         "clusters of " + cx_num(C) + " of the carry's CTA (16 warps, 160 KiB of shared memory, all 512 columns of tensor memory allocated): `cudaOccupancyMaxActiveClusters` and the CTAs resident at once in a grid of that many clusters plus one (no timed launch)",
         1);
+  //: THE ROWS8 REDUCTIONS BESIDE THE MMA AND THE CP.ASYNC OBSERVERS (the carry's second round, B3(c)): in the push kernel (cluster 8, nothing pushed), the observer alone and beside the reductions
+  //: unpaced and at 0.01 warp instructions a cycle an SM
+  for (int obs : {kCxMma, kCxCp})
+    for (int rate : {0, 10000})
+      add(std::string("g10.red.rows8.") + (rate ? "paced0p01" : "unpaced") + ".obs." + kCxObsNames[obs] + ".c8", cx_case_b3c, {obs, rate},
+          std::string("\"observer\": \"") + kCxObsNames[obs] + "\", \"cluster\": 8, \"reductions\": \"red.global.add.v2.f32 rows8, 4 warps\", \"rate\": " + (rate ? "0.01" : "null"),
+          std::string(kCxObsNames[obs]) + " alone and beside 4 warps of red.global.add.v2.f32 rows8 (a warp instruction's 32 lanes eight groups of 4 adjacent lanes, each one aligned 32-byte sector, the groups on 8 lines "
+              "1,024 bytes apart), " + (rate ? "paced to 0.01 warp instructions a cycle an SM by independent register arithmetic" : "unpaced") + ", every word of the reductions' windows held",
+          4);
+  //: THE PUSH AND THE REDUCTIONS TOGETHER (B4)
+  for (int obs : {kObsBfly, kObsLds})
+    add(std::string("g10.red.b4.obs.") + kCxObsNames[obs] + ".c8", cx_case_b4, {obs}, std::string("\"observer\": \"") + kCxObsNames[obs] + "\", \"cluster\": 8, \"push\": \"pair, st.async, 4 warps, 0.75\", \"reductions\": \"rows8, 4 warps, 0.01\"",
+        std::string("on one SM of a cluster of 8: the push in pairs (4 warps, ordered, st.async) at 0.75 of its unpaced rate and 4 warps of red.global.add.v2.f32 rows8 at 0.01 a cycle together, the ") + kCxObsNames[obs] +
+            " observers on the rest, against each traffic alone with the same observers and the observers alone",
+        6);
+  //: TWO PENDING GRIDS (B7)
+  add("g10.pdl.two_grids.c8", cx_case_pdl, {}, "\"long\": \"32 clusters of 8, 200 us\", \"short\": \"4096 CTAs of 128 threads, 20 us\", \"launch\": \"programmatic dependent launch\"",
+      "a grid of 32 clusters of 8 of the carry's CTA (a 200 us spin each) and, launched on the same stream with programmatic dependent launch (the long CTAs releasing it at their entry), 4,096 short CTAs (20 us, "
+      "128 threads, no cluster, no shared memory): the start of each cluster, the SMs the short CTAs held at each start and the time each later wave's cluster waited past the end of the cluster whose SMs it took",
+      3);
   // ---- case 7: tensor steps and reductions at partial rates
   for (int pct : {30, 50, 100})
     for (int rows : {32, 64, 128, 256, -1})

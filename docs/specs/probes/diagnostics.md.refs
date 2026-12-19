@@ -6,4 +6,4 @@
 {"pinned_at": "67a044776390", "reviewed": true, "sha256": "", "target": "probes/common/diagnose.cuh"}
 {"pinned_at": "67a044776390", "reviewed": true, "sha256": "", "target": "probes/common/sm_100a.declarations.json"}
 {"pinned_at": "67a044776390", "reviewed": true, "sha256": "", "target": "probes/record/diagnose.py"}
-{"pinned_at": "f31ba5ff08fa", "reviewed": true, "sha256": "b939e9fcbf7ac7ec", "target": "probes/sm100a.cu::sm100a_cases"}
+{"pinned_at": "96776fd2c94c", "reviewed": true, "sha256": "0d01a35c8e7ca63b", "target": "probes/sm100a.cu::sm100a_cases"}

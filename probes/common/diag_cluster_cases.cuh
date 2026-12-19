@@ -151,6 +151,7 @@ inline bool cx_exec(Diag& x, Result& r, const CxShape& sh, const CxPlan& plan, C
       CK(cudaMemset(a.rows, 0, 65536ull * 64 * 4));
       CK(cudaMemset(a.mass, 0, 65536ull * 4));
     }
+    if (a.rr_warps) CK(cudaMemset(a.rr_table, 0, static_cast<size_t>(l.S) * a.rr_warps * a.rr_sets * kObsElements * 8));
     CK(cudaLaunchKernelEx(&l.cfg, k, a, pd, table, land, out, x.stamps, x.err, x.d.spans));
   }, kDiagRepeats, true);
   run.land.resize(static_cast<size_t>(l.S) * 2 * kCxImage / 4 + static_cast<size_t>(l.S) * 128 * 256);

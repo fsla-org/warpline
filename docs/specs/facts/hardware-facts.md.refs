@@ -15,7 +15,7 @@
 {"pinned_at": "68506324abfb", "reviewed": true, "sha256": "734f98f456f4a577", "target": "docs/specs/floor/floor.md#the-pricing-primitive"}
 {"pinned_at": "3b9ed9f8678b", "reviewed": true, "sha256": "58b26328ebf650a5", "target": "docs/specs/floor/floor.md#the-probes"}
 {"pinned_at": "e20b33d82e44", "reviewed": true, "sha256": "156292ff4429bbea", "target": "docs/specs/floor/floor.md#the-rates-warpline-rates2"}
-{"pinned_at": "9530121f5025", "reviewed": true, "sha256": "f69b1efe01cea457", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
+{"pinned_at": "96776fd2c94c", "reviewed": true, "sha256": "1b49e6414efefe75", "target": "docs/specs/floor/floor.md#the-work-warpline-work1"}
 {"pinned_at": "48c7c5bcca9c", "reviewed": true, "sha256": "389156b19fb1ae6f", "target": "docs/specs/probes/clocks.md#saturation"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes"}
 {"pinned_at": "8d984d54bca3", "reviewed": true, "sha256": "", "target": "probes/common/facts.cuh"}
