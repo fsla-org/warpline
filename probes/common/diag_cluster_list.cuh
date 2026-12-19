@@ -34,15 +34,16 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
   const auto push = [&](int C, int run, int d, int sched, int store, int warps, int link, const std::string& group) {
     std::string why;
     const bool ok = tiles(C, run, d, sched, store, 0, why);
-    const std::string id = "g10.push.c" + cx_num(C) + "." + stores[store] + ".r" + cx_num(run) + ".d" + cx_num(d) + "." + scheds[sched] + ".w" + cx_num(warps) +
+    const std::string rname = run == kCxRunPair ? std::string("pair") : "r" + cx_num(run);
+    const std::string id = "g10.push.c" + cx_num(C) + "." + stores[store] + "." + rname + ".d" + cx_num(d) + "." + scheds[sched] + ".w" + cx_num(warps) +
                            (link >= 0 ? ".link" + cx_num(link) : std::string());
     for (const DiagCase& e : v)
       if (e.id == id) return;
     add(id, cx_case_push, {C, run, d, sched, store, warps, link + 1, 0},
-        "\"cluster\": " + cx_num(C) + ", \"store\": \"" + stores[store] + "\", \"run\": " + cx_num(run) + ", \"destinations\": " + cx_num(d) + ", \"schedule\": \"" +
+        "\"cluster\": " + cx_num(C) + ", \"store\": \"" + stores[store] + "\", \"run\": " + (run == kCxRunPair ? std::string("\"pair\"") : cx_num(run)) + ", \"destinations\": " + cx_num(d) + ", \"schedule\": \"" +
             scheds[sched] + "\", \"warps\": " + cx_num(warps) + ", \"link_peer\": " + cx_num(link),
         std::string(link >= 0 ? "one sender (rank 0) to one receiver (rank " + cx_num(link) + ")" : "every CTA to its peers") + ", st." + (store ? "async" : "shared::cluster") +
-            ".v4.b32, runs of " + cx_num(run) + " bytes to " + cx_num(d) + " destination(s), " + scheds[sched] + ", " + cx_num(warps) + " sending warp(s): bytes a cycle an SM sent and landed, a sending warp's cycles an instruction, cycles a trip" + pitch + " [" + group + "]",
+            ".v4.b32, " + (run == kCxRunPair ? std::string("PAIRS: 16 aligned 32-byte sectors an instruction (lane i of each half of the warp the two halves of a sector), each on a line of its own, 288 bytes apart") : "runs of " + cx_num(run) + " bytes") + " to " + cx_num(d) + " destination(s), " + scheds[sched] + ", " + cx_num(warps) + " sending warp(s): bytes a cycle an SM sent and landed, a sending warp's cycles an instruction, cycles a trip" + pitch + " [" + group + "]",
         1.5, Tier::core, ok ? std::string() : why);
   };
   for (int C : {2, 4, 8, 16})
@@ -57,6 +58,12 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
     for (int store : {0, 1})
       for (int run : {64, 512})
         for (int warps : {1, 8}) push(C, run, 1, kCxOrdered, store, warps, -1, "the warps axis");
+  //: THE PUSH IN PAIRS (the design's lane map) beside r16, r32 and r512 at the same clusters and warps
+  for (int C : {2, 4, 8, 16})
+    for (int warps : {4, 8}) {
+      push(C, kCxRunPair, 1, kCxOrdered, 1, warps, -1, "the push in pairs (the design's lane map), beside r16, r32 and r512 at the same clusters and warps");
+      for (int run : {16, 32, 512}) push(C, run, 1, kCxOrdered, 1, warps, -1, "the pair's comparison: r16, r32 and r512 at the same clusters and warps");
+    }
   for (int C : {8, 16})
     for (int store : {0, 1})
       for (int peer = 1; peer < C; ++peer) push(C, 512, 1, kCxOrdered, store, 4, peer, "the per-peer link");
@@ -80,19 +87,29 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
       }
   // ---- case 2: what the push takes from its sender
   const int obs_list[] = {kObsBfly, kObsLds, kObsIdx0, kObsIdx8, kObsIdx24, kCxCp, kCxSt, kCxMma};
-  const char* cfgs[] = {"r512.d1", "r64.d2", "r16.d1"};
+  const char* cfgs[] = {"r512.d1", "r64.d2", "r16.d1", "pair.d1"};
   for (int obs : obs_list)
     for (int C : {16, 8, 2})
       for (int cfg = 0; cfg < 3; ++cfg)
         for (int store : {0, 1}) {
           std::string why;
-          const int run = cfg == 0 ? 512 : cfg == 1 ? 64 : 16, d = cfg == 1 ? 2 : 1;
+          const int run = cfg == 0 ? 512 : cfg == 1 ? 64 : cfg == 2 ? 16 : kCxRunPair, d = cfg == 1 ? 2 : 1;
           const bool ok = tiles(C, run, d, kCxOrdered, store, 0, why);
           add("g10.obs." + std::string(kCxObsNames[obs]) + ".c" + cx_num(C) + "." + cfgs[cfg] + "." + stores[store], cx_case_obs, {obs, C, cfg, store, 0, 0},
               "\"observer\": \"" + std::string(kCxObsNames[obs]) + "\", \"cluster\": " + cx_num(C) + ", \"push\": \"" + cfgs[cfg] + "\", \"store\": \"" + stores[store] + "\"",
-              std::string(kCxObsNames[obs]) + " alone and beside the push (" + cfgs[cfg] + ", ordered, " + stores[store] + ") by 1 and 4 pushing warps on warps 4 and on, unpaced and paced at 0.75, 1 and 1.5 of the push's own rate: the observer's cycles a step, the push's bytes a cycle alone and beside, a pushing warp's cycles an instruction",
+              std::string(kCxObsNames[obs]) + " alone and beside the push (" + cfgs[cfg] + ", ordered, " + stores[store] + ") by 1 and 4 pushing warps on warps 4 and on, unpaced and paced at 0.25, 0.5, 0.75 and 1 of the push's own rate (the same warp count's unpaced rate): the observer's cycles a step, the push's bytes a cycle alone and beside, a pushing warp's cycles an instruction",
               6, Tier::core, ok ? std::string() : why);
         }
+  //: THE PAIR beside the SHFL.BFLY and LDS-chase observers (st.async), at every cluster
+  for (int obs : {kObsBfly, kObsLds})
+    for (int C : {16, 8, 4, 2}) {
+      std::string why;
+      const bool ok = tiles(C, kCxRunPair, 1, kCxOrdered, 1, 0, why);
+      add("g10.obs." + std::string(kCxObsNames[obs]) + ".c" + cx_num(C) + ".pair.d1.async", cx_case_obs, {obs, C, 3, 1, 0, 0},
+          "\"observer\": \"" + std::string(kCxObsNames[obs]) + "\", \"cluster\": " + cx_num(C) + ", \"push\": \"pair.d1\", \"store\": \"async\"",
+          std::string(kCxObsNames[obs]) + " alone and beside the push in pairs (the design's lane map, ordered, async) by 1 and 4 pushing warps, unpaced and paced at 0.25, 0.5, 0.75 and 1 of the push's own rate: the observer's cycles a step, the push's bytes a cycle alone and beside",
+          6, Tier::core, ok ? std::string() : why);
+    }
   // ---- case 3: what arriving stores take from their receiver
   const struct { int act, landed; const char* name; } recvs[] = {{kObsLds, 0, "chase"}, {kCxCp, 0, "cp_async"}, {kCxSts, 0, "stores"}, {kCxMma, 0, "mma_resident"}, {kCxMma, 1, "mma_landed"}};
   for (const auto& a : recvs)
@@ -142,6 +159,20 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
       add("g10.roll." + std::string(kRollMapNames[map]) + ".control." + (images ? "two_images" : "in_place"), cx_case_roll, {map, 1, images, 0},
           "\"lane_map\": \"" + std::string(kRollMapNames[map]) + "\", \"cluster\": 1, \"image\": \"" + (images ? "two" : "in_place") + "\", \"store\": \"local\"",
           "the control: the same pipeline with every image store local (a cluster of one)", 10);
+  //: THE ROLLING EXCHANGE AT A 4,096-TOKEN WINDOW (the design's form, in place and st.async, clusters 8 and 16): the fold doubled (20 steps a block, the image unchanged) beside the 2,048
+  //: form: the whole and the fold with and without the push at 10 and at 20 steps
+  for (int map = 0; map < 3; ++map)
+    for (int C : {8, 16})
+      add("g10.roll.w4096." + std::string(kRollMapNames[map]) + ".c" + cx_num(C) + ".in_place.async", cx_case_roll, {map, C, 0, 1, 1, 0},
+          "\"lane_map\": \"" + std::string(kRollMapNames[map]) + "\", \"cluster\": " + cx_num(C) + ", \"image\": \"in_place\", \"store\": \"async\", \"window\": 4096",
+          "the rolling pipeline in clusters of " + cx_num(C) + ", lane map " + kRollMapNames[map] + ", in place, st.async, the fold at 10 steps a block (a 2,048-token window) and at 20 (4,096): the whole, then the fold phase with and without the push, and when the push's landing ends against the fold phase's end",
+          10);
+  //: A CLUSTER LAUNCH THAT EXCHANGES NOTHING: the control (every store local, in place, lane map g1) launched as 128 CTAs of no cluster and as the clusters of 8 and 16 the card places
+  for (int LC : {1, 8, 16})
+    add(std::string("g10.roll.launch.g1.") + (LC == 1 ? "no_cluster" : "c" + cx_num(LC)) + ".in_place", cx_case_roll, {kRollG1, 1, 0, 0, 2, LC},
+        "\"lane_map\": \"g1\", \"cluster\": 1, \"launch_cluster\": " + cx_num(LC) + ", \"image\": \"in_place\", \"store\": \"local\"",
+        std::string("the rolling control (every image store local, a cluster of one's logic) launched ") + (LC == 1 ? "as 128 CTAs of no cluster" : "in clusters of " + cx_num(LC) + " (as many as the card places)") + ": cycles a trip, whether the cluster launch itself costs anything when the group is 1",
+        3);
   add("g10.image.layout.mn_major", cx_case_layout, {}, "\"b\": \"mn_major\", \"m\": 64, \"n\": 72, \"k\": 16",
       "the layout the step reads B with when it is MN-major (bit 16 of the instruction descriptor), every element tagged: against the design's (a chunk of 8 channels, 16 leaves x 16 bytes, 256 bytes a chunk)", 1);
   // ---- case 5b: through global memory
@@ -156,6 +187,11 @@ inline void cx_add_cases(std::vector<DiagCase>& v) {
         "\"cluster\": \"" + cx_num(g.cx) + "x" + cx_num(g.cy) + "x1\", \"clusters\": " + cx_num(g.n) + ", \"opt_in\": " + (g.opt ? "true" : "false") + ", \"warps\": 16, \"shared_bytes\": 163840",
         "clusters of " + cx_num(g.cx) + " x " + cx_num(g.cy) + " x 1, " + cx_num(g.n) + " of them, CTAs of 16 warps and 160 KiB of shared memory" + (g.opt ? " with the non-portable cluster size opt-in" : " without the opt-in") +
             ": whether it launches (the message where not), whether every CTA is resident at once, the occupancy API's answers, the SMs",
+        1);
+  //: HOW MANY CLUSTERS FIT (the carry's CTA: 16 warps, 160 KiB, 512 columns of tensor memory allocated): the occupancy API's answer and the CTAs resident at once in a grid of one more cluster
+  for (int C : {2, 4, 8, 16})
+    add("g10.occupancy.c" + cx_num(C), cx_case_occupancy, {C}, "\"cluster\": " + cx_num(C) + ", \"warps\": 16, \"shared_bytes\": 163840, \"tensor_memory_columns\": 512",
+        "clusters of " + cx_num(C) + " of the carry's CTA (16 warps, 160 KiB of shared memory, all 512 columns of tensor memory allocated): `cudaOccupancyMaxActiveClusters` and the CTAs resident at once in a grid of that many clusters plus one (no timed launch)",
         1);
   // ---- case 7: tensor steps and reductions at partial rates
   for (int pct : {30, 50, 100})

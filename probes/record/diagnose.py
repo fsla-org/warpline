@@ -9,7 +9,9 @@ locked SM clock, every case's line kept, and the result read back as tables.
     python -m diagnose --read-profile DIR                                                    # its counters
 
 `--groups G ...` takes the manifest's cases of those groups alone, the pass's and the run's (a session of its own for a group);
-the summary names the groups (`groups`), and a case of another group is no case of the run (never `missing`).
+the summary names the groups (`groups`), and a case of another group is no case of the run (never `missing`). `--cases C ...` with the pass or the
+run takes those cases alone (a session of a few cases at a lock of its own: `unknown_cases` names one the manifest lacks); the run needs no pass
+behind it where its cases were passed in a session of theirs (no `--checked`).
 
 THE PASS (`check`): every case of the manifest (`<probe> --cases`) once with its work cut short and its checks whole
 (`--quick`): first the ISOLATED cases (the manifest's `isolated`: a shape whose acceptance by the hardware is unproven), each in
@@ -299,10 +301,12 @@ def summary(out: Path, doc: dict, phase: str, commit: str, failures: list[dict],
     return {"format": FORMAT, "phase": phase, "program": doc.get("program"), "commit": commit, "card": card,
             "locked_mhz": int(os.environ.get("FSLA_GPU_CLOCK_MHZ", "0") or 0) or lock, "cases": len(doc.get("cases", [])),
             "written": len(states), "missing": missing, "process_failures": failures, **({"groups": groups} if groups else {}),
+            **({"unknown_cases": doc["unknown_cases"]} if doc.get("unknown_cases") else {}),
             **({"stopped": stopped} if stopped else {}), "states": states}
 
 
-def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, deadline_s: float, groups: list[int] | None = None) -> int:
+def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, deadline_s: float, groups: list[int] | None = None,
+        only: list[str] | None = None) -> int:
     started = time.monotonic()
     out.mkdir(parents=True, exist_ok=True)
     log_path = out / "diagnose.log"
@@ -323,6 +327,10 @@ def run(probe: Path, out: Path, commit: str, phase: str, checked: Path | None, d
         return 0
     if groups:
         doc = {**doc, "cases": [c for c in doc["cases"] if c["group"] in groups]}
+    if only:
+        #: a session of named cases alone (`--cases`: a lock of its own for a few cases); a name the manifest lacks is no case of the run, and the summary names it
+        known = {c["case"] for c in doc["cases"]}
+        doc = {**doc, "cases": [c for c in doc["cases"] if c["case"] in only], "unknown_cases": [n for n in only if n not in known]}
     deadline = started + deadline_s
     gone = crashed_in(checked)
     stopped, why = None, None
@@ -704,7 +712,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, help="the directory the case files and the summary are written to")
     ap.add_argument("--commit", default="", help="the probe's commit (the device action's)")
     ap.add_argument("--phase", choices=("check", "full", "profile"), default="full")
-    ap.add_argument("--cases", nargs="+", help="the profiled pass's cases, in order")
+    ap.add_argument("--cases", nargs="+", help="the profiled pass's cases, in order; with the pass or the run, those cases alone")
     ap.add_argument("--warpline", type=Path, help="the run layer's runner (`warpline`), the profiled pass's")
     ap.add_argument("--ncu-home", type=Path, help="the directory of the profiler's `ncu` (the run's CUDA_HOME)")
     ap.add_argument("--profile-spec", action="append", default=[], help="a `warpline run --profile` spec; repeat to add")
@@ -729,7 +737,7 @@ def main(argv=None) -> int:
             raise SystemExit("diagnose: the profiled pass takes --cases, --warpline, --ncu-home and --profile-spec")
         return run_profile(probe.resolve(), a.out, a.commit, a.cases, a.warpline.resolve(), a.ncu_home.resolve(), a.profile_spec,
                            a.deadline_s)
-    return run(probe.resolve(), a.out, a.commit, a.phase, a.checked, a.deadline_s, a.groups)
+    return run(probe.resolve(), a.out, a.commit, a.phase, a.checked, a.deadline_s, a.groups, a.cases)
 
 
 if __name__ == "__main__":

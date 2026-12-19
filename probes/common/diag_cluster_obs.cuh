@@ -4,7 +4,8 @@
 // push to it, or one peer does, beside the tensor steps, its own stores, the landings and the chase).
 // THE PACE: a case first runs its push alone, unpaced; the pace is that run's own rate (the form's and the shape's: the request names
 // "case 1's rate for that form", which no run of another case reaches at run time), P = 512 bytes an instruction over that rate in cycles,
-// and then P x 0.75, x 1 and x 1.5 (the pushing warps taking tickets and spinning on the SM's counter until their instruction's time).
+// and then P over 0.25, 0.5, 0.75 and 1 of it (the pushing warps taking tickets and spinning on the SM's counter until their instruction's time), the unpaced rate being
+// that of the same number of pushing warps; each paced run reports its rate over the unpaced one.
 #pragma once
 #include "diag_cluster_hand.cuh"
 
@@ -67,7 +68,7 @@ inline CxShape cx_all_to_all(int C, int run, int dests, int form, int chunk) {
 inline void cx_case_obs(Diag& x, const DiagCase& c) {
   const int obs = static_cast<int>(c.p[0]), C = static_cast<int>(c.p[1]), cfg = static_cast<int>(c.p[2]), form = static_cast<int>(c.p[3]);
   const int chunk = static_cast<int>(c.p[4]), owner = static_cast<int>(c.p[5]);
-  const int run = cfg == 0 ? 512 : cfg == 1 ? 64 : 16, dests = cfg == 1 ? 2 : 1, full = (1 << C) - 1;
+  const int run = cfg == 0 ? 512 : cfg == 1 ? 64 : cfg == 2 ? 16 : kCxRunPair, dests = cfg == 1 ? 2 : 1, full = (1 << C) - 1;
   CxShape sh = cx_all_to_all(C, run, dests, form, chunk);
   Result r;
   r.c = &c;
@@ -96,12 +97,13 @@ inline void cx_case_obs(Diag& x, const DiagCase& c) {
   for (int warps : {1, 4}) {
     const std::string w = "w" + std::to_string(warps) + ".";
     double base_rate = 0;
-    for (int pace_i = 0; pace_i < 4; ++pace_i) {
-      const double f[] = {0, 0.75, 1.0, 1.5};
+    for (int pace_i = 0; pace_i < 5; ++pace_i) {
+      //: the paces are fractions of the unpaced rate of THE SAME WARP COUNT (this loop's `base_rate`): an instruction every 512 bytes over fraction x rate
+      const double f[] = {0, 0.25, 0.5, 0.75, 1.0};
       const std::string pre = w + (pace_i == 0 ? std::string("unpaced.") : "pace" + std::to_string(f[pace_i]).substr(0, 4) + ".");
       CxArgs a = cx_args(sh, plan, trips, warps, 4);
       a.bar_owner = owner;
-      if (pace_i) a.pace = std::max(1, static_cast<int>(16.0 * 512.0 / base_rate * f[pace_i]));
+      if (pace_i) a.pace = std::max(1, static_cast<int>(16.0 * 512.0 / (base_rate * f[pace_i])));
       // the push alone
       {
         CxRun run1;
@@ -117,6 +119,11 @@ inline void cx_case_obs(Diag& x, const DiagCase& c) {
           r.member(w + "pace_base_bytes_per_cycle", json_number(base_rate));
         } else {
           r.member(pre + "pace_cycles", json_number(a.pace / 16.0));
+          //: the pace's own check, a measurement: the push alone's rate over the unpaced rate of the same warp count (the fraction asked)
+          std::vector<double> got;
+          const double ghz = card_ghz(x);
+          for (const Sample& s : run1.t) got.push_back(static_cast<double>(cx_peers(sh, 0)) * plan.piece * trips / (s.span_ns * ghz) / base_rate);
+          r.add(pre + "push_alone.rate_over_unpaced_rate", "the paced push alone's bytes a cycle over the unpaced push's at the same warp count (the fraction asked: " + std::to_string(f[pace_i]).substr(0, 4) + ")", got);
         }
       }
       // the observers beside it

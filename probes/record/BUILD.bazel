@@ -10,6 +10,14 @@ load("//bazel/private:cuda.bzl", "host_and_device_binary")
 load("//bazel/private:recording.bzl", "probe_diagnostics", "probe_profile", "probe_recording", "probe_recording_sample", "probe_recordings")
 load("//bazel/private:test.bzl", "warpline_py_test")
 
+#: THE CASES OF THE CLUSTER EXCHANGE AT THREE LOCKS (`b200_cluster_clock_<mhz>`)
+CLUSTER_CLOCK_CASES = [
+    "g10.push.c8.async.r512.d1.ordered.w4",
+    "g10.push.c8.async.r16.d1.ordered.w4",
+    "g10.bulk.c8.chunk2304.receiver_barrier",
+    "g10.global.st_global",
+]
+
 #: A PROBE PROCESS'S OUTPUT READ AS IT IS WRITTEN (`child_output.py`): the runners' reader of a probe's file (`os.pread`, its own
 #: offset), the card's recording's and the diagnostics'
 py_library(
@@ -772,6 +780,131 @@ probe_recording_sample(
 store_samples(
     name = "b200_cluster_diagnostics.store",
     samples = [":b200_cluster_diagnostics.sample"],
+    venv = VENV,
+)
+
+#: THE B200's CLUSTER EXCHANGE AT THREE LOCKS (docs/specs/probes/diagnostics.md#the-session: the carry's part C): the four cases whose bytes a cycle say whether the
+#: peer path is bound in cycles (`push.c8.async.r512.d1.ordered.w4`, `push.c8.async.r16.d1.ordered.w4`, `bulk.c8.chunk2304.receiver_barrier` and
+#: `global.st_global`, group 10) at 1050, 1500 and 1800 MHz, each lock its own run, sample and store like the card's locks (a lock that fails costs only itself),
+#: each case a process of its own, the cases having been passed in the cluster session (no pass behind them). A TARGET OF ITS OWN A LOCK, not a case axis: a case
+#: is a measurement at the session's lock (`--cases` names the cases, the target's lock the clock), as the card's 8 locks are one target each. Each target's worst case
+#: is its timeout, 900 s; the three 2,700 s, 0.75 h, about $2.5 at $3.3/h before the box's start:
+#:     bazel build --gpu_work --keep_going //probes/record:b200_cluster_clock_{1050,1500,1800}.store --define=probe_commit=$(git rev-parse HEAD)
+#:     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_cluster_clock_{1050,1500,1800}/<run>/b200_cluster_clock_{1050,1500,1800}
+probe_diagnostics(
+    name = "b200_cluster_clock_1050",
+    affinity = "b200",
+    cases = CLUSTER_CLOCK_CASES,
+    clock_mhz = 1050,
+    groups = [10],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    run_without_pass = True,
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 900,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_cluster_clock_1050.sample",
+    diagnostics = True,
+    recording = "b200_cluster_clock_1050",
+    recordings = [":b200_cluster_clock_1050"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_cluster_clock_1050.store",
+    samples = [":b200_cluster_clock_1050.sample"],
+    venv = VENV,
+)
+
+probe_diagnostics(
+    name = "b200_cluster_clock_1500",
+    affinity = "b200",
+    cases = CLUSTER_CLOCK_CASES,
+    clock_mhz = 1500,
+    groups = [10],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    run_without_pass = True,
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 900,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_cluster_clock_1500.sample",
+    diagnostics = True,
+    recording = "b200_cluster_clock_1500",
+    recordings = [":b200_cluster_clock_1500"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_cluster_clock_1500.store",
+    samples = [":b200_cluster_clock_1500.sample"],
+    venv = VENV,
+)
+
+probe_diagnostics(
+    name = "b200_cluster_clock_1800",
+    affinity = "b200",
+    cases = CLUSTER_CLOCK_CASES,
+    clock_mhz = 1800,
+    groups = [10],
+    needs = [
+        "card_b200",
+        "gpu_exclusive",
+        "gpu_clock_lock",
+    ],
+    probe = "//probes:sm100a",
+    run_without_pass = True,
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    timeout_s = 900,
+    visibility = ["//:__subpackages__"],
+)
+
+probe_recording_sample(
+    name = "b200_cluster_clock_1800.sample",
+    diagnostics = True,
+    recording = "b200_cluster_clock_1800",
+    recordings = [":b200_cluster_clock_1800"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+store_samples(
+    name = "b200_cluster_clock_1800.store",
+    samples = [":b200_cluster_clock_1800.sample"],
     venv = VENV,
 )
 

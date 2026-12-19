@@ -714,6 +714,36 @@ std::vector<DiagCase> sm100a_cases() {
     obs_add(obs, kCopyCa16, 4, kSame, 0, 0, Tier::sweep);
     obs_add(obs, kRedg, 4, kAdjacent, 0, 1, Tier::sweep);
   }
+  //: THE REDUCTIONS PACED AND IN THE DRAIN'S SHAPE (the carry's second request, part B3): `redg.f32x2` adjacent and scattered paced to 0.005, 0.01, 0.02 and 0.04 warp
+  //: instructions a cycle an SM, the pace independent register arithmetic between reductions (never a sleep); ROWS8 (a warp instruction's 32 lanes eight groups of 4 adjacent
+  //: lanes, each group one aligned 32-byte sector, the 8 groups on 8 lines 1,024 bytes apart) unpaced and at the four paces; and ROWS8 from 8 warps each at an eighth of the SM's
+  //: rate, their reductions STAGGERED (warp w at phase w / 8 of its period) against all 8 in the same cycle, at 0.01 and 0.04
+  const auto spin_add = [&](int obs, int spread, int rate_micro, int T, bool stagger, bool together) {
+    const int rows8 = spread == kRows8;
+    const int mode = rate_micro == 0 ? kObsRows8 : (kObsPaced | kObsSpin | (rows8 ? kObsRows8 : 0) | (stagger ? kObsStagger : 0));
+    std::string id = std::string("g8.") + kObsNames[obs] + ".redg.f32x2." + kSpreadNames[spread] + ".l2";
+    if (rate_micro) id += ".spin" + std::to_string(rate_micro / 1000) + "e-3";
+    if (stagger) id += ".staggered";
+    if (together) id += ".together";
+    id += ".t" + num(T);
+    const std::string rate = rate_micro ? std::to_string(rate_micro * 1e-6).substr(0, 5) : std::string("null");
+    v.push_back(diag_case(id, 8, Tier::core, obs_case, {obs, kRedg, T, spread, 0, 0, mode, rate_micro},
+                          std::string("\"observer\": \"") + kObsNames[obs] + "\", \"traffic\": \"redg.f32x2\", \"spread\": \"" + kSpreadNames[spread] +
+                              "\", \"working_set\": \"l2\", \"collide\": false, \"observer_warps\": 4, \"traffic_warps\": " + num(T) + ", \"traffic_sms\": \"own\", \"paced_rate\": " + rate +
+                              ", \"pace\": \"" + (rate_micro ? "arithmetic" : "none") + "\", \"phase\": \"" + (stagger ? "staggered" : "together") + "\"",
+                          std::string("4 observer warps' ") + kObsNames[obs] + " beside " + num(T) + " warps of red.global.add.v2.f32 (" + kSpreadNames[spread] + "), " +
+                              (rate_micro ? "paced to " + rate + " warp instructions a cycle an SM by independent register arithmetic" : std::string("unpaced")) +
+                              (T == 8 && rate_micro ? std::string(stagger ? ", each warp's reductions staggered (warp w at phase w / 8 of its period)" : ", all 8 warps' reductions in the same cycle") : std::string()) +
+                              ": the observer's cycles a step, the reductions' every word held",
+                          0.5));
+  };
+  for (int obs : {kObsBfly, kObsLds}) {
+    for (int spread : {kAdjacent, kScattered, kRows8})
+      for (int rate : {5000, 10000, 20000, 40000}) spin_add(obs, spread, rate, 4, false, false);
+    spin_add(obs, kRows8, 0, 4, false, false);
+    for (int rate : {10000, 40000})
+      for (bool stagger : {false, true}) spin_add(obs, kRows8, rate, 8, stagger, !stagger);
+  }
   for (int obs : {kObsIdx0, kObsIdx8, kObsIdx24}) {
     obs_add(obs, kIdle, 4, 0, 0, 0, Tier::sweep);
     for (int T : {4, 8, 12}) {

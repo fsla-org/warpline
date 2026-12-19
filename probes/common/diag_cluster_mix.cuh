@@ -455,4 +455,106 @@ inline void cx_case_grid(Diag& x, const DiagCase& c) {
   write_result(x, r);
 }
 
+//: HOW MANY CLUSTERS FIT: the carry's CTA (16 warps, 160 KiB of shared memory, all 512 columns of tensor memory allocated) spins 100 ms of the global timer and records the
+//: count of CTAs that had started by the time it ended: the earliest finisher saw the CTAs resident at once (a later wave starts only where an SM is freed)
+__global__ void __launch_bounds__(kThreads, 1) cx_resident(uint32_t* count, uint32_t* seen, uint32_t* smid_out) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ uint32_t base_s;
+  tm_alloc(&base_s);
+  tm_sync();
+  const uint32_t id = (blockIdx.z * gridDim.y + blockIdx.y) * gridDim.x + blockIdx.x;
+  if (threadIdx.x == 0) {
+    uint32_t smid;
+    asm volatile("mov.u32 %0, %%smid;" : "=r"(smid));
+    smid_out[id] = smid;
+    dyn[0] = 1;
+    atomicAdd(count, 1u);
+    const unsigned long long t0 = timer();
+    while (timer() - t0 < 100ull * 1000 * 1000) {}
+    seen[id] = atomicAdd(count, 0u);
+  }
+  tm_free(base_s);
+#endif
+}
+
+//: p = {cluster size}: `cudaOccupancyMaxActiveClusters` for that CTA at that size and the measured count of CTAs resident at once in a grid of that many clusters plus one
+inline void cx_case_occupancy(Diag& x, const DiagCase& c) {
+  const int C = static_cast<int>(c.p[0]);
+  Result r;
+  r.c = &c;
+  const int dyn = 160 * 1024;
+  CK(cudaFuncSetAttribute(cx_resident, cudaFuncAttributeMaxDynamicSharedMemorySize, dyn));
+  if (C > 8) CK(cudaFuncSetAttribute(cx_resident, cudaFuncAttributeNonPortableClusterSizeAllowed, 1));
+  cudaLaunchConfig_t cfg{};
+  cudaLaunchAttribute attr[1]{};
+  attr[0].id = cudaLaunchAttributeClusterDimension;
+  attr[0].val.clusterDim.x = C;
+  attr[0].val.clusterDim.y = 1;
+  attr[0].val.clusterDim.z = 1;
+  cfg.attrs = attr;
+  cfg.numAttrs = 1;
+  cfg.blockDim = dim3(kThreads);
+  cfg.dynamicSmemBytes = dyn;
+  cfg.gridDim = dim3(C * 8, 1, 1);
+  int active = -1;
+  std::string note;
+  cudaError_t e = cudaOccupancyMaxActiveClusters(&active, cx_resident, &cfg);
+  if (e != cudaSuccess) note = std::string("max active clusters: ") + cudaGetErrorString(e);
+  cudaGetLastError();
+  const int clusters = active > 0 ? active + 1 : 0, total = C * clusters;
+  r.check(counted(clusters > 0 ? 0 : 1, 1, "the occupancy API placed at least one cluster"));
+  r.member("occupancy_max_active_clusters", std::to_string(active));
+  r.member("occupancy_note", json_text(note));
+  r.member("cluster", std::to_string(C));
+  if (clusters > 0) {
+    cfg.gridDim = dim3(total, 1, 1);
+    uint32_t *count = nullptr, *seen = nullptr, *smid = nullptr;
+    CK(cudaMalloc(&count, 4));
+    CK(cudaMalloc(&seen, total * 4));
+    CK(cudaMalloc(&smid, total * 4));
+    CK(cudaMemset(count, 0, 4));
+    CK(cudaMemset(seen, 0xFF, total * 4));
+    CK(cudaMemset(smid, 0xFF, total * 4));
+    e = cudaLaunchKernelEx(&cfg, cx_resident, count, seen, smid);
+    std::string launched = "launched";
+    if (e != cudaSuccess) launched = std::string(cudaGetErrorName(e)) + ": " + cudaGetErrorString(e);
+    cudaGetLastError();
+    if (e == cudaSuccess) {
+      e = cudaDeviceSynchronize();
+      if (e != cudaSuccess) launched = std::string("after launch ") + cudaGetErrorName(e) + ": " + cudaGetErrorString(e);
+      cudaGetLastError();
+    }
+    std::vector<uint32_t> hs(total, 0xFFFFFFFFu), hm(total, 0xFFFFFFFFu);
+    if (e == cudaSuccess) {
+      CK(cudaMemcpy(hs.data(), seen, total * 4, cudaMemcpyDeviceToHost));
+      CK(cudaMemcpy(hm.data(), smid, total * 4, cudaMemcpyDeviceToHost));
+    }
+    uint32_t first_wave = 0xFFFFFFFFu;
+    long long ran = 0;
+    std::vector<uint32_t> sms;
+    for (int i = 0; i < total; ++i) {
+      if (hs[i] != 0xFFFFFFFFu) {
+        first_wave = std::min(first_wave, hs[i]);
+        ++ran;
+        sms.push_back(hm[i]);
+      }
+    }
+    std::sort(sms.begin(), sms.end());
+    const long long distinct = std::unique(sms.begin(), sms.end()) - sms.begin();
+    r.check(counted(e == cudaSuccess ? total - ran : 0, e == cudaSuccess ? total : 1, e == cudaSuccess ? "CTAs of the grid that ran" : "launch refused: its message is the result"));
+    r.member("launch", json_text(launched));
+    r.member("grid_clusters", std::to_string(clusters));
+    r.member("ctas", std::to_string(total));
+    r.member("ctas_ran", std::to_string(ran));
+    r.member("ctas_resident_at_once_measured", first_wave == 0xFFFFFFFFu ? "null" : std::to_string(first_wave));
+    r.member("clusters_resident_at_once_measured", first_wave == 0xFFFFFFFFu ? "null" : std::to_string(first_wave / C));
+    r.member("distinct_sms", std::to_string(distinct));
+    CK(cudaFree(count));
+    CK(cudaFree(seen));
+    CK(cudaFree(smid));
+  }
+  write_result(x, r);
+}
+
 }  // namespace probes

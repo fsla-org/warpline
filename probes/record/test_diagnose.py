@@ -240,6 +240,14 @@ class Manifest(unittest.TestCase):
                     self.assertIn(f"g8.{obs}.{traffic}.{spread}.l2.t4", by)
             self.assertIn(f"g8.{obs}.ldg.4.same.l2.t4", by)
             self.assertIn(f"g8.{obs}.redg.f32x2.adjacent.l2.collide.t4", by)
+            # the second request's paced reductions: three patterns at four paces, ROWS8 unpaced, and 8 warps staggered against together
+            for spread in ("adjacent", "scattered", "rows8"):
+                for rate in (5, 10, 20, 40):
+                    self.assertEqual((by[f"g8.{obs}.redg.f32x2.{spread}.l2.spin{rate}e-3.t4"]["tier"], by[f"g8.{obs}.redg.f32x2.{spread}.l2.spin{rate}e-3.t4"]["supported"]), ("core", True))
+            self.assertIn(f"g8.{obs}.redg.f32x2.rows8.l2.t4", by)
+            for rate in (10, 40):
+                self.assertIn(f"g8.{obs}.redg.f32x2.rows8.l2.spin{rate}e-3.staggered.t8", by)
+                self.assertIn(f"g8.{obs}.redg.f32x2.rows8.l2.spin{rate}e-3.together.t8", by)
         for gap in (0, 8, 24):
             for t in (4, 8, 12):
                 self.assertIn(f"g8.shfl.idx_pair.gap{gap}.cp.async.cg.16.scattered.l2.t{t}", by)
@@ -342,7 +350,7 @@ class Manifest(unittest.TestCase):
             for hand in ("arrive_rate.c{c}.w1", "arrive_rate.c{c}.w16", "arrive_latency.c{c}", "fence_release.c{c}.w16", "fence_acq_rel.c{c}.w1",
                          "expect_landed.c{c}", "expect_later.c{c}"):
                 self.assertIn("g10.hand." + hand.format(c=cluster), by)
-        self.assertEqual(len([i for i in by if i.startswith("g10.obs.")]), 8 * 3 * 3 * 2)
+        self.assertEqual(len([i for i in by if i.startswith("g10.obs.")]), 8 * 3 * 3 * 2 + 2 * 4)
         self.assertEqual(len([i for i in by if i.startswith("g10.recv.")]), 5 * 2 * 2 * 2)
         for map_ in ("g4", "g2", "g1"):
             for cluster in (16, 8, 4, 2):
@@ -351,6 +359,21 @@ class Manifest(unittest.TestCase):
                         self.assertIn(f"g10.roll.{map_}.c{cluster}.{image}.{store}", by)
             self.assertIn(f"g10.roll.{map_}.control.in_place", by)
         self.assertIn("g10.image.layout.mn_major", by)
+        # the second round: the push in pairs beside r16, r32 and r512 (clusters 2 to 16, 4 and 8 warps) and the observers beside it, the 4,096-token window's roll,
+        # the launch that exchanges nothing and how many clusters fit
+        for cluster in (2, 4, 8, 16):
+            for warps in (4, 8):
+                for run in ("pair", "r16", "r32", "r512"):
+                    # a run of 32 bytes at a pitch of 64 does not tile a cluster of 16's piece of 288 units: listed with its reason
+                    self.assertEqual(by[f"g10.push.c{cluster}.async.{run}.d1.ordered.w{warps}"]["supported"], (cluster, run) != (16, "r32"), (cluster, warps, run))
+            for obs in ("shfl.bfly", "lds.chase"):
+                self.assertTrue(by[f"g10.obs.{obs}.c{cluster}.pair.d1.async"]["supported"])
+            self.assertIn(f"g10.occupancy.c{cluster}", by)
+        for map_ in ("g4", "g2", "g1"):
+            for cluster in (8, 16):
+                self.assertTrue(by[f"g10.roll.w4096.{map_}.c{cluster}.in_place.async"]["supported"])
+        for launch in ("no_cluster", "c8", "c16"):
+            self.assertTrue(by[f"g10.roll.launch.g1.{launch}.in_place"]["supported"])
         self.assertEqual(len([i for i in by if i.startswith("g10.mix.")]), 3 * 5 * 2)
         self.assertEqual(sorted(i for i in by if i.startswith("g10.grid.")),
                          sorted(["g10.grid.c8x1.n16", "g10.grid.c8x1.n18", "g10.grid.c16x1.n8", "g10.grid.c16x1.n9", "g10.grid.c4x4.n8", "g10.grid.c4x4.n9",
@@ -515,6 +538,15 @@ class Runner(unittest.TestCase):
         self.assertEqual((summary["groups"], summary["cases"], summary["missing"]), ([2], 2, []))
         self.assertEqual(set(summary["states"]), {"hang.d", "core.e"})
         self.assertEqual((where / "order.txt").read_text().split("\n"), ["hang.d core.e", ""])
+
+    def test_a_session_of_named_cases_alone(self):
+        """`--cases`: the run takes the named cases alone, with no pass behind it; the summary names a case the manifest lacks and misses no other."""
+        where = Path(tempfile.mkdtemp())
+        probe = self.stand_in(where)
+        self.assertEqual(diagnose.run(probe, where / "full", "c0ffee", "full", None, 60, None, ["core.e", "no.such"]), 0)
+        summary = json.loads((where / "full" / "diagnostics.json").read_text())
+        self.assertEqual((summary["cases"], summary["missing"], summary["unknown_cases"]), (1, [], ["no.such"]))
+        self.assertEqual(set(summary["states"]), {"core.e"})
 
     def test_the_probe_reads_no_input(self):
         where = Path(tempfile.mkdtemp())

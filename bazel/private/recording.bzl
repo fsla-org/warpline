@@ -234,6 +234,8 @@ def _probe_diagnostics_impl(ctx):
         args.add("--checked", ctx.files.checked[0].path)
     if ctx.attr.groups:
         args.add_all("--groups", [str(g) for g in ctx.attr.groups])
+    if ctx.attr.cases:
+        args.add_all("--cases", ctx.attr.cases)
     ctx.actions.run(
         executable = ctx.executable._diagnose,
         arguments = [args],
@@ -256,22 +258,24 @@ _probe_diagnostics = rule(
         "deadline_s": attr.int(mandatory = True, doc = "the seconds the runner gives the cases before it records the rest as skipped (under the action's timeout)"),
         "checked": attr.label(doc = "the correctness pass's directory: a case that killed its process there is not run again"),
         "groups": attr.int_list(doc = "the manifest's groups whose cases it runs (`diagnose.py --groups`); empty: every group"),
+        "cases": attr.string_list(doc = "the manifest's cases it runs alone (`diagnose.py --cases`); empty: every case of its groups"),
         "_diagnose": attr.label(default = "//probes/record:diagnose", executable = True, cfg = config.exec(DEVICE)),
     },
 )
 
-def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, groups, tags):
+def _probe_diagnostics_macro_impl(name, visibility, probe, needs, timeout_s, clock_mhz, affinity, checked, groups, cases, run_without_pass, tags):
     #: the runner's deadline: the action's timeout less its start (the box's environment, the tables' fill) and the summary
     _probe_diagnostics(
         name = name,
         probe = probe,
-        phase = "full" if checked else "check",
+        phase = "full" if checked or run_without_pass else "check",
         deadline_s = timeout_s - 300,
         checked = checked,
         groups = groups,
+        cases = cases,
         tags = tags,
         visibility = visibility,
-        **device_routing(name, needs, timeout_s, clock_mhz, affinity = affinity or None)
+        **device_routing(name, needs, timeout_s, clock_mhz if clock_mhz > 0 else None, affinity = affinity or None)
     )
 
 probe_diagnostics = macro(
@@ -280,10 +284,12 @@ probe_diagnostics = macro(
         "probe": attr.label(mandatory = True, configurable = False, doc = "the card's architecture's probe program"),
         "needs": attr.string_list(mandatory = True, configurable = False),
         "timeout_s": attr.int(mandatory = True, configurable = False),
-        "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at"),
+        "clock_mhz": attr.int(mandatory = True, configurable = False, doc = "the one locked SM clock the cases run at; 0: UNLOCKED (the needs name no `gpu_clock_lock`, the cases run at the card's own clock, which each reports)"),
         "affinity": attr.string(default = "", configurable = False, doc = "the box affinity key (`device_routing`'s `affinity`)"),
         "checked": attr.label(configurable = False, doc = "the correctness pass's target: given, this is the full run behind it; absent, this is the pass"),
         "groups": attr.int_list(default = [], configurable = False, doc = "the manifest's groups whose cases it runs alone (a session of its own for them); empty: every group"),
+        "cases": attr.string_list(default = [], configurable = False, doc = "the manifest's cases it runs alone (a lock of its own for a few cases); empty: every case of its groups"),
+        "run_without_pass": attr.bool(default = False, configurable = False, doc = "the full run with no pass behind it (`cases` already passed in another session)"),
         "tags": attr.string_list(configurable = False),
     },
     doc = "A card's DIAGNOSTIC CASES (`probes/record/diagnose.py`, docs/specs/probes/diagnostics.md) on a card its `needs` route it to, at one locked clock: the correctness pass (no `checked`) or the full run behind it; every group's cases, or `groups`' alone.",

@@ -64,7 +64,10 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
   __shared__ __align__(8) uint64_t bars_in[kRollT * 16], loaded[kRollT * 4], folded[kRollT * 8], rdone[kRollT], credit[16], fin;
   __shared__ __align__(1024) uint32_t fold_slab[576];
   __shared__ uint32_t tab_s[32 * 16], tbase, fold_end[kRollT], land_end[kRollT], fold_start[kRollT];
-  const uint32_t rank = cl_rank(), C = q.cluster, L = 16 / C;
+  //: a logical cluster of one launched inside a larger cluster (the control that exchanges nothing): its rank is 0 and every remote operand it makes is its own CTA's, by its
+  //: cluster rank `me`
+  const uint32_t me = cl_rank(), C = q.cluster, rank = C == 1 ? 0u : me, L = 16 / C;
+  const auto at = [&](uint32_t target) { return C == 1 ? me : target; };
   const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
   const uint32_t img0 = smem_of(dyn);
   const bool cap = q.mask & kRollCapture, fold = q.mask & kRollFold, read = q.mask & kRollRead, discard = q.mask & kRollDiscard;
@@ -170,7 +173,7 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
         if (C > 1) cl_fence_release();
         __syncwarp();
         if (lane < static_cast<int>(C) && (FORM == kCxPlain || lane == static_cast<int>(rank)))
-          cl_arrive_remote(cl_map(smem_of(&bars_in[t * 16 + rank]), lane));
+          cl_arrive_remote(cl_map(smem_of(&bars_in[t * 16 + rank]), at(lane)));
         else if (lane == static_cast<int>(rank)) bar_arrive(smem_of(&bars_in[t * 16 + rank]));
       }
     }
@@ -222,7 +225,7 @@ __global__ void __launch_bounds__(kThreads, 1) cx_roll(const __grid_constant__ R
         if (lane == 0) dwait(smem_of(&rdone[t]), 0, err);
         __syncwarp();
         c_read += clock64() - r0;
-        if (cap && !q.images && lane < static_cast<int>(C)) cl_arrive_remote(cl_map(smem_of(&credit[rank]), lane));
+        if (cap && !q.images && lane < static_cast<int>(C)) cl_arrive_remote(cl_map(smem_of(&credit[rank]), at(lane)));
       }
     }
     //: every step of the issuer's (the last window's fold, where no read follows it) done before the span's end and the state's dump
@@ -298,9 +301,11 @@ inline uint32_t cx_f2bf(float f) {
   return u >> 16;
 }
 
-//: THE ROLLING EXCHANGE: p = {map, cluster, images (0 in place, 1 two), form (kCxPlain, kCxAsync)}; cluster 1 is the control (every store local)
+//: THE ROLLING EXCHANGE: p = {map, cluster, images (0 in place, 1 two), form (kCxPlain, kCxAsync), groups (0 all, 1 the 4,096-token window's six, 2 the whole alone), launch cluster (0:
+//: the cluster; the control may be launched in clusters of 8 or 16, or as 128 CTAs of no cluster at 1)}; cluster 1 is the control (every store local)
 inline void cx_case_roll(Diag& x, const DiagCase& c) {
   const int map = static_cast<int>(c.p[0]), C = static_cast<int>(c.p[1]), images = static_cast<int>(c.p[2]), form = static_cast<int>(c.p[3]);
+  const int set = static_cast<int>(c.p[4]), LC = c.p[5] ? static_cast<int>(c.p[5]) : C;
   Result r;
   r.c = &c;
   const std::vector<uint32_t> tab = cx_roll_tab(map, C);
@@ -310,8 +315,8 @@ inline void cx_case_roll(Diag& x, const DiagCase& c) {
   using K = void (*)(const RollArgs, const uint32_t*, const uint32_t*, uint32_t*, uint32_t*, uint32_t*, Span*);
   K k = form == kCxAsync ? cx_roll<kCxAsync> : cx_roll<kCxPlain>;
   const int dyn = 2 * kRollImage + 1024;
-  const int limit = C == 8 ? 16 : C == 16 ? 8 : 0;
-  CxLaunch l = cx_launch_config(x, k, C, kThreads, dyn, C > 8, limit);
+  const int limit = set == 2 && LC == 1 ? 128 : LC == 8 ? 16 : LC == 16 ? 8 : 0;
+  CxLaunch l = cx_launch_config(x, k, LC, kThreads, dyn, LC > 8, limit);
   if (!l.refused.empty()) return cx_refused(x, r, l, C);
   const int T = x.quick ? 3 : kRollT;
   //: the first group is the whole; `fold_push` and `fold_nopush` are the fold phase with the push's stores on and removed (no read); `all_at_20` the fold doubled (a
@@ -326,7 +331,11 @@ inline void cx_case_roll(Diag& x, const DiagCase& c) {
   uint32_t* preload = nullptr;
   const size_t image_words = kRollImage / 4;
   double full_trip = 0;
+  //: the groups a case runs: all ten; the 4,096-token window's six (the whole, the whole at 20, the fold with and without the push at 10 and 20); the whole alone
+  const unsigned set_mask = set == 1 ? 0x3E1u : set == 2 ? 0x1u : 0x3FFu;
+  unsigned gi = 0;
   for (const Group& g : groups) {
+    if (!(set_mask >> gi++ & 1)) continue;
     RollArgs a{C, form, images, static_cast<int>(g.mask), g.fold_steps, g.slow, g.fold_slow, T};
     std::vector<int> dm(C);
     for (int s = 0; s < C; ++s) dm[s] = (g.mask & kRollFold) ? (s == g.slow ? g.fold_slow : g.fold_steps) / 2 : 0;
@@ -530,6 +539,7 @@ inline void cx_case_roll(Diag& x, const DiagCase& c) {
   if (fold_phase.count("full") && fold_phase.count("fold_nopush")) r.member("read_and_push_added_to_fold_phase_cycles", json_number(fold_phase["full"] - fold_phase["fold_nopush"]));
   if (fold_phase.count("all_at_20") && fold_phase.count("fold_nopush_at_20")) r.member("read_and_push_added_to_fold_phase_cycles_at_20", json_number(fold_phase["all_at_20"] - fold_phase["fold_nopush_at_20"]));
   r.member("ctas", std::to_string(l.S));
+  r.member("launch_cluster", std::to_string(LC));
   r.member("remote_arrives_per_trip", std::to_string(C > 1 ? (form == kCxPlain ? 4 * C + C : C) : 0));
   r.member("full_cycles_per_trip_median", json_number(full_trip));
   CK(cudaFree(dtab));

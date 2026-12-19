@@ -288,6 +288,13 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    to the host's warp (an idle control's checks: its observers' own, no traffic check where there is no traffic), every traffic
    lane to its loads of ones, its landed word or its FFMA chains.
 
+   THE REDUCTIONS PACED BY ARITHMETIC AND IN THE DRAIN'S SHAPE (`g8.<observer>.redg.f32x2.*.spin*`, the carry's second request): `red.global.add.v2.f32` adjacent, scattered and
+   ROWS8 (a warp instruction's 32 lanes eight groups of 4 adjacent lanes, each group one aligned 32-byte sector, the 8 groups on 8 lines 1,024 bytes apart) paced to 0.005,
+   0.01, 0.02 and 0.04 warp instructions a cycle an SM, the pace independent register arithmetic between reductions with the counter read until the reduction's time (never a
+   sleep; a warp's reductions no closer than 4 / rate cycles, each warp's smallest spacing held to it), ROWS8 unpaced, and ROWS8 from 8 warps each at an eighth of the SM's rate
+   (0.01 and 0.04), STAGGERED (warp w's reductions at phase w / 8 of the period) or all together in the cycle; beside the SHFL.BFLY and LDS-chase observers, the table zeroed before
+   every launch and every word of the last launch held (the count of its warp's accesses that reached its element). The `mma.m64n72k16.d32` and `cp.async.cg.16` observers beside
+   ROWS8 are not built (the group-8 kernel hosts only the shuffle and shared-load observers).
 9. THE PRODUCER'S REQUEST (`diag_producer.cuh`), one CTA an SM of 256 threads (255 registers a thread), every wait bounded. THE
    DRAIN A ROW A LANE (`g9.ld.*`): `tcgen05.ld.sync.aligned.32x32b.xN`, N 16, 32 and 64, independent (a trip's 2 or 4 loads into
    distinct registers, folded by the next trip after its one `wait::ld`, as group 2's burst), on 4 warps (one a lane quarter) and
@@ -383,7 +390,7 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    case 1's push (clusters 16, 8, 2; r512 d1, r64 d2, r16 d1; each store) by 1 and 4 pushing warps from warp 4 (the observers' sub-cores shared, the
    observers' cycles a step by warp), UNPACED and PACED: a case first runs its push alone, unpaced, takes its own rate (the request's "case 1's
    rate for that form" is unmeasured until a run, and a case reads no other case's line) and paces the pushing warps, by a ticket and the SM's counter,
-   to one instruction every P = 512 bytes over that rate x 0.75, 1 and 1.5; the observers' cycles a step alone and beside, the push's bytes a cycle
+   to one instruction every P = 512 bytes over 0.25, 0.5, 0.75 and 1 of that rate (the unpaced rate of the same pushing warp count; each paced run reports its rate over the unpaced one); the observers' cycles a step alone and beside, the push's bytes a cycle
    alone and beside (up to the trip the push was at when the observers ended: `observers_ended_before_push`), a pushing warp's cycles an instruction;
    every observer lane, word and accumulator and every landed word held. WHAT ARRIVING STORES TAKE FROM THEIR RECEIVER (`g10.recv.*`): rank 0 of the
    cluster sends nothing and runs the LDS chase, the `cp.async.cg` landings, its own `st.shared.v4` of a piece (its eighth of an image) a trip, or warp
@@ -417,7 +424,15 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    listed (the first result of the request). THE GRID (`g10.grid.*`): clusters of 8 x 1 x 1 (16 and 18 clusters), 16 x 1 x 1 and 4 x 4 x 1 with the opt-in (8
    and 9) and 16 x 1 x 1 without it, CTAs of 16 warps and 160 KiB: whether it launches (the message where not), whether every CTA was resident at once (each
    counts itself into a global word and waits for the rest, bounded), `cudaOccupancyMaxPotentialClusterSize` without and with the opt-in,
-   `cudaOccupancyMaxActiveClusters`, and the `%smid` of the first CTAs. TENSOR STEPS AND REDUCTIONS AT PARTIAL RATES (`g10.mix.*`): warp 0's M64 N72 K16
+   `cudaOccupancyMaxActiveClusters`, and the `%smid` of the first CTAs. HOW MANY CLUSTERS FIT (`g10.occupancy.c{2,4,8,16}`): the carry's CTA (16 warps, 160 KiB, all 512 columns of tensor memory allocated) at each cluster size,
+   the occupancy API's answer and the CTAs resident at once in a grid of that many clusters plus one (each spins 100 ms of the global timer and records the count of CTAs
+   started when it ended: the earliest finisher saw the first wave), no timed launch. THE PUSH IN PAIRS (`g10.push.c{2,4,8,16}.async.pair.d1.ordered.w{4,8}`): the design's lane map, a warp's 32
+   lanes two halves of 16, lane i of each half two neighbouring leaves, so an instruction writes 16 aligned 32-byte sectors, each on a line of its own at a pitch of 288 bytes (the
+   request's 2,336 bytes does not divide a cluster's piece; any pitch past a 128-byte line is the same case), beside `r16`, `r32` and `r512` at the same clusters and warps (`r32` at a
+   cluster of 16 does not tile and is listed with its reason) and beside the SHFL.BFLY and LDS-chase observers (`g10.obs.*.c{16,8,4,2}.pair.d1.async`). THE ROLLING EXCHANGE AT A
+   4,096-TOKEN WINDOW (`g10.roll.w4096.g{4,2,1}.c{8,16}.in_place.async`): the fold at 10 and at 20 steps a block (twice the fold steps; the image unchanged; the kernel's fold has no value gather,
+   so none is doubled), the whole and the fold with and without the push; and A CLUSTER LAUNCH THAT EXCHANGES NOTHING (`g10.roll.launch.g1.{no_cluster,c8,c16}.in_place`): the control (every store local)
+   as 128 CTAs of no cluster and in the clusters of 8 and 16 the card places, cycles a trip of each. TENSOR STEPS AND REDUCTIONS AT PARTIAL RATES (`g10.mix.*`): warp 0's M64 N72 K16
    steps (A in tensor memory, B a slab) in groups of 32 at 30%, 50% and 100% of their own rate (a group every 1 / f of the flat-out group's cycles) beside
    warps 4 to 7 reducing from tensor memory, `red.global.add.v2.f32` of 256-byte rows and a `red.global.add.f32` mass a row, 32, 64, 128 or 256 rows a
    12,000-cycle period or flat out, each row added by 4 or 32 CTAs, for 8 periods: alone, together, and with the push (r64, 4 warps, clusters 8 and 16, each
@@ -551,7 +566,7 @@ chains' limit and the slow class together), each pass and run its own sample and
 diagnostic (a failed producer action costs no intra one, and the reverse); then, last, THE PROFILED PASS (`:b200_profile` and its
 store, [the profiled pass](#the-profiled-pass)), a third command, so the profiler perturbs no timed run and a profiler that fails
 costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeouts, 1000 + 1850 (the intra's pass and run) and 550 +
-1100 (the producer's) = 4,500 s, then the profiled pass's 1,800 s: 14,100 s, 3.92 h, about $12.9 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 476 cases of their own processes, which makes the session's worst case 22,200 s, 6.17 h, about $20.4 at $3.3/h):
+1100 (the producer's) = 4,500 s, then the profiled pass's 1,800 s: 14,100 s, 3.92 h, about $12.9 at $3.3/h before the box's start (THE CLUSTER-EXCHANGE SESSION, group 10 alone, `:b200_cluster_check` and `:b200_cluster_diagnostics`, `groups = [10]`, behind it as a fourth command: 2,700 + 5,400 = 8,100 s for its 580 cases of their own processes, then THE CLUSTER EXCHANGE AT THREE LOCKS (`:b200_cluster_clock_{1050,1500,1800}`, the carry's part C, a fifth command: the four cases whose bytes a cycle say whether the peer path is bound in cycles, each lock its own run, sample and store behind no pass, 900 s each, 2,700 s), which makes the session's worst case 24,900 s, 6.92 h, about $22.8 at $3.3/h):
 
     bazel build --gpu_work --keep_going //probes/record:b200_{0900,1050,1200,1350,1500,1650,1800,1950}.store --define=probe_commit=$(git rev-parse HEAD); \
     bazel build --gpu_work --keep_going //probes/record:b200_intra_check.store //probes/record:b200_intra_diagnostics.store //probes/record:b200_producer_check.store //probes/record:b200_producer_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \
@@ -559,6 +574,18 @@ costs no diagnostic. THE NEW WORST CASE is the locks' 7,800 s, then their timeou
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_intra_check/<run>/b200_intra_check <records>/warpline/probes/record/b200_intra_diagnostics/<run>/b200_intra_diagnostics
     bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_producer_check/<run>/b200_producer_check <records>/warpline/probes/record/b200_producer_diagnostics/<run>/b200_producer_diagnostics
     bazel run //probes/record:diagnose -- --read-profile <records>/warpline/probes/record/b200_profile/<run>/b200_profile
+
+THE CLUSTER-EXCHANGE SESSION'S COMMANDS, fourth and fifth (the pass and the run, then the three locks, `;` between, each its own run behind no pass):
+
+    bazel build --gpu_work --keep_going //probes/record:b200_cluster_check.store //probes/record:b200_cluster_diagnostics.store --define=probe_commit=$(git rev-parse HEAD); \
+    bazel build --gpu_work --keep_going //probes/record:b200_cluster_clock_{1050,1500,1800}.store --define=probe_commit=$(git rev-parse HEAD)
+    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_cluster_check/<run>/b200_cluster_check <records>/warpline/probes/record/b200_cluster_diagnostics/<run>/b200_cluster_diagnostics
+    bazel run //probes/record:diagnose -- --read <records>/warpline/probes/record/b200_cluster_clock_{1050,1500,1800}/<run>/b200_cluster_clock_{1050,1500,1800}
+
+A LOCK IS A TARGET OF ITS OWN, not a case axis: a case is a measurement at the session's lock (the runner's `--cases` names the cases a target runs alone, the target's `clock_mhz` the clock the device
+action locks the SM at), as the card's 8 locks are one target each, so a lock that fails costs only itself and a case's identifier names the same measurement at every lock. A target with
+`clock_mhz = 0` names no `gpu_clock_lock` and runs UNLOCKED: its cases run at the card's own clock, which each case's `clock` member reports (NVML's SM clock over its timed launches, and the
+counter's), `locked_mhz` 0.
 
 `//probes:sm100a_check` holds every diagnostic kernel to the SASS rules, its own declarations in
 `probes/common/sm_100a.declarations.json` (its stamps, the dealloc's calls, a single issuer's joins); `//probes/record:test_diagnose`

@@ -54,12 +54,18 @@ struct CxShape {
   uint32_t send_mask = 0, recv_mask = 0;
 };
 
+//: the code of THE PAIR run (the design's lane map: a warp's 32 lanes are two halves of 16, lane i of the low half and lane i of the high half two NEIGHBOURING 16-byte
+//: leaves, so an instruction writes 16 aligned 32-byte sectors, each on a line of its own: a pitch of 18 units (288 bytes, past the 128-byte line, and a divisor of every
+//: cluster's piece, which 146 lines of 16 bytes is not): runs of 2 units, 16 runs, 9 phases that fill the gaps)
+constexpr int kCxRunPair = 1032;
+
 //: the runs' geometry: units a run, runs an instruction, the pitch in units, the phases that fill it
 struct CxGeom {
   int rho, runs, pitch, phases;
 };
 inline CxGeom cx_geom(int run) {
   CxGeom r{};
+  if (run == kCxRunPair) return CxGeom{2, 16, 18, 9};
   r.rho = run / 16;
   r.runs = 32 / r.rho;
   r.pitch = run == 16 ? 9 : run == 512 ? 32 : 2 * r.rho;
@@ -70,6 +76,7 @@ inline CxGeom cx_geom(int run) {
 inline uint32_t cx_lane_off(const CxShape& s, int lane) {
   const CxGeom g = cx_geom(s.run);
   const int per = 32 / s.dests, ln = lane % per;
+  if (s.run == kCxRunPair) return 16u * static_cast<uint32_t>((ln % 16) * g.pitch + ln / 16);
   return 16u * static_cast<uint32_t>((ln / g.rho) * g.pitch + ln % g.rho);
 }
 
