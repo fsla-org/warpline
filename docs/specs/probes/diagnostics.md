@@ -276,8 +276,12 @@ never a lost session. `--quick` is the correctness pass: each case once, its wor
    (`g9.fed.resident.n256.d3`, `.d4`, `.k128.d2`; `g9.fed.resident512.*`: A at hidden 512, 128 KiB); A WEIGHT STAGE USED TWICE
    (`g9.fed.two_a.*`: two resident A blocks into two accumulators, N256 and N128, N128 also beside 4 solver warps' three-instruction
    sweep over the other 256 columns; `g9.fed.stream_a2.*`: each streamed K-64 A stage for two B column tiles); THE WEIGHTS PAST THE
-   L2 (`g9.fed.cluster.*`: a cluster of two CTAs, each B stage from the 512 MiB table loaded once, a half by each CTA multicast to
-   both, freed by both CTAs' commits, depth 2 and 4); and THE VALUES' STORE (`g9.store.token_staged.w4`: 128 tokens x 128 bytes
+   L2 (`g9.fed.cluster.*`: a cluster of two CTAs, each B stage loaded once, a half by each CTA multicast to both, freed by both
+   CTAs' commits, depth 2 and 4, from the 512 MiB table (`.hbm`) and from the 16 MiB one (`.l2`); each CTA's step is
+   `tcgen05.mma.cta_group::1` M128 N256 K16 on its own shared memory, no `cta_group::2` step; `g9.fed.cluster_resident.*`: each
+   CTA's A resident (hidden 256, 64 KiB), B alone multicast, depth 2 and 3); THE MULTICAST LOAD ALONE (`g9.mcast.{32k,64k}.s2.*`: a
+   cluster of two CTAs reading the same 32 or 64 KiB tiles of the 2 MiB table, 2 stages, each CTA loading the whole tile (`each`) or
+   half the rows multicast to both (`multicast`): cycles a ready tile and bytes landed a cycle an SM, each way); and THE VALUES' STORE (`g9.store.token_staged.w4`: 128 tokens x 128 bytes
    staged token-major into a 16 KiB block, one bulk store). Every accumulator word of the last tile, every sweep checksum and every
    stored word held.
 

@@ -573,6 +573,8 @@
    "reason": "THE SUPPLY: a tile's 1 tile-mode load"},
   {"kernel": "^void probes::pd_tile<\\(int\\)2, \\(int\\)4>\\(", "check": "sum", "figure": "kernel/forms/UTMALDG.*", "exactly": 4,
    "reason": "THE SUPPLY: a tile's 4 tile-mode loads"},
+  {"kernel": "^void probes::pd_mc<", "check": "sum", "figure": "kernel/forms/UTMALDG.*", "exactly": 1,
+   "reason": "THE MULTICAST LOAD ALONE: a CTA's one tile-mode load a stage (the whole tile, or its half multicast to both CTAs)"},
   {"kernel": "^void probes::pd_store<\\(int\\)[01], ", "check": "sum", "figure": "kernel/forms/STG\\.E\\.128", "exactly": 16,
    "reason": "THE DIRECT STORES: a unit's 16 st.global.v4, unrolled"},
   {"kernel": "^void probes::pd_store<\\(int\\)1, ", "check": "sum", "figure": "kernel/forms/FFMA", "exactly": 512,

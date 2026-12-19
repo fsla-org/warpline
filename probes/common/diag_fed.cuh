@@ -15,7 +15,9 @@
 //   STREAM_A2: each K-64 stage of A used for two B stages (two column tiles, B rows b and b + N, two accumulators);
 //   CLUSTER: a cluster of two CTAs on two token blocks of one head, A a CTA's own, each B stage loaded once a pair: each CTA loads
 //     half its rows multicast to both (`.multicast::cluster`, mask 0b11), each stage freed by both CTAs' commits (multicast to
-//     both empty barriers, two arrivals), B from the 512 MiB table past the L2;
+//     both empty barriers, two arrivals), B from the 512 MiB table past the L2 or the 16 MiB one (the L2's); each CTA's step is
+//     `tcgen05.mma.cta_group::1` M128 N256 K16 on its own shared memory's A and B (no `cta_group::2` step);
+//   RESIDENT_CLUSTER: the cluster with each CTA's A resident (hidden 256, 64 KiB) and only B multicast, in K-64 stages;
 //   PORT: THE PORT ALONE: the static chain (A 16 KiB and B 32 KiB resident, never reloaded, a K-64 stage's four steps over and
 //     over) beside tile loads into shared memory the chain does not read (KB the tile's KiB: 32 = 256 rows x 128 bytes, 64 = 128
 //     rows x 512 bytes, no swizzle, from the 2 MiB table, two in flight, each waited by the producer before its stage is loaded
@@ -30,8 +32,8 @@
 
 namespace probes {
 
-enum PdFedForm : int { kFedResident = 0, kFedTwoA = 1, kFedTwoABeside = 2, kFedStream = 3, kFedStreamA2 = 4, kFedCluster = 5, kFedPort = 6 };
-constexpr const char* kFedFormNames[] = {"resident", "two_a", "two_a.beside_sweep", "stream", "stream_a2", "cluster", "port"};
+enum PdFedForm : int { kFedResident = 0, kFedTwoA = 1, kFedTwoABeside = 2, kFedStream = 3, kFedStreamA2 = 4, kFedCluster = 5, kFedPort = 6, kFedResidentCluster = 7 };
+constexpr const char* kFedFormNames[] = {"resident", "two_a", "two_a.beside_sweep", "stream", "stream_a2", "cluster", "port", "cluster_resident"};
 
 //: a K-major SWIZZLE_64B descriptor: 8-row atoms of 512 bytes (SBO), the layout mode 4 at bits 61 to 63
 __device__ __forceinline__ uint64_t pd_sw64(uint32_t addr) {
@@ -48,15 +50,15 @@ __device__ __forceinline__ uint64_t fed_desc(uint32_t stage, int rows, int j) {
 __host__ __device__ constexpr int fed_op(int rows, int kb) { return rows * kb * 2; }
 //: the resident bytes, a stage's bytes, a tile's K
 __host__ __device__ constexpr int fed_resident(int form, int h, int n) {
-  return form == kFedResident ? 128 * h * 2 : form == kFedTwoA || form == kFedTwoABeside ? 2 * 128 * 256 * 2 : form == kFedPort ? 16384 + n * 128 : 0;
+  return form == kFedResident || form == kFedResidentCluster ? 128 * h * 2 : form == kFedTwoA || form == kFedTwoABeside ? 2 * 128 * 256 * 2 : form == kFedPort ? 16384 + n * 128 : 0;
 }
 __host__ __device__ constexpr int fed_slot(int form, int n, int kb) {
   return form == kFedPort ? kb * 1024
-       : form == kFedResident || form == kFedTwoA || form == kFedTwoABeside ? fed_op(n, kb)
+       : form == kFedResident || form == kFedResidentCluster || form == kFedTwoA || form == kFedTwoABeside ? fed_op(n, kb)
        : form == kFedStreamA2 ? fed_op(128, kb) + 2 * fed_op(n, kb)
                                : fed_op(128, kb) + fed_op(n, kb);
 }
-__host__ __device__ constexpr int fed_k(int form, int h) { return form == kFedResident ? h : form == kFedTwoA || form == kFedTwoABeside ? 256 : form == kFedPort ? 64 : 4096; }
+__host__ __device__ constexpr int fed_k(int form, int h) { return form == kFedResident || form == kFedResidentCluster ? h : form == kFedTwoA || form == kFedTwoABeside ? 256 : form == kFedPort ? 64 : 4096; }
 //: the steps a stage issues (both blocks' or both tiles' where two)
 __host__ __device__ constexpr int fed_steps(int form, int kb) {
   return (form == kFedTwoA || form == kFedTwoABeside || form == kFedStreamA2 ? 2 : 1) * (kb / 16);
@@ -77,9 +79,9 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
   __shared__ uint32_t base_s;
   __shared__ __align__(8) uint64_t full[DEPTH], empty[DEPTH], a_bar, done;
   __shared__ volatile int flag;
-  constexpr bool cluster = FORM == kFedCluster, port = FORM == kFedPort, two = FORM == kFedTwoA || FORM == kFedTwoABeside;
+  constexpr bool cluster = FORM == kFedCluster || FORM == kFedResidentCluster, port = FORM == kFedPort, two = FORM == kFedTwoA || FORM == kFedTwoABeside;
   constexpr int resident = fed_resident(FORM, H, N), slot = fed_slot(FORM, N, KB), K = fed_k(FORM, H);
-  constexpr int a_stage = FORM == kFedStream || FORM == kFedStreamA2 || cluster ? fed_op(128, KB) : 0;
+  constexpr int a_stage = FORM == kFedStream || FORM == kFedStreamA2 || FORM == kFedCluster ? fed_op(128, KB) : 0;
   constexpr int KS = port ? 1 : K / KB;
   uint32_t rank = 0;
   if constexpr (cluster) asm volatile("mov.u32 %0, %%cluster_ctarank;" : "=r"(rank));
@@ -191,7 +193,7 @@ __global__ void __launch_bounds__(kPdThreads, 1) pd_fed2(const __grid_constant__
 #pragma unroll
         for (int j = 0; j < KB / 16; ++j) {
           const uint32_t accumulate = (kq > 0 || j > 0) ? 1u : 0u;
-          if constexpr (FORM == kFedResident) {
+          if constexpr (FORM == kFedResident || FORM == kFedResidentCluster) {
             const int c = (kq * KB + 16 * j) / 64;
             dmma_warp_ss(d, pd_sw128(smem_of(dyn + c * 16384)) + 2 * (((kq * KB) / 16 + j) % 4), fed_desc<KB>(at, N, j), id, accumulate, one);
           } else if constexpr (two) {
@@ -276,6 +278,7 @@ inline PdFed2Kernel pd_fed2_of(int form, int n, int depth, int kb, int h) {
       return depth == 4 ? pd_fed2<256, 4, 32, kFedStream, 0> : pd_fed2<256, 8, 32, kFedStream, 0>;
     case kFedStreamA2: return pd_fed2<256, 2, 64, kFedStreamA2, 0>;
     case kFedCluster: return depth == 2 ? pd_fed2<256, 2, 64, kFedCluster, 0> : pd_fed2<256, 4, 64, kFedCluster, 0>;
+    case kFedResidentCluster: return depth == 2 ? pd_fed2<256, 2, 64, kFedResidentCluster, 256> : pd_fed2<256, 3, 64, kFedResidentCluster, 256>;
     default: return kb == 32 ? pd_fed2<256, 2, 32, kFedPort, 0> : pd_fed2<256, 2, 64, kFedPort, 0>;
   }
 }
@@ -324,8 +327,9 @@ inline CUtensorMap fed_map64(void* base, uint64_t cols, uint64_t rows, uint32_t 
 inline void pd_fed2_case(Diag& x, const DiagCase& c) {
   const int form = static_cast<int>(c.p[0]), n = static_cast<int>(c.p[1]), depth = static_cast<int>(c.p[2]), kb = static_cast<int>(c.p[3]),
             h = static_cast<int>(c.p[4]), big = static_cast<int>(c.p[5]);
-  const bool cluster = form == kFedCluster, port = form == kFedPort, two = form == kFedTwoA || form == kFedTwoABeside;
-  const bool resident_a = form == kFedResident || two;
+  const bool cluster = form == kFedCluster || form == kFedResidentCluster, port = form == kFedPort,
+             two = form == kFedTwoA || form == kFedTwoABeside;
+  const bool resident_a = form == kFedResident || form == kFedResidentCluster || two;
   PdTables& tb = pd_tables();
   PdTables2& t2 = pd_tables2();
   const int K = fed_k(form, h), cols = two || form == kFedStreamA2 ? 2 * n : n;
@@ -342,9 +346,9 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
   if (port) {
     amap = pd_map(tb.a_res, 256, 128, 64, 128, true);
     bmap = pd_map(tb.b_res, 256, 4096, kb == 32 ? 64 : 256, kb == 32 ? 256 : 128, false);
-  } else if (form == kFedResident) {
+  } else if (form == kFedResident || form == kFedResidentCluster) {
     amap = h == 512 ? pd_map(t2.a512, 512, 128, 64, 128, true) : pd_map(tb.a_res, 256, 128, 64, 128, true);
-    bmap = pd_map(btab, bk, brows, 64, static_cast<uint32_t>(n), true);
+    bmap = pd_map(btab, bk, brows, 64, static_cast<uint32_t>(cluster ? n / 2 : n), true);
   } else if (two) {
     amap = pd_map(t2.a2, 256, 256, 64, 128, true);
     bmap = pd_map(btab, bk, brows, 64, static_cast<uint32_t>(n), true);
@@ -459,6 +463,132 @@ inline void pd_fed2_case(Diag& x, const DiagCase& c) {
     for (const Sample& a : t) bw.push_back((a_bytes + b_bytes) / a.span_ns);
     r.add("bytes_per_ns", "the operands' bytes read a nanosecond, every SM at once (B once a CTA pair where multicast)", bw);
   }
+  r.member("ctas", std::to_string(S));
+  write_result(x, r);
+}
+
+//: THE MULTICAST LOAD ALONE: a cluster of two CTAs, each its tile-mode loads of one tile a stage (2 stages, no swizzle, from the 2
+//: MiB table every CTA reads, the pair's two CTAs the same tile), a consumer warp reading a word a lane of each landed tile.
+//: MC false: each CTA loads the whole tile itself; MC true: each CTA loads half its rows multicast to both (`.multicast::cluster`,
+//: mask 0b11, both halves completing each CTA's full barrier), a stage freed by both CTAs' consumers (each arrives on both empty
+//: barriers, two arrivals). The same launch and the same tiles either way: only the multicast differs.
+template <bool MC>
+__global__ void __launch_bounds__(kPdThreads, 1) pd_mc(const __grid_constant__ CUtensorMap map, PdTileArgs q, uint32_t* sums, uint32_t* err,
+                                                       Span* s) {
+#if defined(__CUDA_ARCH_FEAT_SM100_ALL)
+  extern __shared__ __align__(1024) uint8_t dyn[];
+  __shared__ __align__(8) uint64_t full[2], empty[2];
+  const int bytes = 1 << (q.rows_log + q.row_bytes_log);
+  uint32_t rank = 0;
+  asm volatile("mov.u32 %0, %%cluster_ctarank;" : "=r"(rank));
+  if (threadIdx.x == 0) {
+    for (int i = 0; i < 2; ++i) {
+      bar_init(smem_of(&full[i]), 1);
+      bar_init(smem_of(&empty[i]), MC ? 2 : 1);
+    }
+    asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+  }
+  __syncthreads();
+  asm volatile("barrier.cluster.arrive.release.aligned; barrier.cluster.wait.acquire.aligned;" ::: "memory");
+  span_begin(s);
+  const int w = threadIdx.x / 32, lane = threadIdx.x % 32;
+  uint32_t sum = 0;
+  if (threadIdx.x == 0) {
+#pragma unroll 1
+    for (int t = 0; t < q.tiles; ++t) {
+      const int st = t % 2, n = t / 2;
+      if (n > 0) dwait(smem_of(&empty[st]), (n - 1) & 1, err);
+      const uint32_t bar = smem_of(&full[st]), dst = smem_of(dyn + st * bytes), row = pd_tile_row(q, blockIdx.x / 2, t, gridDim.x / 2);
+      asm volatile("mbarrier.arrive.expect_tx.shared::cta.b64 _, [%0], %1;" ::"r"(bar), "r"(bytes) : "memory");
+      if constexpr (MC) {
+        const uint32_t half_rows = (1u << q.rows_log) / 2;
+        asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes.multicast::cluster [%0], [%1, {%2, %3}], [%4], %5;"
+                     ::"r"(dst + rank * (bytes / 2)), "l"(&map), "r"(0), "r"(row + rank * half_rows), "r"(bar), "h"(static_cast<uint16_t>(3))
+                     : "memory");
+      } else {
+        asm volatile("cp.async.bulk.tensor.2d.shared::cluster.global.tile.mbarrier::complete_tx::bytes [%0], [%1, {%2, %3}], [%4];"
+                     ::"r"(dst), "l"(&map), "r"(0), "r"(row), "r"(bar) : "memory");
+      }
+    }
+  } else if (w == 1) {
+#pragma unroll 1
+    for (int t = 0; t < q.tiles; ++t) {
+      const int st = t % 2, n = t / 2;
+      dwait(smem_of(&full[st]), n & 1, err);
+      uint32_t row, b;
+      pd_tile_probe(q, t, lane, row, b);
+      sum += *reinterpret_cast<const volatile uint32_t*>(dyn + st * bytes + pd_tile_place(q, row, b));
+      __syncwarp();
+      if constexpr (MC) {
+#pragma unroll
+        for (int r = 0; r < 2; ++r)
+          asm volatile("{.reg .pred p; .reg .b32 ra; setp.eq.u32 p, %1, 0; mapa.shared::cluster.u32 ra, %0, %2;\n\t"
+                       "@p mbarrier.arrive.release.cluster.shared::cluster.b64 _, [ra];}"
+                       ::"r"(smem_of(&empty[st])), "r"(threadIdx.x % 32), "r"(static_cast<uint32_t>(r)) : "memory");
+      } else {
+        bar_arrive_first(smem_of(&empty[st]));
+      }
+    }
+  }
+  span_end(s);
+  sums[blockIdx.x * kPdThreads + threadIdx.x] = sum;
+  asm volatile("barrier.cluster.arrive.release.aligned; barrier.cluster.wait.acquire.aligned;" ::: "memory");
+#endif
+}
+
+//: A MULTICAST-LOAD CASE: p = {tile bytes, multicast}. The consumer lanes' sums held to the table's words at the places they read
+//: (each CTA's whole tile, the peer's half included), every wait completed; cycles a ready tile and bytes landed a cycle an SM
+inline void pd_mc_case(Diag& x, const DiagCase& c) {
+  const int bytes = static_cast<int>(c.p[0]), mc = static_cast<int>(c.p[1]);
+  const int rows = bytes == 32768 ? 256 : 128, row_bytes = bytes / rows, table = 2 << 20;
+  const auto lg = [](int v) { return 31 - __builtin_clz(static_cast<unsigned>(v)); };
+  PdTileArgs q{x.quick ? 4 : 2048, lg(rows), lg(row_bytes), 0, 0, lg(table / row_bytes), 0};
+  const CUtensorMap map = pd_map(x.d.src, row_bytes / 2, static_cast<uint64_t>(table / row_bytes), static_cast<uint32_t>(row_bytes / 2),
+                                 static_cast<uint32_t>(mc ? rows / 2 : rows), false);
+  void (*k)(const CUtensorMap, PdTileArgs, uint32_t*, uint32_t*, Span*) = mc ? pd_mc<true> : pd_mc<false>;
+  const int dynamic = std::max(kDiagOccupy, 2 * bytes);
+  CK(cudaFuncSetAttribute(k, cudaFuncAttributeMaxDynamicSharedMemorySize, dynamic));
+  cudaLaunchConfig_t config{};
+  config.blockDim = dim3(kPdThreads);
+  config.dynamicSmemBytes = dynamic;
+  cudaLaunchAttribute attr{};
+  attr.id = cudaLaunchAttributeClusterDimension;
+  attr.val.clusterDim.x = 2;
+  attr.val.clusterDim.y = 1;
+  attr.val.clusterDim.z = 1;
+  config.attrs = &attr;
+  config.numAttrs = 1;
+  config.gridDim = dim3(x.d.sms / 2 * 2);
+  int clusters = 0;
+  CK(cudaOccupancyMaxActiveClusters(&clusters, k, &config));
+  const int S = 2 * std::min(x.d.sms / 2, clusters);
+  config.gridDim = dim3(S);
+  Result r;
+  r.c = &c;
+  std::vector<Sample> t = timed(x, S, [&] { CK(cudaLaunchKernelEx(&config, k, map, q, x.d.sums, x.err, x.d.spans)); });
+  std::vector<uint32_t> got(static_cast<size_t>(S) * kPdThreads);
+  CK(cudaMemcpy(got.data(), x.d.sums, got.size() * 4, cudaMemcpyDeviceToHost));
+  long long wrong = 0, checked = 0;
+  for (int cta = 0; cta < S; ++cta)
+    for (int lane = 0; lane < 32; ++lane, ++checked) {
+      uint32_t want = 0;
+      for (int tt = 0; tt < q.tiles; ++tt) {
+        uint32_t row, b;
+        pd_tile_probe(q, tt, lane, row, b);
+        want += word_of((static_cast<uint64_t>(pd_tile_row(q, cta / 2, tt, S / 2)) + row) * (row_bytes / 4) + b / 4);
+      }
+      wrong += got[static_cast<size_t>(cta) * kPdThreads + 32 + lane] != want;
+    }
+  r.check(counted(wrong, checked, "consumer lanes' sums of the landed tiles' words (the whole tile in each CTA, the peer's half included)"));
+  r.check(waits_check(x, S));
+  const double total = static_cast<double>(S) * q.tiles * bytes;
+  std::vector<double> bw, bpc;
+  for (const Sample& a : t) bw.push_back(total / a.span_ns);
+  const std::vector<double> cpt = span_cycles(x, t, q.tiles);
+  for (double v : cpt) bpc.push_back(bytes / v);
+  r.add("bytes_per_ns", "the tiles' bytes landed a nanosecond, every SM at once (a CTA's whole tile counted at each CTA)", bw);
+  r.add("cycles_per_tile", "cycles a consumer-ready tile an SM (the card's clock)", cpt);
+  r.add("bytes_per_cycle", "the tile's bytes landed a cycle an SM", bpc);
   r.member("ctas", std::to_string(S));
   write_result(x, r);
 }

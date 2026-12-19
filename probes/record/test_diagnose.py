@@ -250,7 +250,9 @@ class Manifest(unittest.TestCase):
                      "g9.fed.stream.n256.k32.d8.l2", "g9.fed.resident.n256.d3", "g9.fed.resident.n256.d4", "g9.fed.resident.n256.k128.d2",
                      "g9.fed.resident512.n256.d2", "g9.fed.resident512.n256.d3", "g9.fed.two_a.n256.d2", "g9.fed.two_a.n128.d2",
                      "g9.fed.two_a.n128.d2.beside_sweep", "g9.fed.stream_a2.n256.d2.l2", "g9.fed.cluster.n256.d2.hbm",
-                     "g9.fed.cluster.n256.d4.hbm", "g9.store.token_staged.w4"):
+                     "g9.fed.cluster.n256.d4.hbm", "g9.fed.cluster.n256.d2.l2", "g9.fed.cluster.n256.d4.l2",
+                     "g9.fed.cluster_resident.n256.d2", "g9.fed.cluster_resident.n256.d3", "g9.mcast.32k.s2.each",
+                     "g9.mcast.32k.s2.multicast", "g9.mcast.64k.s2.each", "g9.mcast.64k.s2.multicast", "g9.store.token_staged.w4"):
             self.assertEqual((by[case]["tier"], by[case]["supported"], by[case]["isolated"]), ("core", True, True), case)
         self.assertTrue(by["g9.fed.resident.n256.d2"]["isolated"])
         for n in (256, 128):

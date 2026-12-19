@@ -821,6 +821,26 @@ std::vector<DiagCase> sm100a_cases() {
     fed2_add("g9.fed.cluster.n256.d" + num(depth) + ".hbm", kFedCluster, 256, depth, 64, 0, 1,
              "a cluster of two CTAs on two token blocks of one head, each B stage (from the 512 MiB table) loaded once and "
              "multicast to both, A a CTA's own, depth " + num(depth));
+  for (int depth : {2, 4})
+    fed2_add("g9.fed.cluster.n256.d" + num(depth) + ".l2", kFedCluster, 256, depth, 64, 0, 0,
+             "the same pair with B from the 16 MiB table (L2-resident): each B stage loaded once and multicast to both, A a CTA's own, "
+             "depth " + num(depth) + "; each CTA's step is tcgen05.mma.cta_group::1 M128 N256 K16 on its own shared memory's A and B (not "
+             "a cta_group::2 M256 step, whose operand placement this case does not exercise)");
+  for (int depth : {2, 3})
+    fed2_add("g9.fed.cluster_resident.n256.d" + num(depth), kFedResidentCluster, 256, depth, 64, 256, 0,
+             "the small-hidden pair: each CTA's A resident (hidden 256, 64 KiB), B from the 2 MiB table in K-64 stages loaded once a pair "
+             "and multicast to both, depth " + num(depth));
+  for (int bytes : {32768, 65536})
+    for (int mc : {0, 1}) {
+      v.push_back(diag_case("g9.mcast." + num(bytes / 1024) + "k.s2." + (mc ? "multicast" : "each"), 9, Tier::core, pd_mc_case, {bytes, mc},
+                            "\"bytes\": " + num(bytes) + ", \"stages\": 2, \"cluster\": 2, \"multicast\": " + (mc ? "true" : "false") +
+                                ", \"table\": \"2 MiB, every CTA\", \"source\": \"l2\"",
+                            "tile-mode loads of a " + num(bytes / 1024) + " KiB tile (no swizzle), 2 stages, in a cluster of two CTAs reading the same tiles: " +
+                                (mc ? "each CTA loads half the rows multicast to both (`.multicast::cluster`), one tile landed in both"
+                                    : "each CTA loads the whole tile itself, no multicast"),
+                            0.3));
+      isolate(true);
+    }
   v.push_back(diag_case("g9.store.token_staged.w4", 9, Tier::core, pd_store_token_case, {4},
                         "\"store\": \"token_staged\", \"warps\": 4, \"token_bytes\": 128, \"block_bytes\": 16384",
                         "the values' store: 128 tokens x 128 bytes staged token-major (8 st.shared.v4 a lane) into a 16 KiB block, one "
