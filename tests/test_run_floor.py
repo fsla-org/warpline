@@ -301,6 +301,35 @@ class RealCut(Written):
 
 
 class Judged(Written):
+    def test_combined_streams_report_the_rate_that_priced_them(self):
+        rows = [{"stream": "hbm", "rate": 200}, {"stream": "hbm.read", "rate": 256},
+                {"stream": "hbm.write", "rate": 224}, {"stream": "shared", "rate": 96},
+                {"stream": "shared.read", "rate": 64}, {"stream": "shared.write", "rate": 128}]
+        rates = facts.rates_from({**CARD, "rows": rows})
+        #: Two of four SMs. Device rates are quoted for the whole card, shared rates per SM.
+        part = {"clock_ghz": 1.5, "sms": 2, "usage": {"hbm": {"read": 768, "write": 256},
+                                                      "shared": {"read": 256, "write": 768}}}
+        data = floor.judge_run(part, rates, ns=9, factor=1.15)
+        streams = {s["row"]: s for s in data["streams"]}
+        self.assertEqual((data["binding"], data["ns"], data["measured"]["within"]), ("hbm", 8, True))
+        self.assertEqual(streams["hbm"]["rate"], 256)
+        self.assertEqual(streams["hbm"]["rate_source"], "hbm.read")
+        self.assertEqual((streams["shared"]["rate"], streams["shared"]["rate_source"]), (128, "shared.write"))
+        self.assertEqual(streams["shared"]["cycles"], 4)
+        text = floor.run_report(data)
+        self.assertIn("at 256 a ns, every SM from hbm.read", text)
+        self.assertIn("at 128 a cycle an SM from shared.write", text)
+
+    def test_combined_row_keeps_its_own_rate_when_fastest_or_tied(self):
+        for rate in (256, 300):
+            rows = [{"stream": "hbm", "rate": rate}, {"stream": "hbm.read", "rate": 256}]
+            part = {"clock_ghz": 1.5, "sms": 4, "usage": {"hbm": {"read": 1024}}}
+            data = floor.judge_run(part, facts.rates_from({**CARD, "rows": rows}))
+            stream = next(s for s in data["streams"] if s["row"] == "hbm")
+            self.assertEqual(stream["rate"], rate)
+            self.assertNotIn("rate_source", stream)
+            self.assertNotIn("from hbm.read", floor.run_report(data))
+
     def test_a_stamped_run_of_another_build_is_refused(self):
         """`--run` and `--stamped` are ONE BUILD (`manifest.one_build`): two of different builds are refused, both named."""
         run, stamped = self.tmp / "priced", self.tmp / "stamped.json"

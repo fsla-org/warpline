@@ -1498,9 +1498,27 @@ def judge_run(part: dict, rates: Rates, clock_ghz: float | None = None, ns: floa
         got = {"page" if r.stream == "issue" and r.key else sources.get(p.split("/")[0]) for p in on}
         got = {None if g is None else "page" if g == "page" else "counted" for g in got}
         return got.pop() if len(got) == 1 else "counted and page"
-    streams = [{"row": r.label, "scope": SCHEMA.streams[r.stream].scope if r.stream in SCHEMA.streams else "sm",
-                "usage": {p: amount(p) for p in on}, "rate": pricing.rate_at(rates, r, clock), "cycles": c, "ns": n,
-                "source": source(r, on)}
+
+    def rate(r: Rate) -> dict:
+        """Name the row supplying a combined stream's speed, in the card's native units."""
+        own = pricing.rate_at(rates, r, clock)
+        stream = SCHEMA.streams.get(r.stream)
+        if not stream or len(stream.covers) == 1:
+            return {"rate": own}
+        cycle, ns = pricing.speed(rates, r, clock)
+        #: Match the primitive's per-SM speed before rounding. Device rates cover the row's SMs.
+        speed, scale = (ns, r.sms) if r.scope == "device" else (cycle, 1)
+        if speed == own / scale:
+            return {"rate": own}
+        for part in rates.rows:
+            if part.sms == r.sms and part.stream in stream.covers:
+                value = pricing.rate_at(rates, part, clock)
+                if value / scale == speed:
+                    return {"rate": value, "rate_source": part.label}
+        return {"rate": speed * scale}
+
+    streams = [{"row": r.label, "scope": r.scope, "usage": {p: amount(p) for p in on}, **rate(r),
+                "cycles": c, "ns": n, "source": source(r, on)}
                for r, on, c, n in price.rows]
     out = {"device": rates.device, "rates": rates.said, "clock_ghz": clock, "sms": sms, "streams": streams,
            "cycles": price.cycles, "ns": price.ns, "binding": price.binding.label if price.binding else None,
@@ -1531,6 +1549,8 @@ def run_report(data: dict) -> str:
            "  what the launch executed, each stream at its best rate with nothing stalled:"]
     for s in sorted(data["streams"], key=lambda s: -s["cycles"]):
         unit = "a cycle an SM" if s["scope"] == "sm" else "a ns, every SM"
+        if s.get("rate_source"):
+            unit += f" from {s['rate_source']}"
         used = ", ".join(f"{p} {v:.6g}" for p, v in s["usage"].items())
         mark = "  BINDS" if s["row"] == data["binding"] else ""
         whence = f" [{s['source']}]" if s.get("source") else ""
