@@ -3,7 +3,6 @@
     ".bazeliskrc",
     ".bazelrc",
     ".bazelversion",
-    ".claude",
     ".githooks",
     ".github",
     ".gitignore",

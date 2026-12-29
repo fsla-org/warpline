@@ -47,7 +47,6 @@ repo_checks(
     hermetic_python = "@rules_python//python/bin:python",
     hermetic_sandbox = True,
     hooks = "//:.githooks",
-    rules_hook = "//:.claude/hooks/rules.py",
     skip = [
         "ruff",
         "declarations",

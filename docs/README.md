@@ -16,6 +16,5 @@ Beside them, [`cards/`](cards/) holds each shipped card's page, generated from i
 markdown`, [the cards' page](specs/facts/hardware-facts.md#the-cards-page)) and held to it by the build: a doc cites a card's number by
 its key and a link to the page's section, never by copying it.
 
-The example kernel is [examples/](../examples/README.md). The rules hook shows an agent every rule and spec of a file a tool call uses as a parameter, on any
-tool call, whole and once a file a session, in slices the harness delivers whole; `python -m fsla_devtools.rules for PATH` lists them. Each repository's docs hold its current state only:
+The example kernel is [examples/](../examples/README.md). Use `python -m fsla_devtools.rules for PATH` to list applicable rules and specifications. Each repository's docs hold its current state only:
 what was removed, and why, is in commit messages, and what is planned is outside the repository.

@@ -31,14 +31,6 @@ exports_files(
     visibility = ["//visibility:public"],
 )
 
-#: the hooks the repository's checks hold to fsla-devtools' own, named by the files' paths (`repo_checks`' `hooks` and `rules_hook`)
-exports_files(
-    [
-        ".claude/hooks/rules.py",
-    ],
-    visibility = ["//:__subpackages__"],
-)
-
 #: the two git hooks, which `repo_checks` names by their folder and reads from its own package (`//toolchain:checks.hook_pre_commit`)
 exports_files(
     [
