@@ -235,7 +235,7 @@ warpline_compare_test(
 )
 
 #: A KERNEL'S TIME AGAINST ITS FLOORS IN THE GRAPH (`bazel/private/floor.bzl`, docs/specs/floor/floor.md#a-kernels-time): a timing
-#: session's output (`tests/run_floor/timing/session.json`, a cut of fsla-devtools' `device_session`'s) judged against the tile's
+#: session's output (`tests/run_floor/timing/session.json`, synthetic data for fsla-devtools' `device_session`) judged against the tile's
 #: work function's floor (`warpline_floor_test`), and against the run's floor of the checker's usage fixture priced at the H100 with
 #: its issue rows (`warpline_run_floor_test`), within its factor and owed. Build outputs alone: no store, no GPU.
 warpline_floor_test(

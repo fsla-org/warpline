@@ -1,4 +1,4 @@
-"""A cut of a real timing session's output (fsla-devtools' `device_session`'s sample directory), its kernel renamed."""
+"""A synthetic independent timing session with unequal worker call counts."""
 
 filegroup(
     name = "timing",

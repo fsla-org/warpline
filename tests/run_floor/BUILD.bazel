@@ -1,5 +1,5 @@
 """The run's floor's test inputs (docs/specs/floor/floor.md#the-runs-floor): a card with the recording's issue rows and the tile's cell; a
-timing session's output and a priced session's, cuts of real ones, in `timing/` and `session/`."""
+synthetic timing session and a cut of a priced session, in `timing/` and `session/`."""
 
 exports_files(
     [

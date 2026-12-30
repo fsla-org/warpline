@@ -602,12 +602,13 @@ checkers](../checker/manifest.md)). The bound holds the time and every counter; 
 
 <a id="a-kernels-time"></a>
 
-A KERNEL'S TIME is a TIMING SESSION'S OUTPUT, a build output: the sample directory fsla-devtools' `device_session` writes as its
-action's output (or the `session.json` in it), read by `floor.timed`: the session's one member's median GPU time over its timed
-calls (its `pooled` `gpu_ms`, the span of a CUDA graph replay of its call) and the SM clock it ran at, the median of its calls' own clocks (`pooled` `sm_ghz`), or the mean of
-the session's clock readings before and after where its calls read none. A session of other than one member, a failed member, one
-whose member holds no GPU time and one that read no clock are refused by name. `floor --timing TIMING` takes it, the time and
-its clock at once.
+A KERNEL'S TIME comes from the build output of fsla-devtools' `device_session`. Give `floor --timing TIMING` the sample
+directory or its `session.json`. The reader `floor.timed` requires an `independent/v1` session with one successful member.
+Every declared process must report a successful worker with a positive median GPU time.
+The time (`pooled.gpu_ms`) is the median of the workers' median CUDA graph replay times. Each worker has equal weight
+even when their call counts differ. The SM clock (`pooled.sm_ghz`) is the median of the accepted calls' clocks.
+The reader checks the reported time against the worker medians and requires a positive median SM clock.
+The timing harness owns the individual call records and their validation.
 
 A KERNEL'S TIME IS JUDGED BY TWO TESTS, each over build outputs alone; neither reads a store, which is a record of what was run,
 never a gate's input. `defs.bzl`'s `warpline_floor_test` judges it against its work function's floor: `<name>.time` is the timing
@@ -629,8 +630,8 @@ served it judges the tree as it is.
     warpline_run_floor_test(name = "run_floor", time = ":time.measured", run = ":inspect.counters",
                             rates = "@warpline//warpline/facts/cards:h100-80gb-hbm3.json", factor = "1.15")
 
-`//tests:timed_floor_test`, `//tests:run_floor_test` and `//tests:run_floor_owed_test` are both tests in this repository, over a cut of a timing
-session's output (`tests/run_floor/timing/session.json`) and a run manifest the graph prices from the checker's usage fixture.
+`//tests:timed_floor_test`, `//tests:run_floor_test` and `//tests:run_floor_owed_test` exercise these bounds using a synthetic
+timing session (`tests/run_floor/timing/session.json`) and a run manifest the graph prices from the checker's usage fixture.
 
 `//tests:tile_floor_bound` and `//tests:tile_floor_function_bound` (the file and the function, `tests/tile_work.py`), judged by
 `//tests:run_manifest_floor_test` and `//tests:run_manifest_floor_function_test`, are that pair in this repository, over the graph's

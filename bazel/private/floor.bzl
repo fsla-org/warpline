@@ -5,7 +5,7 @@ expects within its band, and every stamped run within its tolerance of its plain
 is the declarations file (`<name>.json`); the output group `floor` holds the floor's text (`<name>.floor.txt`).
 
 `warpline_floor_test`: a kernel's TIME against its floor, a test over BUILD OUTPUTS alone: the timing session's output (`time`,
-fsla-devtools' `device_session`'s sample directory: its one member's median GPU time and the SM clock its calls ran at,
+fsla-devtools' `device_session`'s sample directory: one independent member's median of worker medians and median call clock,
 `floor.timed`), judged by `warpline floor --timing` within the project's factor of its work function's floor at that clock, and
 not under it. `warpline_run_floor_test`: the same time against THE RUN'S FLOOR of a priced session (`run`, a `warpline_session`
 with `rates`: what its launch executed at the card's best rates), `warpline floor --run --timing`, which prints the time, the

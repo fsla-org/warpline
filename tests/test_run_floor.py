@@ -5,7 +5,7 @@ page of the counters), the rates a synthetic card's and the H100's (the shipped 
 the shipped card with the issue rows its probes' recording measured), a real cut of an H100 session's page
 (`tests/checker/fixtures/usage_real/`, placed in four neutral regions), and a real sm_100a kernel's listing whose tensor steps'
 instruction descriptor is one of two constants chosen at run time (`tests/checker/fixtures/descriptor_listing/`). A KERNEL'S TIME against it is a timing session's output
-(`tests/run_floor/timing/`: a cut of a real one, fsla-devtools' `device_session`'s sample directory, its kernel renamed) and the
+(`tests/run_floor/timing/`: synthetic data in fsla-devtools' `device_session` sample format) and the
 run's floor a real session's (`tests/run_floor/session/`: a priced session's run manifest, its floor part alone, on the H100);
 a priced session's summary is a stub run's (`tests/run_stub.py`). No GPU."""
 import json
@@ -396,60 +396,72 @@ class Timed(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
 
-    def timing(self, **pooled) -> Path:
-        """The fixture's session with its member's `pooled` fields replaced (and dropped where None), as a sample directory."""
+    def timing(self, gpu_ms, sm_ghz) -> Path:
+        """Set all calls in the synthetic session to the given time and clock."""
         doc = json.loads((TIMING / floor.TIMING_FILE).read_text())
-        mine = doc["members"][0]["pooled"]
-        for k, v in pooled.items():
-            if v is None:
-                mine.pop(k, None)
-            else:
-                mine[k] = v
+        member = doc["members"][0]
+        for sample in doc["samples"]:
+            sample.update(gpu_ms=gpu_ms, sm_ghz=sm_ghz)
+        for worker in member["workers"]:
+            worker["gpu_ms"] = gpu_ms
+        member["pooled"].update(processes=[gpu_ms, gpu_ms], gpu_ms=gpu_ms, sm_ghz=sm_ghz)
         out = self.tmp / "timing"
         out.mkdir(exist_ok=True)
         (out / floor.TIMING_FILE).write_text(json.dumps(doc))
         return out
 
-    def test_a_sessions_one_member_its_median_gpu_time_and_the_clock_its_calls_ran_at(self):
+    def test_worker_medians_have_equal_weight_despite_different_call_counts(self):
         got = floor.timed(str(TIMING))
-        self.assertAlmostEqual(got["ns"], 13664.0, places=3)
-        self.assertAlmostEqual(got["clock_ghz"], 1.979389721627409)
-        self.assertEqual((got["member"], got["run"]), ("//k:time_entry", "20261207T000617Z-251307-afa4d8b1"))
-        self.assertEqual(floor.timed(str(TIMING / floor.TIMING_FILE)), got)            # the directory or its record
-        #: calls that read no clock: the clock reader's readings before and after, their mean
-        self.assertAlmostEqual(floor.timed(str(self.timing(sm_ghz=None)))["clock_ghz"], (1.9800008395188449 + 1.9799921909154845) / 2)
+        #: medians of 12 and 16 us give 14 us. The four calls together would give 13 us.
+        self.assertEqual(got, {"ns": 14000.0, "clock_ghz": 2.0, "member": "//synthetic:entry", "run": "synthetic"})
+        self.assertEqual(floor.timed(str(TIMING / floor.TIMING_FILE)), got)
 
     def test_what_is_no_kernels_time_is_refused_by_name(self):
         doc = json.loads((TIMING / floor.TIMING_FILE).read_text())
         member = doc["members"][0]
-        for bad, said in (({**doc, "members": [member, member]}, "timed 2 members"),
-                          ({**doc, "members": [{**member, "status": "failed", "error": "e"}]}, "failed: e"),
-                          ({**doc, "members": [{**member, "pooled": {**member["pooled"], "gpu_ms": None}}]}, "no GPU time"),
-                          ({**doc, "clock": {}, "members": [{**member, "pooled": {**member["pooled"], "sm_ghz": None}}]},
-                           "read no SM clock"),
-                          ({"run": "r"}, "holds its `members`")):
+        workers = member["workers"]
+
+        def changed(**fields):
+            return dict(doc, members=[dict(member, **fields)])
+
+        for bad, said in (({}, "independent/v1"),
+                          (dict(doc, protocol="unknown"), "independent/v1"),
+                          (dict(doc, members=None), "holds its `members`"),
+                          (dict(doc, members=[member, member]), "timed 2 members"),
+                          (changed(status="failed", error="e"), "failed: e"),
+                          (changed(workers=workers[:1]), "one worker"),
+                          (changed(workers=workers[:1] * 2), "timing worker 1"),
+                          (changed(workers=[workers[0], dict(workers[1], status="failed")]), "timing worker 1"),
+                          (changed(workers=[dict(workers[0], gpu_ms=0), workers[1]]), "invalid GPU time"),
+                          (changed(workers=[dict(workers[0], gpu_ms=True), workers[1]]), "invalid GPU time"),
+                          (changed(workers=[dict(workers[0], gpu_ms=float("inf")), workers[1]]), "invalid GPU time"),
+                          (changed(pooled=None), "missing timing summary"),
+                          (changed(pooled=dict(member["pooled"], gpu_ms=0.013)), "median of worker medians"),
+                          (changed(pooled=dict(member["pooled"], sm_ghz=-1)), "invalid median SM clock"),
+                          (dict(changed(pooled=dict(member["pooled"], sm_ghz=None)),
+                                clock={"before": 2, "after": 2}), "invalid median SM clock")):
             path = self.tmp / "bad.json"
             path.write_text(json.dumps(bad))
-            with self.assertRaisesRegex(floor.FloorError, said):
+            with self.subTest(said=said), self.assertRaisesRegex(floor.FloorError, said):
                 floor.timed(str(path))
         with self.assertRaisesRegex(floor.FloorError, "not a timing session's output"):
             floor.timed(str(self.tmp))
 
     def test_the_time_against_the_runs_floor_printed_pass_or_fail_and_owed(self):
         base = ["floor", "--run", str(SESSION), "--rates", "h100-80gb-hbm3", "--factor", "1.15"]
-        #: the fixture's time (another kernel's, 13.7 us) is under this run's floor: refused, whatever is owed
+        #: the synthetic time (14 us) is under this run's floor: refused, whatever is owed
         code, out, _ = call([*base, "--timing", str(TIMING)])
         self.assertEqual(code, 1)
-        self.assertIn("TIME UNDER THE FLOOR: 13664.0 ns", out)
+        self.assertIn("TIME UNDER THE FLOOR: 14000.0 ns", out)
         self.assertIn("the rates or the run's counts are wrong", out)
         self.assertEqual(call([*base, "--timing", str(TIMING), "--owed", "why"])[0], 1)
-        #: the session's own kernel's time, about 4x its run's floor at the clock its calls ran at
+        #: a synthetic time about 4x the run's floor at the given clock
         carry = self.timing(gpu_ms=0.35674, sm_ghz=1.9775)
         code, out, _ = call([*base, "--timing", str(carry)])
         self.assertEqual(code, 1)
         for said in ("the run's floor on NVIDIA H100 80GB HBM3 (128 SMs) at the SM clock 1.978 GHz", "BINDS",
                      "the run's floor: ", "(l2.shared@131072 binds)", "x the run's floor (stalls and missed overlap)", "by region",
-                     "supply.table", "the timed session: //k:time_entry, run 20261207T000617Z-251307-afa4d8b1",
+                     "supply.table", "the timed session: //synthetic:entry, run synthetic",
                      "TIME OVER THE BOUND: 356740.0 ns = 4."):
             self.assertIn(said, out)
         code, out, _ = call([*base, "--timing", str(carry), "--owed", "the carry is restored as it was"])

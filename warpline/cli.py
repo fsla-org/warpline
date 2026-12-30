@@ -741,8 +741,8 @@ def register(sub) -> None:
                          "judges each run at its own, and this clock prices the counters' bands)")
     at.add_argument("--timing", metavar="PATH",
                     help="a kernel's TIME from a TIMING SESSION'S OUTPUT (fsla-devtools' `device_session`: its sample directory, "
-                         "or its session.json): its one member's median GPU time, judged (needs --factor) at the SM clock it ran "
-                         "at, which the floor is asked at")
+                         "or its session.json): one independent member's median of worker medians, judged with --factor "
+                         "at the median SM clock of its calls")
     at.add_argument("--stamped", metavar="MANIFEST",
                     help="with --run: a stamped run manifest of the same build, whose launch (`launch/grid_ns`, else "
                          "`launch/ns`) at its own clock (`launch/clock_ghz`) is the time compared")

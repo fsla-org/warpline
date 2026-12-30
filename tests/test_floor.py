@@ -770,11 +770,12 @@ class Verb(unittest.TestCase):
             base = ("floor", str(work), "--rates", str(rates), "--param", "n=1000", "--timing", str(timed), "--factor", "1.3")
 
             def at(ns):
-                #: a timing session's output (fsla-devtools' `device_session`): its one member's median GPU time and the
-                #: median SM clock of its calls
-                (timed / "session.json").write_text(json.dumps({
-                    "run": "r1", "clock": {"before": 1.9, "after": 2.1},
-                    "members": [{"owner": "m", "status": "ok", "pooled": {"gpu_ms": ns / 1e6, "sm_ghz": 2.0}}]}))
+                #: The floor consumes the successful worker summary, independently of the raw call records.
+                ms = ns / 1e6
+                worker = dict(process=0, status="ok", gpu_ms=ms)
+                member = dict(id="m0", owner="m", status="ok", pooled=dict(gpu_ms=ms, sm_ghz=2.0), workers=[worker])
+                (timed / "session.json").write_text(json.dumps(dict(
+                    protocol="independent/v1", run="r1", processes_per_member=1, members=[member])))
 
             at(9000)                                                                  # the floor at 2 GHz: 8000 ns
             code, out, _ = self.call(*base)
@@ -802,7 +803,7 @@ class Verb(unittest.TestCase):
                                      "--owed", "why")
             self.assertEqual(code, 2)
             self.assertIn("--owed judges a time", err)
-            (timed / "session.json").write_text(json.dumps({"run": "r1", "members": []}))
+            (timed / "session.json").write_text(json.dumps({"protocol": "independent/v1", "run": "r1", "members": []}))
             code, _, err = self.call(*base)
             self.assertEqual(code, 2)
             self.assertIn("the session timed 0 members", err)

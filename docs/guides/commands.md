@@ -247,8 +247,9 @@ them) priced at the card's best rates, each stream's cycles and the binding one 
 `python -m warpline floor --run <run manifest | session directory> --rates CARD [--time NS --clock GHZ | --timing TIMING |
 --stamped MANIFEST] [--factor F [--owed WHY]] [--json]` prices it again at the time's clock and prints each stream's usage, rate
 and cycles, the binding row, the time over the floor (stalls and missed overlap), the warp instructions a unit of work by class and
-each region's floor; `--timing` is a timing session's output (fsla-devtools' `device_session`'s sample directory: its median GPU
-time and the clock it ran at), and `--factor` judges the time within it, exit 1 where it is not ([a kernel's
+each region's floor. Give `--timing` a single-member `independent/v1` session from fsla-devtools' `device_session`.
+It supplies the median of the workers' median GPU times and the median call clock. The `--factor` check exits 1
+when the time falls outside the bound ([a kernel's
 time](../specs/floor/floor.md#a-kernels-time)). A `--stamped` run manifest of another build than the run's is refused, both
 digests named.
 

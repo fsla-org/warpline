@@ -73,6 +73,7 @@ import importlib
 import json
 import math
 import re
+import statistics
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -894,38 +895,48 @@ TIMING_FILE = "session.json"
 
 
 def timed(path: str) -> dict:
-    """A KERNEL'S TIME, read from a TIMING SESSION'S OUTPUT (docs/specs/floor/floor.md#a-kernels-time): the sample directory
-    fsla-devtools' `device_session` writes as its action's output, or the `session.json` in it -- a build output, never a
-    store's. The session's one member's median GPU time over its timed calls (its `pooled` `gpu_ms`, the span of a CUDA graph
-    replay of its call), in nanoseconds, and the SM clock it ran at, GHz: the median of its timed calls' own clocks (`pooled`
-    `sm_ghz`), or, where its calls read none, the mean of the session's clock readings before and after. `{"ns", "clock_ghz",
-    "run", "member"}`. Refused by name: a session of other than one member, a failed member, one whose member holds no
-    GPU time, one that read no clock."""
+    """Read a single member's independent timing from a device_session build output (docs/specs/floor/floor.md#a-kernels-time).
+    The kernel time in ns gives equal weight to each worker median. The SM clock in GHz is the median across accepted calls."""
     given = Path(path)
     file = given / TIMING_FILE if given.is_dir() else given
     try:
         session = json.loads(file.read_text())
     except (OSError, ValueError) as e:
         raise FloorError(f"{path}: not a timing session's output (its sample directory, or its {TIMING_FILE}): {e}") from e
-    if not isinstance(session, dict) or not isinstance(session.get("members"), list):
+    if not isinstance(session, dict) or session.get("protocol") != "independent/v1":
+        raise FloorError(f"{file}: expected an independent/v1 timing session")
+    members = session.get("members")
+    if not isinstance(members, list):
         raise FloorError(f"{file}: a timing session's record holds its `members`")
-    members = session["members"]
     if len(members) != 1:
         raise FloorError(f"{file}: the session timed {len(members)} members; a kernel's time is one member's")
     member = members[0]
+    if not isinstance(member, dict) or not all(isinstance(v, str) and v for v in (
+            session.get("run"), member.get("id"), member.get("owner"))):
+        raise FloorError(f"{file}: missing timing run or member identity")
     if member.get("status") != "ok":
         raise FloorError(f"{file}: its member {member.get('owner')} failed: {member.get('error')}")
-    pooled = member.get("pooled") or {}
-    if pooled.get("gpu_ms") is None:
-        raise FloorError(f"{file}: its member holds no GPU time")
-    clock = session.get("clock") or {}
-    ghz = pooled.get("sm_ghz")
-    if ghz is None and clock.get("before") and clock.get("after"):
-        ghz = (clock["before"] + clock["after"]) / 2
-    if not ghz:
-        raise FloorError(f"{file}: the session read no SM clock (neither its calls' nor its clock reader's)")
-    return {"ns": float(pooled["gpu_ms"]) * 1e6, "clock_ghz": float(ghz), "run": session.get("run"),
-            "member": member.get("owner")}
+    count, workers = session.get("processes_per_member"), member.get("workers")
+    if type(count) is not int or count < 1 or not isinstance(workers, list) or len(workers) != count:
+        raise FloorError(f"{file}: expected one worker per declared process")
+    medians = []
+    for process, worker in enumerate(workers):
+        if (not isinstance(worker, dict) or type(worker.get("process")) is not int or worker["process"] != process
+                or worker.get("status") != "ok"):
+            raise FloorError(f"{file}: missing or failed timing worker {process}")
+        ms = worker.get("gpu_ms")
+        if type(ms) not in (int, float) or not 0 < ms < math.inf:
+            raise FloorError(f"{file}: invalid GPU time for timing worker {process}")
+        medians.append(ms)
+    pooled = member.get("pooled")
+    if not isinstance(pooled, dict):
+        raise FloorError(f"{file}: missing timing summary")
+    ms, ghz = pooled.get("gpu_ms"), pooled.get("sm_ghz")
+    if type(ms) not in (int, float) or not 0 < ms < math.inf or ms != statistics.median(medians):
+        raise FloorError(f"{file}: GPU time disagrees with the median of worker medians")
+    if type(ghz) not in (int, float) or not 0 < ghz < math.inf:
+        raise FloorError(f"{file}: invalid median SM clock")
+    return {"ns": ms * 1e6, "clock_ghz": ghz, "run": session["run"], "member": member["owner"]}
 
 
 def declarations(result: Result, kernel: str, factor: float, figure: str = "launch/grid_ns", reason: str = "",
